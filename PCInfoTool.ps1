@@ -1,0 +1,4145 @@
+﻿#requires -Version 5.0
+param(
+    [switch]$Settings,
+    [switch]$Silent
+)
+
+# =====================================================
+# PC情報取得ツール
+# v1.8.3
+#
+# 主な機能：
+#   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
+#     ディスク使用率・S.M.A.R.T.情報（内蔵ドライブのみ、★OS表示）／
+#     BitLocker暗号化状況の自動取得
+#   ・ウイルス対策ソフトの状態検出、バッテリー劣化状況（3段構えのフォールバック
+#     取得）、システム稼働時間チェック、クラッシュダンプ検出、前回メンテナンス
+#     実行日時サマリー、ツールバージョンの送信
+#   ・ディスク関連の異常イベント検出（不良ブロック・I/Oエラー・ファイルシステム
+#     破損等、対象10種のEvent ID。通常のイベント要約と完全に同じ集計範囲を
+#     共有し、内蔵/外付け・ドライブレターの判定つき）と、検出時のバックアップ
+#     推奨確認（データ保護のため、この確認はタイムアウトでの自動スキップなし）
+#   ・システム修復チェック（SFC / DISM）
+#   ・ディスククリーンアップ（Windows標準、cleanmgr /sagerun。ごみ箱を含む）
+#   ・メモリ最適化、ディスク最適化（デフラグ）
+#   ・Windows標準メモリ診断（mdsched.exe）の起動
+#   ・Windows Update状況の確認、Windows Updateの無効化（一時対処用）
+#   ・OneDriveの確認（サインイン済み＝同期設定済みの場合は自動で手を出さず、
+#     サインアウトを促すのみ。未サインインの場合のみ確認の上で無効化）
+#   ・SMB1.0/CIFSの有効化（一方向、自動無効化なし）
+#   ・空き容量の比較レポート（ディスククリーンアップ／デフラグの前後）
+#   ・実行順序：情報収集 → サーバー送信 → メンテナンス処理（データを
+#     先に確保してから、時間のかかる処理に入る設計）
+#   ・実行タイミングの分散（ジッター）でスケジュール実行時のサーバー混雑を回避
+#   ・実行日時マーカーを1つのJSONファイルに集約
+#   ・ログのローテーション（既定30日で自動削除）
+#   ・各機能は設定画面でON/OFF・自動実行の可否を個別に設定可能
+#   ・表示モードではメイン画面から各機能を手動実行するボタンも利用可能
+#   ・設定画面（-Settings）／バックグラウンド実行（-Silent）に対応
+#   ・起動時にShiftキーを押しっぱなしにすると、バックグラウンド設定に
+#     関わらず設定画面を開ける
+#   ・Windowsログオン時の自動実行（スタートアップ登録）に対応
+#   ・ログは実行ファイルと同じフォルダ内のLogsフォルダに保存
+#   ・多言語対応（日本語／韓国語）。メイン画面・設定画面・確認ダイアログ・
+#     ヘルプ本文・処理中の詳細ログまで含めて対応
+#   ・LockService・任意の認証トークン対応（受信側GAS）、行一括読み書き・
+#     TextFinderによる高速化（受信側GAS）
+#   ・バージョン表示、右下にコピーライト表記
+#   ・設定画面はAutoScroll対応、保存済み値が範囲外でも自動的に丸めて
+#     安全に読み込む
+#   ・【v1.2.0】自動更新機能：受信側GAS（v2.6.0以降）から最新バージョンを
+#     確認し、SHA-256検証のうえ別プロセスでexeを差し替える（失敗時は旧版に
+#     自動で戻す）。表示モードは確認のうえ更新→再起動、バックグラウンドは
+#     収集・送信完了後に差し替えのみ（次回起動から新版）
+#   ・【v1.3.0】SFC/DISM/デフラグをコマンドプロンプト画面で実行し、進捗を表示
+#     （表示モードのみ。設定でOFF可）。処理完了後にカウントダウンで自動終了
+#     （設定でOFF・秒数変更可）。更新用スクリプトをバッチ化（スマートアプリ
+#     コントロール環境で未署名PowerShellスクリプトが制限される対策）
+#   ・【v1.4.0】メイン画面のレイアウトを刷新：上部ヘッダー（PC名・OS・空き容量）、
+#     左にGo！ボタンと13ステップの進行状況（✓／▶表示）、右に詳細ログ、
+#     手動実行ボタンは自動で詰めて並ぶ配置に。ログフォルダーを開く・結果を
+#     コピーするボタンを追加。確認パネルのボタン処理が呼ぶたびに重複登録
+#     される不具合を修正
+#   ・【v1.5.0】お客様向けの結果レポート（HTML）を自動作成。送信に失敗したら
+#     3回まで送り直し、それでもだめなら保存して次回の起動時に送る。
+#     フリーズ対策（Windows Update検索・ディスク/BitLocker/プリンター取得・
+#     外部コマンドに上限時間、送信のタイムアウト、確認ダイアログを前面に、
+#     実行中は閉じる・設定を押せないように）。説明の文章を簡潔に書き直し
+#   ・【v1.6.0】メンテナンスの前にシステムの復元ポイントを作る（24時間以内に
+#     あればそれを使う）。前回の結果との比較（空き容量・ディスク・イベント・
+#     バッテリー・ブルースクリーン・スタートアップの変化を知らせる）。
+#     スタートアップアプリの一覧（有効／無効）。どちらもレポートに載る。
+#     システムの保護が無効なPCでは、その旨を表示して復元ポイントを飛ばす。
+#     レポートに載せる項目を設定で選べるように
+#   ・【v1.7.0】PC管理パッケージ v0.25.0 以降と連携強化：Cドライブの空き容量も
+#     送る。作ったレポート（HTML）を、送信できたあとにサーバーへも送り、
+#     PC管理の機器に自動で貼り付ける（届かなくても収集は失敗にしない）
+#   ・【v1.8.0】PC管理パッケージ v0.54.0 以降の「トークンなしの仮受付」に対応：
+#     APIトークンが空でも、レポートをサーバーへ送る。トークンが空のときは、
+#     自動更新の問い合わせ（トークンが要る）をとばす
+#   ・【v1.8.1】送信したあと、サーバーが返した内容（機器ID・新規／更新・登録先）を
+#     ログに残す。送信先がPC管理パッケージでない（旧受信GASなど）ときは、
+#     「サーバーの返事が想定と違う」と注意を出す（「送信成功」でも届いていない、を見分けるため）
+#   ・【v1.8.2】画面を最前面に固定しない。exe と同じフォルダーの config.json を、
+#     設定の見本として読む（このPCに設定が無いときだけ。USBで設定を持ち歩ける）
+# =====================================================
+
+$script:AppVersion = "1.8.3"
+
+# -----------------------------------------------------
+# 実行ファイル（exe）の場所を特定
+# -----------------------------------------------------
+# ログの保存先やスタートアップ登録時の実行パスに使用する。
+# .ps1で直接実行した場合は $MyInvocation.MyCommand.Path が
+# スクリプトのパスを返し、ps2exeでコンパイルされたexeの場合は
+# 実行中プロセスのパス（=exe自身のパス）を返す。
+$script:AppExePath = $MyInvocation.MyCommand.Path
+if (-not $script:AppExePath -or -not (Test-Path $script:AppExePath)) {
+    try { $script:AppExePath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch {}
+}
+$script:AppDir = Split-Path $script:AppExePath -Parent
+
+# -----------------------------------------------------
+# キー押下検出（起動時にShiftキーが押されているか）
+# -----------------------------------------------------
+# GetAsyncKeyStateは現在のグローバルなキー状態を返すWin32 APIで、
+# ウィンドウが無い（フォーカスが無い）起動直後の段階でも呼び出せる。
+# ここで検出しておき、管理者昇格の再起動が発生する場合は
+# -Settings スイッチとして引き継ぐことで、判定のタイミングずれを防ぐ。
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class EngrowKeyState {
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+}
+"@
+
+$script:VK_SHIFT = 0x10
+$script:OverrideKeyHeld = ([EngrowKeyState]::GetAsyncKeyState($script:VK_SHIFT) -band 0x8000) -ne 0
+
+# -----------------------------------------------------
+# 管理者自動昇格（スイッチも引き継いで再起動）
+# -----------------------------------------------------
+$isAdmin = ([Security.Principal.WindowsPrincipal] `
+    [Security.Principal.WindowsIdentity]::GetCurrent()
+).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin) {
+    $argList = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($MyInvocation.MyCommand.Path)`""
+    if ($Settings) { $argList += " -Settings" }
+    if ($Silent)   { $argList += " -Silent" }
+    if ($script:OverrideKeyHeld) { $argList += " -Settings" }
+
+    if ($script:AppExePath -and $script:AppExePath -match '\.exe$' -and $script:AppExePath -notmatch '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') {
+        # v1.8.2：exe（ps2exe）として動いているときは、exe 自身を管理者で起動し直す（-File に空のパスを渡さない）
+        $exeArgs = @()
+        if ($Settings -or $script:OverrideKeyHeld) { $exeArgs += "-Settings" }
+        if ($Silent) { $exeArgs += "-Silent" }
+        if ($exeArgs.Count) {
+            Start-Process -FilePath $script:AppExePath -ArgumentList ($exeArgs -join " ") -Verb RunAs
+        } else {
+            Start-Process -FilePath $script:AppExePath -Verb RunAs
+        }
+    } else {
+        Start-Process -FilePath "$PSHOME\powershell.exe" `
+            -ArgumentList $argList `
+            -Verb RunAs `
+            -WindowStyle Hidden
+    }
+    exit
+}
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+
+# =====================================================
+# 設定の読み書き
+# =====================================================
+
+$script:ConfigDir  = Join-Path $env:ProgramData "PCInfoTool"
+$script:ConfigPath = Join-Path $script:ConfigDir "config.json"
+$script:LogDir     = Join-Path $script:AppDir "Logs"
+
+function Get-EngrowConfig {
+    $default = [ordered]@{
+        GasUrl              = "https://script.google.com/macros/s/ここにデプロイIDを入れる/exec"
+        ApiToken            = ""
+        DaysAgo             = 7
+        EventLogCriticalEnabled = $true
+        EventLogExcludedIds = "10016,4321,4319,10001,10010,10005,1801,1802,1796,1797,8020,8019,8009,36882,36871,3502,3509,3503,10317,20,7023,7"
+        EventLogTopN        = 10
+        DiskAlertThreshold  = 80
+        UptimeWarnDays      = 30
+        DiskEventLogIncludeExternal = $false
+        DiskEventRetryThreshold = 5
+        ScheduledJitterMaxMinutes = 10
+        EnableBeep          = $true
+        SilentMode          = $false
+        SfcRepairEnabled    = $true
+        DismRepairEnabled   = $true
+        AutoRunRepair       = $false
+        RepairConfirmTimeoutSeconds = 30
+        DiskCleanupEnabled  = $false
+        DiskCleanupIntervalDays = 7
+        MemoryOptimizeEnabled = $true
+        DefragEnabled       = $false
+        DefragIntervalDays  = 7
+        WindowsUpdateCheckEnabled = $false
+        SilentCompletionPopupEnabled = $true
+        SilentCompletionPopupTimeoutSeconds = 10
+        LogRetentionDays = 30
+        AutoUpdateEnabled = $true
+        ShowCommandWindow = $true
+        AutoCloseAfterRun = $true
+        AutoCloseSeconds  = 10
+        ReportEnabled     = $true
+        ReportHiddenItems = ""
+        CreateRestorePoint = $true
+        Language = "ja"
+    }
+
+    # v1.8.2：このPCに設定がまだ無いときは、exe と同じフォルダーの config.json（USBで持ち歩く設定の見本）を読む
+    $cfgFile = $script:ConfigPath
+    if (-not (Test-Path $cfgFile)) {
+        $seed = Join-Path $script:AppDir "config.json"
+        if (Test-Path $seed) { $cfgFile = $seed }
+    }
+    if (Test-Path $cfgFile) {
+        try {
+            $loaded = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($key in @($default.Keys)) {
+                if ($null -ne $loaded.$key) { $default[$key] = $loaded.$key }
+            }
+        } catch {}
+    }
+    return $default
+}
+
+function Save-EngrowConfig {
+    param([Parameter(Mandatory)]$Config)
+    if (-not (Test-Path $script:ConfigDir)) {
+        New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null
+    }
+    $Config | ConvertTo-Json -Depth 4 | Out-File -FilePath $script:ConfigPath -Encoding UTF8 -Force
+}
+
+# =====================================================
+# 多言語対応（日本語／韓国語）
+# =====================================================
+# 言語の切り替えは設定画面から行い、反映は次回起動時から。
+# キーを追加するときは ja / ko の両方に必ず追加すること。
+$script:I18N = @{
+    ja = @{
+        app_title           = "PC情報取得ツール"
+        go_hint             = "「Go！」を押すとPC情報の取得を開始します"
+        btn_go              = "Go！"
+        btn_settings        = "設定"
+        btn_help            = "説明"
+        btn_close           = "閉じる"
+        manual_run_label    = "個別に手動実行:"
+        btn_repair          = "修復(SFC/DISM)"
+        btn_diskcleanup     = "ディスククリーンアップ"
+        btn_memopt          = "メモリ最適化"
+        btn_memdiag         = "メモリ診断"
+        btn_defrag          = "デフラグ"
+        btn_winupdate       = "Windows Update確認"
+        btn_smb             = "SMB有効化"
+        confirm_run         = "実行する"
+        confirm_skip        = "スキップ"
+        copyright           = "作成者：Peaceurayasu"
+        settings_title      = "PC情報取得ツール - 設定"
+        settings_language   = "表示言語"
+        settings_lang_note  = "※ 言語の変更は次回起動時から反映されます。"
+        settings_gas_url    = "送信先GAS URL"
+        settings_api_token  = "APIトークン（顧客の受信トークン。空欄だと、PC管理の「トークンなしの仮受付」が開いているときだけ届き、自動更新は動きません）"
+        settings_days_ago   = "イベントログ取得日数"
+        settings_event_critical = "イベントログの「重大」レベルも確認する"
+        settings_event_excluded = "イベントログ：除外するEvent ID（カンマ区切り。例: 10016,1014）"
+        settings_event_topn = "イベントログ：詳細を表示する上位件数（種類数）"
+        settings_disk_alert = "ディスク使用率アラートしきい値（%）"
+        settings_uptime_warn = "再起動を推奨する連続稼働日数（日）"
+        settings_jitter    = "スケジュール実行時のランダム待機時間の上限（分。0で待機なし）"
+        settings_diskevent_external = "ディスク異常イベントの検出対象に外付けドライブも含める（既定は内蔵ドライブのみ）"
+        settings_diskevent_retry = "リセット/再試行イベント（129,153）を警告扱いにする最小発生件数"
+        settings_beep       = "ディスク使用率アラート時にビープ音を鳴らす"
+        settings_sfc        = "SFC（システムファイルチェック）を行う"
+        settings_dism       = "DISM（イメージ修復 /RestoreHealth）を行う"
+        settings_auto_repair = "SFC/DISMは確認せず自動実行する（バックグラウンド運用向け）"
+        settings_repair_timeout = "表示モードでの修復確認タイムアウト（秒。0で無制限に待機）"
+        settings_diskcleanup = "ディスククリーンアップ（Windows標準・ごみ箱を含む）を自動実行する"
+        settings_diskcleanup_interval = "ディスククリーンアップの実行間隔（日）※前回実行からこの日数以内はスキップ"
+        settings_memopt     = "メモリの最適化を行う"
+        settings_defrag     = "ディスク最適化（デフラグ）を自動実行する"
+        settings_defrag_interval = "デフラグの実行間隔（日）※前回実行からこの日数以内はスキップ"
+        settings_winupdate_check = "Windows Update状況を確認する（保留中の更新確認に時間がかかる場合あり）"
+        settings_winupdate_disable = "Windows Updateを無効にする（自動更新を停止）"
+        settings_winupdate_warn = "無効にすると更新プログラムが一切適用されなくなり、セキュリティ上のリスクが高まります。トラブル時の一時的な対処として使い、解決後は必ずOFFに戻してください。"
+        settings_onedrive_disable = "OneDriveを無効にする（同期・自動起動を停止）"
+        settings_onedrive_warn = "無効にするとファイルのクラウド同期・バックアップが行われなくなります。OneDriveでバックアップ運用しているPCでは、無効化前に必ずお客様へ確認してください。"
+        settings_autoupdate = "起動時に新しいバージョンを確認し、自動で更新する"
+        settings_silent     = "常にバックグラウンドで実行する（ウィンドウを表示しない）"
+        settings_startup    = "Windowsログオン時に自動実行する（スタートアップ登録）"
+        settings_popup      = "バックグラウンド完了時にOKポップアップを表示する（自動で閉じます）"
+        settings_popup_timeout = "ポップアップの自動クローズまでの秒数"
+        settings_log_retention = "ログの保持日数（これより古いログファイルは自動削除。0で削除しない）"
+        btn_save            = "保存"
+        btn_cancel          = "キャンセル"
+        msg_saved           = "設定を保存しました。"
+        msg_saved_title     = "PC情報取得ツール"
+        help_title          = "PC情報取得ツール - 機能の説明"
+        # ---- 詳細ログ（処理中に流れるステータスメッセージ） ----
+        log_start           = "=== PC情報取得ツール 開始 ==="
+        log_done            = "=== すべての処理が完了しました ==="
+        log_basic_ok        = "基本情報を取得しました"
+        log_event_ok        = "イベントログを取得しました"
+        log_smart_section   = "--- ディスク・S.M.A.R.T. 情報確認 ---"
+        log_smart_fail      = "ディスク・S.M.A.R.T.情報の取得に失敗しました（このWindowsバージョンでは非対応の可能性があります）"
+        log_smart_notfound  = "ディスク情報：対象となる内蔵ディスクが見つかりませんでした（外付けドライブのみの場合は対象外です）"
+        log_smart_warn      = "ディスク：使用率が高い、または異常の可能性があるディスクを検出しました"
+        log_smart_ok        = "ディスク：状態は正常です"
+        log_diskevent_found = "ディスク関連の異常イベント（不良ブロック・I/Oエラー・ファイルシステム破損等、対象10種のEvent IDのみ）を検出しました（上記「重大/エラー」件数の内訳の一部です）"
+        log_diskevent_none  = "ディスク関連の異常イベントは検出されませんでした"
+        log_bitlocker_section = "--- BitLocker暗号化状況確認 ---"
+        log_bitlocker_unavail = "BitLocker：このPCでは機能が利用できません（Home Editionなどの可能性）"
+        log_bitlocker_fail  = "BitLocker情報の取得に失敗しました"
+        log_bitlocker_none  = "BitLocker：対象ボリュームがありませんでした"
+        log_bitlocker_unencrypted = "BitLocker：システムドライブが暗号化されていません"
+        log_bitlocker_ok    = "BitLocker情報を取得しました"
+        log_winupdate_section = "--- Windows Update状況確認 ---"
+        log_winupdate_searching = "保留中の更新プログラムを確認中...（数十秒〜数分かかる場合があります）"
+        log_winupdate_reboot = "Windows Update：再起動待ちの状態です"
+        log_winupdate_disabled_skip = "Windows Update状況確認は設定で無効になっています"
+        log_repair_section  = "--- システム修復チェック ---"
+        log_repair_disabled = "システム修復チェックは設定で無効になっています"
+        log_repair_skip_both = "SFC/DISMともに24時間以内に実行済みのためスキップします"
+        log_repair_skip     = "システム修復チェックをスキップしました"
+        log_sfc_running     = "SFCスキャンを実行中...（完了までしばらくお待ちください）"
+        log_sfc_ok          = "SFC完了：問題は検出されませんでした"
+        log_sfc_fixed       = "SFC完了：破損を検出し修復しました"
+        log_dism_running    = "DISMによるイメージ修復を実行中...（sfcより時間がかかる場合があります）"
+        log_dism_ok         = "DISM完了：正常に処理されました"
+        log_cleanup_section = "--- ディスククリーンアップ（Windows標準） ---"
+        log_cleanup_skip    = "ディスククリーンアップは直近"
+        log_cleanup_skip2   = "日以内に実行済みのためスキップします"
+        log_cleanup_setfail = "ディスククリーンアップの対象項目設定に失敗しました"
+        log_cleanup_running = "ディスククリーンアップを実行中...（Windows Updateの残骸などが多いと時間がかかる場合があります）"
+        log_cleanup_ok      = "ディスククリーンアップが完了しました"
+        log_cleanup_fail    = "ディスククリーンアップの実行に失敗しました"
+        log_cleanup_disabled = "ディスククリーンアップは設定で無効になっています"
+        log_memopt_section  = "--- メモリの最適化 ---"
+        log_memopt_disabled = "メモリの最適化は設定で無効になっています"
+        log_memdiag_section = "--- Windows メモリ診断 ---"
+        log_memdiag_started = "Windowsメモリ診断を起動しました。画面の案内に従って「今すぐ再起動」または「次回起動時に確認」を選択してください。"
+        log_memdiag_fail    = "メモリ診断の起動に失敗しました"
+        log_smb_section     = "--- SMB有効化 ---"
+        log_smb_enabling    = "SMB1.0/CIFSを有効化中...（反映には再起動が必要な場合があります）"
+        log_smb_ok          = "SMB1.0/CIFSを有効化しました"
+        log_smb_already     = "SMB1.0/CIFSは既に有効です"
+        log_smb_fail        = "SMB1.0/CIFSの有効化に失敗しました"
+        log_smb_svc_ok      = "ファイル共有関連サービス（LanmanServer/LanmanWorkstation）を有効化しました"
+        log_smb_svc_warn    = "共有サービスの有効化に一部失敗しました"
+        log_smb_reboot      = "SMBを完全に有効化するには再起動が必要です"
+        log_defrag_section  = "--- ディスク最適化（デフラグ）---"
+        log_defrag_disabled = "ディスク最適化は設定で無効になっています"
+        log_defrag_skip     = "ディスク最適化は直近"
+        log_defrag_skip2    = "日以内に実行済みのためスキップします"
+        log_defrag_running  = "ディスク最適化を実行中...（ドライブの状態によっては時間がかかる場合があります）"
+        log_defrag_ok       = "ディスク最適化完了：問題ありませんでした"
+        log_defrag_fail     = "ディスク最適化の実行に失敗しました"
+        log_printer_ok      = "プリンター情報を取得しました"
+        log_extra_ok        = "ウイルス対策・バッテリー・前回メンテナンス情報を取得しました"
+        log_battery_prefix  = "バッテリー："
+        log_send            = "サーバーへ送信中..."
+        log_send_ok         = "送信成功"
+        log_send_fail       = "送信失敗"
+        log_freespace       = "空き容量:"
+        log_sfc_error       = "SFC完了：修復できない問題があります（終了コード"
+        log_dism_warn       = "DISM完了：終了コード"
+        log_dism_warn2      = "（要確認）"
+        log_defrag_warn     = "ディスク最適化完了（終了コード"
+        log_memopt_ok       = "メモリの最適化完了"
+        log_memopt_proc     = "個のプロセスを対象、約"
+        log_memopt_proc2    = "個のプロセスを対象"
+        log_freed_mb        = "MB 解放"
+        log_wu_summary      = "Windows Update：直近の適用"
+        log_wu_pending      = "保留中"
+        log_wu_count        = "件"
+        sep_repair          = "── システム修復 ──"
+        sep_cleanup         = "── クリーンアップ ──"
+        sep_diag            = "── 診断情報 ──"
+        diag_note           = "S.M.A.R.T.情報・BitLocker暗号化状況は毎回自動で確認されます（高速なため）。"
+        sep_run             = "── 実行方法 ──"
+        settings_note       = "※ バックグラウンド実行時、完了ポップアップ以外の確認ダイアログは表示されません。`n　　結果は本体exeと同じフォルダ内の Logs フォルダにログファイルとして記録されます。`n　　スタートアップ登録は「タスクスケジューラ」に「$($script:StartupTaskName)」という名前で登録されます。"
+        go_hint_click       = "クリックしてPC情報の取得を開始します"
+        confirm_repair_msg  = "システム修復チェック（SFC/DISM）を実行しますか？（数十分かかる場合があります）"
+        collecting_title    = "PC情報を取得しています..."
+        confirm_skip_countdown = "秒後に自動的にスキップされます）"
+        err_startup         = "スタートアップ登録の変更に失敗しました。"
+        err_wu              = "Windows Updateの無効/有効化の変更に失敗しました。"
+        err_od              = "OneDriveの無効/有効化の変更に失敗しました。"
+        err_partial_save    = "設定は保存しましたが、以下の変更に失敗しました："
+        err_check_admin     = "管理者権限で実行されているかご確認ください。"
+        onedrive_confirm_msg = "OneDriveが有効になっています。無効化しますか？（一時的な対処用）"
+        log_disk_health_warning = "ディスクに故障・劣化・I/Oエラーの兆候が検出されました。メンテナンス処理の前に重要なデータのバックアップを強くおすすめします。"
+        disk_health_confirm_msg = "このPCのディスクに故障・劣化・I/Oエラーの兆候が検出されました。`nディスクへの負荷が大きい処理（修復チェック・ディスククリーンアップ・デフラグ）を続行する前に、`n重要なデータのバックアップを強くおすすめします。`n`nこのままメンテナンス処理を続行しますか？`n（「いいえ」を選んだ場合、これらの処理はスキップされます）"
+        log_disk_maintenance_skipped = "ディスクの異常兆候により、ディスク負荷の高いメンテナンス処理（修復・クリーンアップ・デフラグ）をスキップします"
+        log_repair_skip_diskhealth = "ディスクの異常兆候によりシステム修復チェックをスキップしました"
+        log_cleanup_skip_diskhealth = "ディスクの異常兆候によりディスククリーンアップをスキップしました"
+        log_defrag_skip_diskhealth = "ディスクの異常兆候によりディスク最適化をスキップしました"
+        log_onedrive_section = "--- OneDriveの確認 ---"
+        log_onedrive_already_disabled = "OneDriveは既に無効です"
+        log_onedrive_signedin_warn = "OneDriveにサインイン済みで同期設定が行われているため、自動無効化はスキップしました。無効化する場合は、先にOneDriveからサインアウトしてから再度実行してください。"
+        log_onedrive_disabled_now = "OneDriveを無効化しました"
+        log_onedrive_disable_fail = "OneDriveの無効化に失敗しました"
+        log_onedrive_skip   = "OneDriveの無効化をスキップしました"
+        # ---- 自動更新（v1.2.0） ----
+        update_available_msg = "新しいバージョンがあります。`n`n現在: {0}`n最新: {1}`n{2}`n`n今すぐ更新しますか？（ツールは一度終了し、更新後に自動で再起動します）"
+        log_update_check    = "新しいバージョンを確認中..."
+        log_update_latest   = "最新バージョンです"
+        log_update_found    = "新しいバージョンがあります:"
+        log_update_download = "更新ファイルをダウンロード中..."
+        log_update_hash_ng  = "更新ファイルの検証（SHA-256）に失敗したため、更新を中止しました"
+        log_update_fail     = "更新に失敗しました"
+        log_update_ps1      = "スクリプト(.ps1)で実行中のため、自動更新の対象外です"
+        log_update_applying = "更新を適用します。ツールを終了します"
+        # ---- コマンド画面・自動終了（v1.3.0） ----
+        settings_showconsole = "SFC/DISM/デフラグ実行時にコマンドプロンプト画面で進捗を表示する"
+        settings_autoclose  = "処理完了後に自動でツールを閉じる"
+        settings_autoclose_sec = "自動で閉じるまでの秒数"
+        console_note        = "処理中です。このウィンドウは閉じないでください（閉じると処理が中断されます）"
+        console_done        = "完了しました。このウィンドウは数秒後に自動で閉じます"
+        autoclose_countdown = "すべての処理が完了しました。{0}秒後に自動で閉じます"
+        autoclose_stopped   = "すべての処理が完了しました"
+        btn_stop_autoclose  = "自動で閉じない"
+        # ---- メイン画面（v1.4.0） ----
+        steps_title         = "進行状況"
+        log_title           = "詳細ログ"
+        tools_title         = "個別に手動実行（押すとすぐ実行します）"
+        pc_summary          = "PC名: {0}　／　{1}　／　C: 空き {2}"
+        btn_open_logs       = "ログフォルダー"
+        btn_copy_log        = "結果をコピー"
+        msg_copied          = "ログをクリップボードにコピーしました"
+        go_running          = "実行中…"
+        go_done             = "✓ 完了"
+        step_1  = "基本情報"
+        step_2  = "イベントログ"
+        step_3  = "ディスク・S.M.A.R.T."
+        step_4  = "BitLocker"
+        step_5  = "Windows Update"
+        step_6  = "プリンター"
+        step_7  = "セキュリティ・バッテリー等"
+        step_8  = "サーバーへ送信"
+        step_9  = "システム修復（SFC/DISM）"
+        step_10 = "ディスククリーンアップ"
+        step_11 = "メモリの最適化"
+        step_12 = "デフラグ"
+        step_13 = "OneDrive確認"
+        # ---- レポート・再送・タイムアウト（v1.5.0） ----
+        settings_report     = "処理が終わったら、お客様向けの結果レポート（HTML）を作る"
+        btn_open_report     = "レポートを開く"
+        log_report_ok       = "結果レポートを作成しました:"
+        log_report_fail     = "結果レポートの作成に失敗しました"
+        log_send_retry      = "送信に失敗したため、{0}秒後にもう一度送ります（{1}/{2}）"
+        log_send_saved      = "送信できなかったデータを保存しました。次に起動したときに自動で送ります"
+        log_send_rejected   = "サーバーが受け付けませんでした（設定のURL・APIトークンを確認してください）:"
+        log_pending_sending = "前回送れなかったデータを送信しています..."
+        log_pending_ok      = "前回送れなかったデータを送信しました"
+        log_pending_fail    = "前回送れなかったデータは、まだ送信できませんでした（次回また送ります）"
+        log_pending_obsolete = "新しいデータを送信できたため、前回送れなかったデータは破棄しました"
+        log_timeout         = "時間がかかりすぎたため中断しました:"
+        msg_busy_close      = "処理中です。終わるまでお待ちください。"
+        rpt_title           = "PC点検レポート"
+        rpt_run_at          = "実施日時"
+        rpt_attention       = "確認が必要な項目"
+        rpt_no_attention    = "確認が必要な項目はありませんでした。"
+        rpt_basic           = "PCの基本情報"
+        rpt_checks          = "診断結果"
+        rpt_maint           = "実施したメンテナンス"
+        rpt_no_maint        = "メンテナンス処理は行いませんでした。"
+        rpt_freespace       = "Cドライブの空き容量"
+        rpt_disk            = "ディスク"
+        rpt_battery         = "バッテリー"
+        rpt_uptime          = "稼働時間"
+        rpt_crash           = "強制終了（ブルースクリーン）の記録"
+        rpt_diskevents      = "ディスクの異常イベント"
+        rpt_events          = "イベントログ（重大／エラー）"
+        rpt_bitlocker       = "BitLocker（暗号化）"
+        rpt_av              = "ウイルス対策ソフト"
+        rpt_wu              = "Windows Update"
+        rpt_printer         = "プリンター"
+        rpt_ok              = "良好"
+        rpt_warn            = "注意"
+        rpt_error           = "要対応"
+        rpt_info            = "情報"
+        rpt_footer          = "このレポートは PC情報取得ツールで自動作成しました。"
+        # ---- 復元ポイント・前回との比較・スタートアップ（v1.6.0） ----
+        settings_restorepoint = "メンテナンスの前にシステムの復元ポイントを作る（24時間以内にあれば作らない）"
+        log_rp_section      = "--- システムの復元ポイント ---"
+        log_rp_creating     = "復元ポイントを作成しています...（数分かかる場合があります）"
+        log_rp_ok           = "復元ポイントを作成しました（問題があれば、この時点に戻せます）"
+        log_rp_recent       = "24時間以内に作られた復元ポイント（{0}）があるため、新しくは作りません"
+        log_rp_fail         = "復元ポイントを作成できませんでした（システムの保護が無効の可能性があります）。メンテナンスはこのまま続けます"
+        log_rp_disabled     = "このPCは「システムの保護」が無効のため、復元ポイントを作らずに進みます（有効にするには：コントロールパネル →「システム」→「システムの保護」でCドライブを「オン」）"
+        settings_report_items = "レポートに載せる項目（チェックを外すと載せません）"
+        rpt_sec_attention   = "確認が必要な項目"
+        rpt_sec_compare     = "前回との比較"
+        rpt_sec_maint       = "実施したメンテナンス"
+        rpt_sec_basic       = "PCの基本情報"
+        log_startup_ok      = "スタートアップアプリ: {0}件（有効 {1}件）"
+        log_startup_fail    = "スタートアップアプリの一覧を取得できませんでした"
+        cmp_header          = "前回（{0}）との比較"
+        cmp_none            = "前回のデータがありません。今回の結果を次回の比較に使います"
+        cmp_nochange        = "前回（{0}）から大きな変化はありません"
+        cmp_free_down       = "Cドライブの空き容量が前回より {0} GB 減りました（{1} GB → {2} GB）"
+        cmp_health          = "ディスク「{0}」の健康状態が変わりました（{1} → {2}）"
+        cmp_wear            = "ディスク「{0}」の消耗度が上がりました（{1}% → {2}%）"
+        cmp_used            = "ディスク「{0}」の使用率が上がりました（{1}% → {2}%）"
+        cmp_err             = "イベントログのエラーが増えました（{0} 件 → {1} 件）"
+        cmp_crit            = "イベントログの重大なエラーが増えました（{0} 件 → {1} 件）"
+        cmp_battery         = "バッテリーの劣化が進みました（設計容量比 {0}% → {1}%）"
+        cmp_crash           = "ブルースクリーンの記録が増えました（{0} 件 → {1} 件）"
+        cmp_diskev          = "ディスクの異常イベントが増えました（{0} 件 → {1} 件）"
+        cmp_startup_new     = "スタートアップに新しく追加されたアプリ: {0}"
+        rpt_compare         = "前回との比較"
+        rpt_startup         = "スタートアップアプリ"
+    }
+    ko = @{
+        app_title           = "PC 정보 수집 도구"
+        go_hint             = "「Go！」 버튼을 누르면 PC 정보 수집을 시작합니다"
+        btn_go              = "Go！"
+        btn_settings        = "설정"
+        btn_help            = "설명"
+        btn_close           = "닫기"
+        manual_run_label    = "개별 수동 실행:"
+        btn_repair          = "복구(SFC/DISM)"
+        btn_diskcleanup     = "디스크 정리"
+        btn_memopt          = "메모리 최적화"
+        btn_memdiag         = "메모리 진단"
+        btn_defrag          = "디스크 조각 모음"
+        btn_winupdate       = "Windows Update 확인"
+        btn_smb             = "SMB 활성화"
+        confirm_run         = "실행"
+        confirm_skip        = "건너뛰기"
+        copyright           = "제작자：Peaceurayasu"
+        settings_title      = "PC 정보 수집 도구 - 설정"
+        settings_language   = "표시 언어"
+        settings_lang_note  = "※ 언어 변경은 다음 실행부터 적용됩니다."
+        settings_gas_url    = "전송할 GAS URL"
+        settings_api_token  = "API 토큰（고객의 수신 토큰. 비워 두면 PC관리의 「토큰 없는 임시 접수」가 열려 있을 때만 전송되며 자동 업데이트는 동작하지 않음）"
+        settings_days_ago   = "이벤트 로그 수집 기간(일)"
+        settings_event_critical = "이벤트 로그의 「심각」 수준도 확인"
+        settings_event_excluded = "이벤트 로그：제외할 Event ID（쉼표로 구분. 예: 10016,1014）"
+        settings_event_topn = "이벤트 로그：상세 표시할 상위 항목 수（종류 수）"
+        settings_disk_alert = "디스크 사용률 경고 기준（%）"
+        settings_uptime_warn = "재시작을 권장하는 연속 가동 일수（일）"
+        settings_jitter    = "예약 실행 시 무작위 대기 시간 상한（분. 0이면 대기 없음）"
+        settings_diskevent_external = "디스크 이상 이벤트 감지 대상에 외장 드라이브도 포함（기본값은 내장 드라이브만）"
+        settings_diskevent_retry = "리셋/재시도 이벤트（129,153）를 경고로 취급할 최소 발생 건수"
+        settings_beep       = "디스크 사용률 경고 시 알림음 재생"
+        settings_sfc        = "SFC（시스템 파일 검사）실행"
+        settings_dism       = "DISM（이미지 복구 /RestoreHealth）실행"
+        settings_auto_repair = "SFC/DISM을 확인 없이 자동 실행（백그라운드 운영용）"
+        settings_repair_timeout = "화면 표시 모드에서 복구 확인 대기 시간（초. 0이면 무제한 대기）"
+        settings_diskcleanup = "디스크 정리（Windows 표준・휴지통 포함）자동 실행"
+        settings_diskcleanup_interval = "디스크 정리 실행 간격（일）※마지막 실행 후 이 일수 이내면 건너뜀"
+        settings_memopt     = "메모리 최적화 실행"
+        settings_defrag     = "디스크 조각 모음 자동 실행"
+        settings_defrag_interval = "디스크 조각 모음 실행 간격（일）※마지막 실행 후 이 일수 이내면 건너뜀"
+        settings_winupdate_check = "Windows Update 상태 확인（보류 중인 업데이트 확인에 시간이 걸릴 수 있음）"
+        settings_winupdate_disable = "Windows Update 비활성화（자동 업데이트 중지）"
+        settings_winupdate_warn = "비활성화하면 업데이트가 전혀 적용되지 않아 보안 위험이 높아집니다. 문제 발생 시 임시 조치로만 사용하고, 해결 후에는 반드시 다시 켜 주세요."
+        settings_onedrive_disable = "OneDrive 비활성화（동기화・자동 시작 중지）"
+        settings_onedrive_warn = "비활성화하면 파일의 클라우드 동기화・백업이 중단됩니다. OneDrive로 백업을 운영 중인 PC에서는 비활성화 전에 반드시 고객에게 확인하세요."
+        settings_autoupdate = "시작 시 새 버전을 확인하고 자동으로 업데이트"
+        settings_silent     = "항상 백그라운드에서 실행（창을 표시하지 않음）"
+        settings_startup    = "Windows 로그온 시 자동 실행（시작프로그램 등록）"
+        settings_popup      = "백그라운드 완료 시 OK 팝업 표시（자동으로 닫힘）"
+        settings_popup_timeout = "팝업이 자동으로 닫히기까지의 시간（초）"
+        settings_log_retention = "로그 보관 일수（이보다 오래된 로그 파일은 자동 삭제. 0이면 삭제하지 않음）"
+        btn_save            = "저장"
+        btn_cancel          = "취소"
+        msg_saved           = "설정을 저장했습니다."
+        msg_saved_title     = "PC 정보 수집 도구"
+        help_title          = "PC 정보 수집 도구 - 기능 설명"
+        # ---- 상세 로그（처리 중에 흐르는 상태 메시지） ----
+        log_start           = "=== PC 정보 수집 도구 시작 ==="
+        log_done            = "=== 모든 처리가 완료되었습니다 ==="
+        log_basic_ok        = "기본 정보를 가져왔습니다"
+        log_event_ok        = "이벤트 로그를 가져왔습니다"
+        log_smart_section   = "--- 디스크・S.M.A.R.T. 정보 확인 ---"
+        log_smart_fail      = "디스크・S.M.A.R.T. 정보 가져오기 실패（이 Windows 버전에서는 지원되지 않을 수 있습니다）"
+        log_smart_notfound  = "디스크 정보：대상 내장 디스크를 찾을 수 없습니다（외장 드라이브만 있는 경우 제외됩니다）"
+        log_smart_warn      = "디스크：사용률이 높거나 이상이 있을 수 있는 디스크가 감지되었습니다"
+        log_smart_ok        = "디스크：상태는 정상입니다"
+        log_diskevent_found = "디스크 관련 이상 이벤트（불량 블록・I/O 오류・파일 시스템 손상 등, 대상 10종 Event ID만）가 감지되었습니다（위의 「심각/오류」 건수 중 일부입니다）"
+        log_diskevent_none  = "디스크 관련 이상 이벤트는 감지되지 않았습니다"
+        log_bitlocker_section = "--- BitLocker 암호화 상태 확인 ---"
+        log_bitlocker_unavail = "BitLocker：이 PC에서는 기능을 사용할 수 없습니다（Home Edition 등의 가능성）"
+        log_bitlocker_fail  = "BitLocker 정보 가져오기 실패"
+        log_bitlocker_none  = "BitLocker：대상 볼륨이 없습니다"
+        log_bitlocker_unencrypted = "BitLocker：시스템 드라이브가 암호화되어 있지 않습니다"
+        log_bitlocker_ok    = "BitLocker 정보를 가져왔습니다"
+        log_winupdate_section = "--- Windows Update 상태 확인 ---"
+        log_winupdate_searching = "보류 중인 업데이트를 확인하는 중...（수십 초에서 수 분 정도 걸릴 수 있습니다）"
+        log_winupdate_reboot = "Windows Update：재시작 대기 중인 상태입니다"
+        log_winupdate_disabled_skip = "Windows Update 상태 확인은 설정에서 비활성화되어 있습니다"
+        log_repair_section  = "--- 시스템 복구 검사 ---"
+        log_repair_disabled = "시스템 복구 검사는 설정에서 비활성화되어 있습니다"
+        log_repair_skip_both = "SFC/DISM 모두 24시간 이내에 실행됐으므로 건너뜁니다"
+        log_repair_skip     = "시스템 복구 검사를 건너뛰었습니다"
+        log_sfc_running     = "SFC 스캔을 실행 중...（완료될 때까지 잠시 기다려 주세요）"
+        log_sfc_ok          = "SFC 완료：문제가 감지되지 않았습니다"
+        log_sfc_fixed       = "SFC 완료：손상을 감지하여 복구했습니다"
+        log_dism_running    = "DISM으로 이미지를 복구하는 중...（SFC보다 시간이 더 걸릴 수 있습니다）"
+        log_dism_ok         = "DISM 완료：정상적으로 처리되었습니다"
+        log_cleanup_section = "--- 디스크 정리（Windows 표준） ---"
+        log_cleanup_skip    = "디스크 정리는 최근"
+        log_cleanup_skip2   = "일 이내에 실행됐으므로 건너뜁니다"
+        log_cleanup_setfail = "디스크 정리 대상 항목 설정 실패"
+        log_cleanup_running = "디스크 정리를 실행 중...（Windows Update 찌꺼기가 많으면 시간이 걸릴 수 있습니다）"
+        log_cleanup_ok      = "디스크 정리가 완료되었습니다"
+        log_cleanup_fail    = "디스크 정리 실행 실패"
+        log_cleanup_disabled = "디스크 정리는 설정에서 비활성화되어 있습니다"
+        log_memopt_section  = "--- 메모리 최적화 ---"
+        log_memopt_disabled = "메모리 최적화는 설정에서 비활성화되어 있습니다"
+        log_memdiag_section = "--- Windows 메모리 진단 ---"
+        log_memdiag_started = "Windows 메모리 진단을 시작했습니다. 화면의 안내에 따라 「지금 다시 시작」 또는 「다음 시작 시 확인」을 선택해 주세요."
+        log_memdiag_fail    = "메모리 진단 시작 실패"
+        log_smb_section     = "--- SMB 활성화 ---"
+        log_smb_enabling    = "SMB1.0/CIFS를 활성화하는 중...（적용하려면 재시작이 필요할 수 있습니다）"
+        log_smb_ok          = "SMB1.0/CIFS를 활성화했습니다"
+        log_smb_already     = "SMB1.0/CIFS는 이미 활성화되어 있습니다"
+        log_smb_fail        = "SMB1.0/CIFS 활성화 실패"
+        log_smb_svc_ok      = "파일 공유 관련 서비스（LanmanServer/LanmanWorkstation）를 활성화했습니다"
+        log_smb_svc_warn    = "공유 서비스 활성화가 일부 실패했습니다"
+        log_smb_reboot      = "SMB를 완전히 활성화하려면 재시작이 필요합니다"
+        log_defrag_section  = "--- 디스크 최적화（조각 모음）---"
+        log_defrag_disabled = "디스크 최적화는 설정에서 비활성화되어 있습니다"
+        log_defrag_skip     = "디스크 최적화는 최근"
+        log_defrag_skip2    = "일 이내에 실행됐으므로 건너뜁니다"
+        log_defrag_running  = "디스크를 최적화하는 중...（드라이브 상태에 따라 시간이 걸릴 수 있습니다）"
+        log_defrag_ok       = "디스크 최적화 완료：문제가 없었습니다"
+        log_defrag_fail     = "디스크 최적화 실행 실패"
+        log_printer_ok      = "프린터 정보를 가져왔습니다"
+        log_extra_ok        = "백신・배터리・최근 유지보수 정보를 가져왔습니다"
+        log_battery_prefix  = "배터리："
+        log_send            = "서버로 전송 중..."
+        log_send_ok         = "전송 성공"
+        log_send_fail       = "전송 실패"
+        log_freespace       = "여유 공간:"
+        log_sfc_error       = "SFC 완료：복구할 수 없는 문제가 있습니다（종료 코드"
+        log_dism_warn       = "DISM 완료：종료 코드"
+        log_dism_warn2      = "（확인 필요）"
+        log_defrag_warn     = "디스크 최적화 완료（종료 코드"
+        log_memopt_ok       = "메모리 최적화 완료"
+        log_memopt_proc     = "개의 프로세스 대상, 약"
+        log_memopt_proc2    = "개의 프로세스 대상"
+        log_freed_mb        = "MB 확보"
+        log_wu_summary      = "Windows Update：최근 적용"
+        log_wu_pending      = "보류 중"
+        log_wu_count        = "건"
+        sep_repair          = "── 시스템 복구 ──"
+        sep_cleanup         = "── 정리 ──"
+        sep_diag            = "── 진단 정보 ──"
+        diag_note           = "S.M.A.R.T. 정보・BitLocker 암호화 상태는 매번 자동으로 확인됩니다（빠르기 때문）。"
+        sep_run             = "── 실행 방법 ──"
+        settings_note       = "※ 백그라운드 실행 시, 완료 팝업 외의 확인 대화상자는 표시되지 않습니다.`n　　결과는 실행 파일과 같은 폴더의 Logs 폴더에 로그 파일로 기록됩니다.`n　　시작프로그램 등록은 「작업 스케줄러」에 「$($script:StartupTaskName)」이라는 이름으로 등록됩니다."
+        go_hint_click       = "클릭하면 PC 정보 수집을 시작합니다"
+        confirm_repair_msg  = "시스템 복구 검사（SFC/DISM）를 실행하시겠습니까？（수십 분 정도 걸릴 수 있습니다）"
+        collecting_title    = "PC 정보를 수집하는 중..."
+        confirm_skip_countdown = "초 후 자동으로 건너뜁니다）"
+        err_startup         = "시작프로그램 등록 변경에 실패했습니다."
+        err_wu              = "Windows Update 비활성화/활성화 변경에 실패했습니다."
+        err_od              = "OneDrive 비활성화/활성화 변경에 실패했습니다."
+        err_partial_save    = "설정은 저장했지만, 다음 변경에 실패했습니다："
+        err_check_admin     = "관리자 권한으로 실행 중인지 확인해 주세요."
+        onedrive_confirm_msg = "OneDrive가 활성화되어 있습니다. 비활성화하시겠습니까？（임시 조치용）"
+        log_disk_health_warning = "디스크에서 고장・열화・I/O 오류의 징후가 감지되었습니다. 유지보수 작업 전에 중요한 데이터의 백업을 강력히 권장합니다."
+        disk_health_confirm_msg = "이 PC의 디스크에서 고장・열화・I/O 오류의 징후가 감지되었습니다.`n디스크에 부하가 큰 작업（복구 검사・디스크 정리・조각 모음）을 진행하기 전에`n중요한 데이터의 백업을 강력히 권장합니다.`n`n이대로 유지보수 작업을 계속 진행하시겠습니까？`n（「아니요」를 선택하면 이 작업들은 건너뜁니다）"
+        log_disk_maintenance_skipped = "디스크 이상 징후로 인해 디스크 부하가 큰 유지보수 작업（복구・정리・조각 모음）을 건너뜁니다"
+        log_repair_skip_diskhealth = "디스크 이상 징후로 인해 시스템 복구 검사를 건너뛰었습니다"
+        log_cleanup_skip_diskhealth = "디스크 이상 징후로 인해 디스크 정리를 건너뛰었습니다"
+        log_defrag_skip_diskhealth = "디스크 이상 징후로 인해 디스크 최적화를 건너뛰었습니다"
+        log_onedrive_section = "--- OneDrive 확인 ---"
+        log_onedrive_already_disabled = "OneDrive는 이미 비활성화되어 있습니다"
+        log_onedrive_signedin_warn = "OneDrive에 이미 로그인되어 동기화가 설정되어 있으므로 자동 비활성화를 건너뛰었습니다. 비활성화하려면 먼저 OneDrive에서 로그아웃한 후 다시 실행해 주세요."
+        log_onedrive_disabled_now = "OneDrive를 비활성화했습니다"
+        log_onedrive_disable_fail = "OneDrive 비활성화 실패"
+        log_onedrive_skip   = "OneDrive 비활성화를 건너뛰었습니다"
+        # ---- 자동 업데이트（v1.2.0） ----
+        update_available_msg = "새 버전이 있습니다.`n`n현재: {0}`n최신: {1}`n{2}`n`n지금 업데이트하시겠습니까？（도구가 한 번 종료되고, 업데이트 후 자동으로 다시 시작됩니다）"
+        log_update_check    = "새 버전을 확인하는 중..."
+        log_update_latest   = "최신 버전입니다"
+        log_update_found    = "새 버전이 있습니다:"
+        log_update_download = "업데이트 파일을 다운로드하는 중..."
+        log_update_hash_ng  = "업데이트 파일 검증（SHA-256）에 실패하여 업데이트를 중단했습니다"
+        log_update_fail     = "업데이트 실패"
+        log_update_ps1      = "스크립트(.ps1)로 실행 중이므로 자동 업데이트 대상이 아닙니다"
+        log_update_applying = "업데이트를 적용합니다. 도구를 종료합니다"
+        # ---- 명령 창・자동 종료（v1.3.0） ----
+        settings_showconsole = "SFC/DISM/조각 모음 실행 시 명령 프롬프트 창에 진행 상황 표시"
+        settings_autoclose  = "처리 완료 후 자동으로 도구 닫기"
+        settings_autoclose_sec = "자동으로 닫히기까지의 시간（초）"
+        console_note        = "처리 중입니다. 이 창을 닫지 마세요（닫으면 처리가 중단됩니다）"
+        console_done        = "완료되었습니다. 이 창은 몇 초 후 자동으로 닫힙니다"
+        autoclose_countdown = "모든 처리가 완료되었습니다. {0}초 후 자동으로 닫힙니다"
+        autoclose_stopped   = "모든 처리가 완료되었습니다"
+        btn_stop_autoclose  = "자동으로 닫지 않음"
+        # ---- 메인 화면（v1.4.0） ----
+        steps_title         = "진행 상황"
+        log_title           = "상세 로그"
+        tools_title         = "개별 수동 실행（누르면 바로 실행됩니다）"
+        pc_summary          = "PC 이름: {0}　／　{1}　／　C: 여유 {2}"
+        btn_open_logs       = "로그 폴더"
+        btn_copy_log        = "결과 복사"
+        msg_copied          = "로그를 클립보드에 복사했습니다"
+        go_running          = "실행 중…"
+        go_done             = "✓ 완료"
+        step_1  = "기본 정보"
+        step_2  = "이벤트 로그"
+        step_3  = "디스크・S.M.A.R.T."
+        step_4  = "BitLocker"
+        step_5  = "Windows Update"
+        step_6  = "프린터"
+        step_7  = "보안・배터리 등"
+        step_8  = "서버로 전송"
+        step_9  = "시스템 복구（SFC/DISM）"
+        step_10 = "디스크 정리"
+        step_11 = "메모리 최적화"
+        step_12 = "디스크 조각 모음"
+        step_13 = "OneDrive 확인"
+        # ---- 리포트・재전송・타임아웃（v1.5.0） ----
+        settings_report     = "처리가 끝나면 고객용 결과 리포트（HTML）를 작성"
+        btn_open_report     = "리포트 열기"
+        log_report_ok       = "결과 리포트를 작성했습니다:"
+        log_report_fail     = "결과 리포트 작성 실패"
+        log_send_retry      = "전송에 실패하여 {0}초 후 다시 보냅니다（{1}/{2}）"
+        log_send_saved      = "전송하지 못한 데이터를 저장했습니다. 다음 실행 시 자동으로 보냅니다"
+        log_send_rejected   = "서버가 받아들이지 않았습니다（설정의 URL・API 토큰을 확인하세요）:"
+        log_pending_sending = "지난번에 보내지 못한 데이터를 전송하는 중..."
+        log_pending_ok      = "지난번에 보내지 못한 데이터를 전송했습니다"
+        log_pending_fail    = "지난번에 보내지 못한 데이터는 아직 전송하지 못했습니다（다음에 다시 보냅니다）"
+        log_pending_obsolete = "새 데이터를 전송했으므로, 지난번에 보내지 못한 데이터는 삭제했습니다"
+        log_timeout         = "시간이 너무 오래 걸려 중단했습니다:"
+        msg_busy_close      = "처리 중입니다. 끝날 때까지 기다려 주세요."
+        rpt_title           = "PC 점검 리포트"
+        rpt_run_at          = "실시 일시"
+        rpt_attention       = "확인이 필요한 항목"
+        rpt_no_attention    = "확인이 필요한 항목은 없었습니다."
+        rpt_basic           = "PC 기본 정보"
+        rpt_checks          = "진단 결과"
+        rpt_maint           = "실시한 유지보수"
+        rpt_no_maint        = "유지보수 작업은 하지 않았습니다."
+        rpt_freespace       = "C 드라이브 여유 공간"
+        rpt_disk            = "디스크"
+        rpt_battery         = "배터리"
+        rpt_uptime          = "가동 시간"
+        rpt_crash           = "강제 종료（블루스크린）기록"
+        rpt_diskevents      = "디스크 이상 이벤트"
+        rpt_events          = "이벤트 로그（심각／오류）"
+        rpt_bitlocker       = "BitLocker（암호화）"
+        rpt_av              = "백신 프로그램"
+        rpt_wu              = "Windows Update"
+        rpt_printer         = "프린터"
+        rpt_ok              = "양호"
+        rpt_warn            = "주의"
+        rpt_error           = "조치 필요"
+        rpt_info            = "정보"
+        rpt_footer          = "이 리포트는 PC 정보 수집 도구로 자동 작성되었습니다."
+        # ---- 복원 지점・이전 비교・시작프로그램（v1.6.0） ----
+        settings_restorepoint = "유지보수 전에 시스템 복원 지점 만들기（24시간 이내에 있으면 만들지 않음）"
+        log_rp_section      = "--- 시스템 복원 지점 ---"
+        log_rp_creating     = "복원 지점을 만드는 중...（몇 분 걸릴 수 있습니다）"
+        log_rp_ok           = "복원 지점을 만들었습니다（문제가 생기면 이 시점으로 되돌릴 수 있습니다）"
+        log_rp_recent       = "24시간 이내에 만든 복원 지점（{0}）이 있으므로 새로 만들지 않습니다"
+        log_rp_fail         = "복원 지점을 만들지 못했습니다（시스템 보호가 꺼져 있을 수 있습니다）. 유지보수는 그대로 계속합니다"
+        log_rp_disabled     = "이 PC는 「시스템 보호」가 꺼져 있어 복원 지점을 만들지 않고 진행합니다（켜려면：제어판 → 「시스템」 → 「시스템 보호」에서 C 드라이브를 「켜기」）"
+        settings_report_items = "리포트에 넣을 항목（체크를 해제하면 넣지 않습니다）"
+        rpt_sec_attention   = "확인이 필요한 항목"
+        rpt_sec_compare     = "이전과의 비교"
+        rpt_sec_maint       = "실시한 유지보수"
+        rpt_sec_basic       = "PC 기본 정보"
+        log_startup_ok      = "시작프로그램: {0}개（사용 {1}개）"
+        log_startup_fail    = "시작프로그램 목록을 가져오지 못했습니다"
+        cmp_header          = "이전（{0}）과의 비교"
+        cmp_none            = "이전 데이터가 없습니다. 이번 결과를 다음 비교에 사용합니다"
+        cmp_nochange        = "이전（{0}）과 비교해 큰 변화는 없습니다"
+        cmp_free_down       = "C 드라이브 여유 공간이 이전보다 {0} GB 줄었습니다（{1} GB → {2} GB）"
+        cmp_health          = "디스크 「{0}」의 건강 상태가 바뀌었습니다（{1} → {2}）"
+        cmp_wear            = "디스크 「{0}」의 마모도가 올라갔습니다（{1}% → {2}%）"
+        cmp_used            = "디스크 「{0}」의 사용률이 올라갔습니다（{1}% → {2}%）"
+        cmp_err             = "이벤트 로그 오류가 늘었습니다（{0} 건 → {1} 건）"
+        cmp_crit            = "이벤트 로그 심각 오류가 늘었습니다（{0} 건 → {1} 건）"
+        cmp_battery         = "배터리 열화가 진행되었습니다（설계 용량 대비 {0}% → {1}%）"
+        cmp_crash           = "블루스크린 기록이 늘었습니다（{0} 건 → {1} 건）"
+        cmp_diskev          = "디스크 이상 이벤트가 늘었습니다（{0} 건 → {1} 건）"
+        cmp_startup_new     = "시작프로그램에 새로 추가된 앱: {0}"
+        rpt_compare         = "이전과의 비교"
+        rpt_startup         = "시작프로그램"
+    }
+}
+
+function T {
+    param([string]$Key)
+    $lang = $script:CurrentLang
+    if ($script:I18N.ContainsKey($lang) -and $script:I18N[$lang].ContainsKey($Key)) {
+        return $script:I18N[$lang][$Key]
+    }
+    if ($script:I18N.ja.ContainsKey($Key)) { return $script:I18N.ja[$Key] }
+    return $Key
+}
+
+# レポートに載せられる項目（設定の並び順。キーは ReportHiddenItems に保存する）
+$script:ReportItemKeys = @(
+    @('attention', 'rpt_sec_attention'), @('compare', 'rpt_sec_compare'),
+    @('disk', 'rpt_disk'), @('diskevents', 'rpt_diskevents'), @('battery', 'rpt_battery'), @('uptime', 'rpt_uptime'),
+    @('crash', 'rpt_crash'), @('events', 'rpt_events'), @('bitlocker', 'rpt_bitlocker'), @('av', 'rpt_av'),
+    @('wu', 'rpt_wu'), @('printer', 'rpt_printer'), @('startup', 'rpt_startup'),
+    @('maint', 'rpt_sec_maint'), @('basic', 'rpt_sec_basic')
+)
+
+# 表示言語を早い段階で確定させる（-Settings 経由の設定画面表示より前）
+$script:CurrentLang = (Get-EngrowConfig).Language
+if ([string]::IsNullOrWhiteSpace($script:CurrentLang) -or -not $script:I18N.ContainsKey($script:CurrentLang)) {
+    $script:CurrentLang = "ja"
+}
+
+
+# =====================================================
+# スタートアップ登録（タスクスケジューラ）
+# =====================================================
+$script:StartupTaskName = "PCInfoTool_Startup"
+
+function Test-EngrowStartupEnabled {
+    try {
+        return [bool](Get-ScheduledTask -TaskName $script:StartupTaskName -ErrorAction SilentlyContinue)
+    } catch {
+        return $false
+    }
+}
+
+function Set-EngrowStartup {
+    param([bool]$Enable)
+
+    try {
+        Unregister-ScheduledTask -TaskName $script:StartupTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    } catch {}
+
+    if (-not $Enable) { return $true }
+
+    try {
+        $action    = New-ScheduledTaskAction -Execute $script:AppExePath -Argument "-Silent"
+        $trigger   = New-ScheduledTaskTrigger -AtLogOn
+        $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -RunLevel Highest -LogonType Interactive
+        $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+
+        Register-ScheduledTask -TaskName $script:StartupTaskName `
+            -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
+            -Description "PC情報取得ツールをログオン時にバックグラウンドで自動実行" `
+            -Force | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# =====================================================
+# Windows Update 無効化
+# =====================================================
+# グループポリシー相当のレジストリ設定（NoAutoUpdate）でWindows Updateの
+# 自動更新を止める、業務PCでよく使われる標準的な方法。
+# あわせてwuauserv（Windows Updateサービス）も無効化して念のため二重に止める。
+$script:WuPolicyKeyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU"
+
+function Test-WindowsUpdateDisabled {
+    try {
+        if (-not (Test-Path $script:WuPolicyKeyPath)) { return $false }
+        $val = Get-ItemProperty -Path $script:WuPolicyKeyPath -Name "NoAutoUpdate" -ErrorAction SilentlyContinue
+        return [bool]($val -and $val.NoAutoUpdate -eq 1)
+    } catch {
+        return $false
+    }
+}
+
+function Set-WindowsUpdateDisabled {
+    param([bool]$Disable)
+
+    try {
+        if ($Disable) {
+            if (-not (Test-Path $script:WuPolicyKeyPath)) {
+                New-Item -Path $script:WuPolicyKeyPath -Force | Out-Null
+            }
+            Set-ItemProperty -Path $script:WuPolicyKeyPath -Name "NoAutoUpdate" -Value 1 -Type DWord -Force
+
+            Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
+            Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
+        } else {
+            if (Test-Path $script:WuPolicyKeyPath) {
+                Remove-ItemProperty -Path $script:WuPolicyKeyPath -Name "NoAutoUpdate" -ErrorAction SilentlyContinue
+            }
+            Set-Service -Name wuauserv -StartupType Manual -ErrorAction SilentlyContinue
+            Start-Service -Name wuauserv -ErrorAction SilentlyContinue
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# =====================================================
+# OneDrive 無効化
+# =====================================================
+# グループポリシー相当のレジストリ設定（DisableFileSyncNGSC）でOneDriveの
+# 利用自体を止める、Microsoft公式のグループポリシー「OneDriveをファイル
+# 記憶域として使用不可にする」と同じ方式。アンインストールはせず、
+# 現在の同期プロセス停止とサインイン時自動起動の無効化までにとどめ、
+# 後から元に戻せるようにする。
+$script:OneDrivePolicyKeyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive"
+
+function Test-OneDriveDisabled {
+    try {
+        if (-not (Test-Path $script:OneDrivePolicyKeyPath)) { return $false }
+        $val = Get-ItemProperty -Path $script:OneDrivePolicyKeyPath -Name "DisableFileSyncNGSC" -ErrorAction SilentlyContinue
+        return [bool]($val -and $val.DisableFileSyncNGSC -eq 1)
+    } catch {
+        return $false
+    }
+}
+
+function Set-OneDriveDisabled {
+    param([bool]$Disable)
+
+    try {
+        if ($Disable) {
+            if (-not (Test-Path $script:OneDrivePolicyKeyPath)) {
+                New-Item -Path $script:OneDrivePolicyKeyPath -Force | Out-Null
+            }
+            Set-ItemProperty -Path $script:OneDrivePolicyKeyPath -Name "DisableFileSyncNGSC" -Value 1 -Type DWord -Force
+
+            # 現在起動中のOneDriveを停止
+            Stop-Process -Name "OneDrive" -Force -ErrorAction SilentlyContinue
+
+            # サインイン時の自動起動を無効化（現在ログオン中ユーザーのみ）
+            Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "OneDrive" -ErrorAction SilentlyContinue
+        } else {
+            if (Test-Path $script:OneDrivePolicyKeyPath) {
+                Remove-ItemProperty -Path $script:OneDrivePolicyKeyPath -Name "DisableFileSyncNGSC" -ErrorAction SilentlyContinue
+            }
+
+            # 自動起動とプロセスを復元（実体exeが見つかった場合のみ）
+            $oneDriveExe = "$env:LOCALAPPDATA\Microsoft\OneDrive\OneDrive.exe"
+            if (Test-Path $oneDriveExe) {
+                Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" `
+                    -Name "OneDrive" -Value "`"$oneDriveExe`" /background" -Force
+                Start-Process -FilePath $oneDriveExe -ArgumentList "/background" -ErrorAction SilentlyContinue
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# OneDriveにアカウントがサインインし、同期設定まで済んでいるかを確認する。
+# レジストリのAccountsキー配下（Personal/Business1等）にUserEmailが
+# 記録されていれば、サインイン済み＝同期が設定されていると判断する。
+function Test-OneDriveSignedIn {
+    try {
+        $accountsPath = "HKCU:\Software\Microsoft\OneDrive\Accounts"
+        if (-not (Test-Path $accountsPath)) { return $false }
+        $subkeys = Get-ChildItem -Path $accountsPath -ErrorAction SilentlyContinue
+        foreach ($key in $subkeys) {
+            $props = Get-ItemProperty -Path $key.PSPath -ErrorAction SilentlyContinue
+            if ($props -and $props.UserEmail) { return $true }
+        }
+        return $false
+    } catch {
+        return $false
+    }
+}
+
+# =====================================================
+# 自動更新（v1.2.0）
+# =====================================================
+# 受信側GAS（v2.6.0以降）の doGet が配信窓口になる。
+#   ?action=version  … { version, sha256, notes, published }
+#   ?action=download … { version, sha256, data(Base64) }
+# 実行中のexeは自分自身を上書きできないため、一時フォルダに差し替え用の
+# 小さなスクリプトを書き出して別プロセスで起動し、本体が終了してから
+# exeを入れ替える。旧exeは「.bak」として残し、差し替えに失敗した場合は
+# 自動で元に戻す。.ps1で直接実行している場合は対象外。
+
+function Get-UpdateUrl {
+    param([hashtable]$Config, [string]$Action)
+    $token = [uri]::EscapeDataString([string]$Config.ApiToken)
+    return "$($Config.GasUrl)?action=$Action&token=$token"
+}
+
+# 新しいバージョンがあればその情報を返す。無い・取得失敗なら $null
+function Get-AvailableUpdate {
+    param([hashtable]$Config)
+    # v1.8.0：APIトークンが空（仮受付）のときは、自動更新の問い合わせをしない（トークンが要るため）
+    if ([string]::IsNullOrWhiteSpace([string]$Config.ApiToken)) { return $null }
+    try {
+        $info = Invoke-RestMethod -Uri (Get-UpdateUrl $Config "version") -Method Get -TimeoutSec 20
+        if (-not $info -or [string]::IsNullOrWhiteSpace([string]$info.version)) { return $null }
+        if ([version]$info.version -gt [version]$script:AppVersion) { return $info }
+    } catch {}
+    return $null
+}
+
+# ダウンロード・SHA-256検証のうえ、差し替えスクリプトを起動する。
+# 成功時 $true を返すので、呼び出し側は直後に本体を終了すること。
+function Start-SelfUpdate {
+    param(
+        [hashtable]$Config,
+        $Info,
+        [scriptblock]$Status,
+        [switch]$Restart
+    )
+
+    if ($script:AppExePath -notmatch '\.exe$') {
+        & $Status (T "log_update_ps1") "Info"
+        return $false
+    }
+
+    $workDir = Join-Path $env:TEMP "PCInfoTool_Update"
+    try {
+        if (-not (Test-Path $workDir)) { New-Item -ItemType Directory -Path $workDir -Force | Out-Null }
+        $newExe = Join-Path $workDir "PCInfoTool_new.exe"
+
+        & $Status (T "log_update_download") "Info"
+        $res = Invoke-RestMethod -Uri (Get-UpdateUrl $Config "download") -Method Get -TimeoutSec 120
+        if (-not $res -or -not $res.data) { throw "ダウンロード応答が空です（$($res.error)）" }
+
+        [System.IO.File]::WriteAllBytes($newExe, [Convert]::FromBase64String([string]$res.data))
+
+        $actual = (Get-FileHash -Path $newExe -Algorithm SHA256).Hash
+        if ([string]::IsNullOrWhiteSpace([string]$Info.sha256) -or $actual -ne ([string]$Info.sha256).ToUpper()) {
+            Remove-Item $newExe -Force -ErrorAction SilentlyContinue
+            & $Status (T "log_update_hash_ng") "Error"
+            return $false
+        }
+
+        # 差し替え用バッチ（本体プロセスの終了を待ってから入れ替える）
+        # v1.3.0：PowerShellスクリプト(.ps1)だとスマートアプリコントロール等で
+        # 未署名スクリプトとして制限される場合があるため、バッチ(.cmd)に変更。
+        # 文字化け対策で中身はASCIIのみ（日本語パスは引数で渡す）
+        $updater = Join-Path $workDir "apply_update.cmd"
+        $batch = @'
+@echo off
+setlocal
+set "TPID=%~1"
+set "SRC=%~2"
+set "DST=%~3"
+set "RESTART=%~4"
+set "LOG=%~dp0apply_update.log"
+set /a W=0
+:wait
+tasklist /FI "PID eq %TPID%" 2>nul | find "%TPID%" >nul
+if errorlevel 1 goto doit
+set /a W+=1
+if %W% GEQ 120 goto doit
+ping -n 2 127.0.0.1 >nul
+goto wait
+:doit
+copy /y "%DST%" "%DST%.bak" >nul 2>&1
+set /a N=0
+:retry
+copy /y "%SRC%" "%DST%" >nul 2>&1
+if not errorlevel 1 goto ok
+set /a N+=1
+if %N% GEQ 10 goto fail
+ping -n 3 127.0.0.1 >nul
+goto retry
+:ok
+del /q "%SRC%" >nul 2>&1
+echo %date% %time% update ok: %DST%>>"%LOG%"
+goto restart
+:fail
+echo %date% %time% update failed, restore backup>>"%LOG%"
+copy /y "%DST%.bak" "%DST%" >nul 2>&1
+:restart
+if "%RESTART%"=="1" start "" "%DST%"
+endlocal
+'@
+        [System.IO.File]::WriteAllText($updater, ($batch -replace "`r?`n", "`r`n"), [System.Text.Encoding]::ASCII)
+
+        $restartFlag = if ($Restart) { "1" } else { "0" }
+        $argList = "/c `"`"$updater`" $PID `"$newExe`" `"$($script:AppExePath)`" $restartFlag`""
+        Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList $argList -WindowStyle Hidden
+
+        & $Status (T "log_update_applying") "Info"
+        return $true
+    } catch {
+        & $Status ((T "log_update_fail") + ": $($_.Exception.Message)") "Error"
+        return $false
+    }
+}
+
+# =====================================================
+# 設定画面
+# =====================================================
+
+function Show-HelpForm {
+
+    $helpText_ja = @'
+■ このツールでできること
+PCの状態を調べて送信し、そのあと簡単なメンテナンスを行います。
+「Go！」を1回押すだけで、下の順番で自動で進みます。
+
+────────────────
+① PCの状態を調べる（毎回）
+────────────────
+・基本情報（メーカー・機種・CPU・メモリ・IPアドレスなど）
+・イベントログ（Windowsが記録したエラー）
+・ディスクの状態（使用率・健康状態・消耗度）
+・ディスクの異常（不良ブロック・読み書きエラーなど）
+・BitLocker（暗号化）の状態
+・Windows Updateの状態（設定でON/OFF）
+・プリンター、ウイルス対策ソフト、バッテリーの劣化
+・連続稼働日数、ブルースクリーンの記録、前回のメンテナンス日時
+・スタートアップアプリ（Windowsの起動時に自動で動くアプリ）の一覧
+・前回との比較（空き容量が大きく減った、エラーが増えた、
+　スタートアップにアプリが増えた、などを知らせます）
+
+────────────────
+② サーバーへ送る
+────────────────
+・調べた結果を、設定した送信先へ送ります。
+・メンテナンスより先に送るので、途中で止まってもデータは届きます。
+・送れなかったときは3回まで送り直します。それでもだめなときは保存しておき、
+　次に起動したときに自動で送ります。
+
+────────────────
+③ メンテナンス（設定でON/OFF）
+────────────────
+・最初にシステムの復元ポイントを作ります（何かあっても、この時点に戻せます）
+　「システムの保護」が無効なPCでは、そのことを表示して作らずに進みます。
+・システム修復（SFC / DISM）
+・ディスククリーンアップ（ごみ箱・一時ファイル・更新の残りなど）
+・メモリの最適化
+・デフラグ（SSDはWindowsが自動でTrimに切り替えます）
+・OneDriveの確認
+※ディスクに異常が見つかったときは、先にバックアップをおすすめする確認が出ます。
+　バックグラウンド実行では、ディスクに負担のかかる処理は自動でスキップします。
+
+────────────────
+④ 結果レポート
+────────────────
+・終わると、お客様にそのまま見せられる結果レポート（HTML）を作ります。
+・「レポートを開く」ボタンで表示できます。印刷やPDF保存もできます。
+・保存先は、このツールと同じ場所の「Logs」フォルダーです。
+・レポートに載せる項目は、設定で選べます（お客様に見せない項目を外せます）。
+
+────────────────
+画面の使い方
+────────────────
+・Go！ ………… 全部の処理を順番に実行します
+・進行状況 …… 終わった項目に ✓、実行中の項目に ▶ が付きます
+・個別に手動実行 … 1つの処理だけをすぐに実行します
+・ログフォルダー … ログとレポートの保存場所を開きます
+・結果をコピー …… 画面のログをコピーします（チャットやメールに貼れます）
+・設定 ………… 各機能のON/OFF、送信先などを変えます
+　（起動時にShiftキーを押したままでも開けます）
+
+────────────────
+そのほか
+────────────────
+・自動更新：起動のたびに新しい版を確認し、あれば入れ替えます。
+・自動実行：Windowsにログオンしたとき、画面を出さずに実行できます。
+・ログは30日たつと自動で消えます（設定で変更できます）。
+・時間のかかる処理（SFC・DISM・デフラグ）は、コマンド画面で進み具合を表示します。
+　この画面は閉じないでください。
+・表示言語：日本語／韓国語（設定で切り替え。次回起動から反映）
+'@
+
+    $helpText_ko = @'
+■ 이 도구로 할 수 있는 일
+PC 상태를 확인하여 전송하고, 그 후 간단한 유지보수를 합니다.
+「Go！」를 한 번 누르면 아래 순서대로 자동으로 진행됩니다.
+
+────────────────
+① PC 상태 확인（매번）
+────────────────
+・기본 정보（제조사・모델・CPU・메모리・IP 주소 등）
+・이벤트 로그（Windows가 기록한 오류）
+・디스크 상태（사용률・건강 상태・마모도）
+・디스크 이상（불량 블록・읽기/쓰기 오류 등）
+・BitLocker（암호화）상태
+・Windows Update 상태（설정에서 ON/OFF）
+・프린터, 백신 프로그램, 배터리 열화
+・연속 가동 일수, 블루스크린 기록, 최근 유지보수 일시
+・시작프로그램（Windows 시작 시 자동으로 실행되는 앱）목록
+・이전과의 비교（여유 공간이 크게 줄었다, 오류가 늘었다,
+　시작프로그램에 앱이 늘었다 등을 알려줍니다）
+
+────────────────
+② 서버로 전송
+────────────────
+・확인한 결과를 설정한 전송 대상으로 보냅니다.
+・유지보수보다 먼저 보내므로, 도중에 멈춰도 데이터는 전달됩니다.
+・전송에 실패하면 3번까지 다시 보냅니다. 그래도 안 되면 저장해 두고,
+　다음 실행 시 자동으로 보냅니다.
+
+────────────────
+③ 유지보수（설정에서 ON/OFF）
+────────────────
+・먼저 시스템 복원 지점을 만듭니다（문제가 생겨도 이 시점으로 되돌릴 수 있습니다）
+　「시스템 보호」가 꺼져 있는 PC에서는 그 사실을 표시하고 만들지 않고 진행합니다.
+・시스템 복구（SFC / DISM）
+・디스크 정리（휴지통・임시 파일・업데이트 찌꺼기 등）
+・메모리 최적화
+・디스크 조각 모음（SSD는 Windows가 자동으로 Trim으로 전환）
+・OneDrive 확인
+※디스크 이상이 발견되면, 먼저 백업을 권장하는 확인이 나옵니다.
+　백그라운드 실행에서는 디스크에 부담이 큰 작업을 자동으로 건너뜁니다.
+
+────────────────
+④ 결과 리포트
+────────────────
+・끝나면 고객에게 그대로 보여줄 수 있는 결과 리포트（HTML）를 만듭니다.
+・「리포트 열기」 버튼으로 볼 수 있습니다. 인쇄나 PDF 저장도 가능합니다.
+・저장 위치는 이 도구와 같은 위치의 「Logs」 폴더입니다.
+・리포트에 넣을 항목은 설정에서 고를 수 있습니다（고객에게 보여주지 않을 항목을 뺄 수 있습니다）.
+
+────────────────
+화면 사용법
+────────────────
+・Go！ ………… 모든 처리를 순서대로 실행합니다
+・진행 상황 …… 끝난 항목에 ✓, 실행 중인 항목에 ▶ 가 표시됩니다
+・개별 수동 실행 … 하나의 처리만 바로 실행합니다
+・로그 폴더 …… 로그와 리포트 저장 위치를 엽니다
+・결과 복사 …… 화면의 로그를 복사합니다（채팅이나 메일에 붙여넣기 가능）
+・설정 ………… 각 기능의 ON/OFF, 전송 대상 등을 변경합니다
+　（시작 시 Shift 키를 누르고 있어도 열 수 있습니다）
+
+────────────────
+기타
+────────────────
+・자동 업데이트：시작할 때마다 새 버전을 확인하고, 있으면 교체합니다.
+・자동 실행：Windows 로그온 시 화면 없이 실행할 수 있습니다.
+・로그는 30일이 지나면 자동으로 삭제됩니다（설정에서 변경 가능）.
+・시간이 걸리는 작업（SFC・DISM・조각 모음）은 명령 창에 진행 상황을 표시합니다.
+　이 창은 닫지 마세요.
+・표시 언어：일본어／한국어（설정에서 전환. 다음 실행부터 적용）
+'@
+
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = T "help_title"
+    $f.Size = New-Object System.Drawing.Size(640, 620)
+    $f.StartPosition = "CenterScreen"
+    $f.FormBorderStyle = "Sizable"
+    $f.MinimizeBox = $false
+    $f.TopMost = $false
+    if ($script:MainForm -and -not $script:MainForm.IsDisposed) {
+        $f.Owner = $script:MainForm
+    }
+
+    $textBox = New-Object System.Windows.Forms.RichTextBox
+    $textBox.Location = New-Object System.Drawing.Point(15, 15)
+    $textBox.Size = New-Object System.Drawing.Size(595, 500)
+    $textBox.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor `
+                       [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
+    $textBox.ReadOnly = $true
+    $textBox.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10)
+    $textBox.Text = if ($script:CurrentLang -eq "ko") { $helpText_ko } else { $helpText_ja }
+    $f.Controls.Add($textBox)
+
+    $btnCloseHelp = New-Object System.Windows.Forms.Button
+    $btnCloseHelp.Text = T "btn_close"
+    $btnCloseHelp.Location = New-Object System.Drawing.Point(520, 530)
+    $btnCloseHelp.Size = New-Object System.Drawing.Size(90, 30)
+    $btnCloseHelp.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right
+    $btnCloseHelp.Add_Click({ $f.Close() })
+    $f.Controls.Add($btnCloseHelp)
+
+    $f.ShowDialog() | Out-Null
+}
+
+function Show-SettingsForm {
+
+    $cfg = Get-EngrowConfig
+
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = T "settings_title"
+    $f.Size = New-Object System.Drawing.Size(500, 560)
+    $f.StartPosition = "CenterScreen"
+    $f.FormBorderStyle = "FixedDialog"
+    $f.MaximizeBox = $false
+    $f.TopMost = $false
+    $f.AutoScroll = $true
+    if ($script:MainForm -and -not $script:MainForm.IsDisposed) {
+        $f.Owner = $script:MainForm
+    }
+
+    $y = 15
+    function Add-Label($text, $y) {
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $text
+        $l.Location = New-Object System.Drawing.Point(15, $y)
+        $l.Size = New-Object System.Drawing.Size(460, 20)
+        $f.Controls.Add($l)
+    }
+
+    # 保存済みの設定値がNumericUpDownの許容範囲（Minimum〜Maximum）外だと、
+    # .Valueへの代入時に例外が発生し、それ以降のコントロール（保存ボタンを含む）が
+    # 一切作られなくなる問題があったため、範囲内に安全にクランプしてから設定する。
+    function Set-SafeNumericValue {
+        param([System.Windows.Forms.NumericUpDown]$Control, $Value)
+        try {
+            $v = [decimal]$Value
+        } catch {
+            $v = $Control.Minimum
+        }
+        if ($v -lt $Control.Minimum) { $v = $Control.Minimum }
+        if ($v -gt $Control.Maximum) { $v = $Control.Maximum }
+        $Control.Value = $v
+    }
+
+    Add-Label (T "settings_language") $y
+    $y += 20
+    $cmbLanguage = New-Object System.Windows.Forms.ComboBox
+    $cmbLanguage.Location = New-Object System.Drawing.Point(15, $y)
+    $cmbLanguage.Size = New-Object System.Drawing.Size(200, 22)
+    $cmbLanguage.DropDownStyle = "DropDownList"
+    $cmbLanguage.Items.Add("日本語") | Out-Null
+    $cmbLanguage.Items.Add("한국어") | Out-Null
+    $cmbLanguage.SelectedIndex = if ($cfg.Language -eq "ko") { 1 } else { 0 }
+    $f.Controls.Add($cmbLanguage)
+    $y += 22
+
+    $lblLangNote = New-Object System.Windows.Forms.Label
+    $lblLangNote.Text = T "settings_lang_note"
+    $lblLangNote.Location = New-Object System.Drawing.Point(15, $y)
+    $lblLangNote.Size = New-Object System.Drawing.Size(460, 18)
+    $lblLangNote.ForeColor = [System.Drawing.Color]::Gray
+    $f.Controls.Add($lblLangNote)
+    $y += 30
+
+    Add-Label (T "settings_gas_url") $y
+    $y += 20
+    $txtGasUrl = New-Object System.Windows.Forms.TextBox
+    $txtGasUrl.Location = New-Object System.Drawing.Point(15, $y)
+    $txtGasUrl.Size = New-Object System.Drawing.Size(460, 22)
+    $txtGasUrl.Text = $cfg.GasUrl
+    $f.Controls.Add($txtGasUrl)
+    $y += 35
+
+    Add-Label (T "settings_api_token") $y
+    $y += 20
+    $txtApiToken = New-Object System.Windows.Forms.TextBox
+    $txtApiToken.Location = New-Object System.Drawing.Point(15, $y)
+    $txtApiToken.Size = New-Object System.Drawing.Size(460, 22)
+    $txtApiToken.Text = $cfg.ApiToken
+    $f.Controls.Add($txtApiToken)
+    $y += 35
+
+    Add-Label (T "settings_days_ago") $y
+    $numDaysAgo = New-Object System.Windows.Forms.NumericUpDown
+    $numDaysAgo.Location = New-Object System.Drawing.Point(230, $y)
+    $numDaysAgo.Size = New-Object System.Drawing.Size(60, 22)
+    $numDaysAgo.Minimum = 1
+    $numDaysAgo.Maximum = 90
+    Set-SafeNumericValue -Control $numDaysAgo -Value $cfg.DaysAgo
+    $f.Controls.Add($numDaysAgo)
+    $numDaysAgo.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 35
+
+    $chkEventCritical = New-Object System.Windows.Forms.CheckBox
+    $chkEventCritical.Text = T "settings_event_critical"
+    $chkEventCritical.Location = New-Object System.Drawing.Point(15, $y)
+    $chkEventCritical.Size = New-Object System.Drawing.Size(460, 22)
+    $chkEventCritical.Checked = [bool]$cfg.EventLogCriticalEnabled
+    $f.Controls.Add($chkEventCritical)
+    $y += 26
+
+    Add-Label (T "settings_event_excluded") $y
+    $y += 20
+    $txtEventExcluded = New-Object System.Windows.Forms.TextBox
+    $txtEventExcluded.Location = New-Object System.Drawing.Point(15, $y)
+    $txtEventExcluded.Size = New-Object System.Drawing.Size(460, 22)
+    $txtEventExcluded.Text = $cfg.EventLogExcludedIds
+    $f.Controls.Add($txtEventExcluded)
+    $y += 35
+
+    Add-Label (T "settings_event_topn") $y
+    $numEventTopN = New-Object System.Windows.Forms.NumericUpDown
+    $numEventTopN.Location = New-Object System.Drawing.Point(280, $y)
+    $numEventTopN.Size = New-Object System.Drawing.Size(60, 22)
+    $numEventTopN.Minimum = 1
+    $numEventTopN.Maximum = 50
+    Set-SafeNumericValue -Control $numEventTopN -Value $cfg.EventLogTopN
+    $f.Controls.Add($numEventTopN)
+    $numEventTopN.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 35
+
+    Add-Label (T "settings_disk_alert") $y
+    $numDiskAlert = New-Object System.Windows.Forms.NumericUpDown
+    $numDiskAlert.Location = New-Object System.Drawing.Point(300, $y)
+    $numDiskAlert.Size = New-Object System.Drawing.Size(60, 22)
+    $numDiskAlert.Minimum = 50
+    $numDiskAlert.Maximum = 99
+    Set-SafeNumericValue -Control $numDiskAlert -Value $cfg.DiskAlertThreshold
+    $f.Controls.Add($numDiskAlert)
+    $numDiskAlert.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 40
+
+    Add-Label (T "settings_uptime_warn") $y
+    $numUptimeWarn = New-Object System.Windows.Forms.NumericUpDown
+    $numUptimeWarn.Location = New-Object System.Drawing.Point(300, $y)
+    $numUptimeWarn.Size = New-Object System.Drawing.Size(60, 22)
+    $numUptimeWarn.Minimum = 1
+    $numUptimeWarn.Maximum = 365
+    Set-SafeNumericValue -Control $numUptimeWarn -Value $cfg.UptimeWarnDays
+    $f.Controls.Add($numUptimeWarn)
+    $numUptimeWarn.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 40
+
+    Add-Label (T "settings_jitter") $y
+    $numJitter = New-Object System.Windows.Forms.NumericUpDown
+    $numJitter.Location = New-Object System.Drawing.Point(300, $y)
+    $numJitter.Size = New-Object System.Drawing.Size(60, 22)
+    $numJitter.Minimum = 0
+    $numJitter.Maximum = 60
+    Set-SafeNumericValue -Control $numJitter -Value $cfg.ScheduledJitterMaxMinutes
+    $f.Controls.Add($numJitter)
+    $numJitter.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 40
+
+    $chkDiskEventExternal = New-Object System.Windows.Forms.CheckBox
+    $chkDiskEventExternal.Text = T "settings_diskevent_external"
+    $chkDiskEventExternal.Location = New-Object System.Drawing.Point(15, $y)
+    $chkDiskEventExternal.Size = New-Object System.Drawing.Size(460, 22)
+    $chkDiskEventExternal.Checked = [bool]$cfg.DiskEventLogIncludeExternal
+    $f.Controls.Add($chkDiskEventExternal)
+    $y += 30
+
+    Add-Label (T "settings_diskevent_retry") $y
+    $numDiskEventRetry = New-Object System.Windows.Forms.NumericUpDown
+    $numDiskEventRetry.Location = New-Object System.Drawing.Point(320, $y)
+    $numDiskEventRetry.Size = New-Object System.Drawing.Size(60, 22)
+    $numDiskEventRetry.Minimum = 1
+    $numDiskEventRetry.Maximum = 100
+    Set-SafeNumericValue -Control $numDiskEventRetry -Value $cfg.DiskEventRetryThreshold
+    $f.Controls.Add($numDiskEventRetry)
+    $numDiskEventRetry.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 40
+
+    $chkBeep = New-Object System.Windows.Forms.CheckBox
+    $chkBeep.Text = T "settings_beep"
+    $chkBeep.Location = New-Object System.Drawing.Point(15, $y)
+    $chkBeep.Size = New-Object System.Drawing.Size(460, 22)
+    $chkBeep.Checked = [bool]$cfg.EnableBeep
+    $f.Controls.Add($chkBeep)
+    $y += 35
+
+    $sep1 = New-Object System.Windows.Forms.Label
+    $sep1.Text = T "sep_repair"
+    $sep1.Location = New-Object System.Drawing.Point(15, $y)
+    $sep1.Size = New-Object System.Drawing.Size(460, 18)
+    $sep1.ForeColor = [System.Drawing.Color]::DimGray
+    $f.Controls.Add($sep1)
+    $y += 24
+
+    $chkSfcEnabled = New-Object System.Windows.Forms.CheckBox
+    $chkSfcEnabled.Text = T "settings_sfc"
+    $chkSfcEnabled.Location = New-Object System.Drawing.Point(15, $y)
+    $chkSfcEnabled.Size = New-Object System.Drawing.Size(460, 22)
+    $chkSfcEnabled.Checked = [bool]$cfg.SfcRepairEnabled
+    $f.Controls.Add($chkSfcEnabled)
+    $y += 26
+
+    $chkDismEnabled = New-Object System.Windows.Forms.CheckBox
+    $chkDismEnabled.Text = T "settings_dism"
+    $chkDismEnabled.Location = New-Object System.Drawing.Point(15, $y)
+    $chkDismEnabled.Size = New-Object System.Drawing.Size(460, 22)
+    $chkDismEnabled.Checked = [bool]$cfg.DismRepairEnabled
+    $f.Controls.Add($chkDismEnabled)
+    $y += 26
+
+    $chkAutoRepair = New-Object System.Windows.Forms.CheckBox
+    $chkAutoRepair.Text = T "settings_auto_repair"
+    $chkAutoRepair.Location = New-Object System.Drawing.Point(35, $y)
+    $chkAutoRepair.Size = New-Object System.Drawing.Size(440, 22)
+    $chkAutoRepair.Checked = [bool]$cfg.AutoRunRepair
+    $f.Controls.Add($chkAutoRepair)
+    $y += 30
+
+    Add-Label (T "settings_repair_timeout") $y
+    $numRepairTimeout = New-Object System.Windows.Forms.NumericUpDown
+    $numRepairTimeout.Location = New-Object System.Drawing.Point(35, ($y + 20))
+    $numRepairTimeout.Size = New-Object System.Drawing.Size(70, 22)
+    $numRepairTimeout.Minimum = 0
+    $numRepairTimeout.Maximum = 600
+    Set-SafeNumericValue -Control $numRepairTimeout -Value $cfg.RepairConfirmTimeoutSeconds
+    $f.Controls.Add($numRepairTimeout)
+    $y += 46
+
+    $sep2 = New-Object System.Windows.Forms.Label
+    $sep2.Text = T "sep_cleanup"
+    $sep2.Location = New-Object System.Drawing.Point(15, $y)
+    $sep2.Size = New-Object System.Drawing.Size(460, 18)
+    $sep2.ForeColor = [System.Drawing.Color]::DimGray
+    $f.Controls.Add($sep2)
+    $y += 24
+
+    $chkDiskCleanup = New-Object System.Windows.Forms.CheckBox
+    $chkDiskCleanup.Text = T "settings_diskcleanup"
+    $chkDiskCleanup.Location = New-Object System.Drawing.Point(15, $y)
+    $chkDiskCleanup.Size = New-Object System.Drawing.Size(460, 22)
+    $chkDiskCleanup.Checked = [bool]$cfg.DiskCleanupEnabled
+    $f.Controls.Add($chkDiskCleanup)
+    $y += 26
+
+    Add-Label (T "settings_diskcleanup_interval") $y
+    $numDiskCleanupInterval = New-Object System.Windows.Forms.NumericUpDown
+    $numDiskCleanupInterval.Location = New-Object System.Drawing.Point(35, ($y + 20))
+    $numDiskCleanupInterval.Size = New-Object System.Drawing.Size(70, 22)
+    $numDiskCleanupInterval.Minimum = 1
+    $numDiskCleanupInterval.Maximum = 90
+    Set-SafeNumericValue -Control $numDiskCleanupInterval -Value $cfg.DiskCleanupIntervalDays
+    $f.Controls.Add($numDiskCleanupInterval)
+    $y += 46
+
+    $chkMemOpt = New-Object System.Windows.Forms.CheckBox
+    $chkMemOpt.Text = T "settings_memopt"
+    $chkMemOpt.Location = New-Object System.Drawing.Point(15, $y)
+    $chkMemOpt.Size = New-Object System.Drawing.Size(460, 22)
+    $chkMemOpt.Checked = [bool]$cfg.MemoryOptimizeEnabled
+    $f.Controls.Add($chkMemOpt)
+    $y += 26
+
+    $chkDefrag = New-Object System.Windows.Forms.CheckBox
+    $chkDefrag.Text = T "settings_defrag"
+    $chkDefrag.Location = New-Object System.Drawing.Point(15, $y)
+    $chkDefrag.Size = New-Object System.Drawing.Size(460, 22)
+    $chkDefrag.Checked = [bool]$cfg.DefragEnabled
+    $f.Controls.Add($chkDefrag)
+    $y += 26
+
+    Add-Label (T "settings_defrag_interval") $y
+    $numDefragInterval = New-Object System.Windows.Forms.NumericUpDown
+    $numDefragInterval.Location = New-Object System.Drawing.Point(35, ($y + 20))
+    $numDefragInterval.Size = New-Object System.Drawing.Size(70, 22)
+    $numDefragInterval.Minimum = 1
+    $numDefragInterval.Maximum = 90
+    Set-SafeNumericValue -Control $numDefragInterval -Value $cfg.DefragIntervalDays
+    $f.Controls.Add($numDefragInterval)
+    $y += 46
+
+    $sepDiag = New-Object System.Windows.Forms.Label
+    $sepDiag.Text = T "sep_diag"
+    $sepDiag.Location = New-Object System.Drawing.Point(15, $y)
+    $sepDiag.Size = New-Object System.Drawing.Size(460, 18)
+    $sepDiag.ForeColor = [System.Drawing.Color]::DimGray
+    $f.Controls.Add($sepDiag)
+    $y += 24
+
+    $lblDiagNote = New-Object System.Windows.Forms.Label
+    $lblDiagNote.Text = T "diag_note"
+    $lblDiagNote.Location = New-Object System.Drawing.Point(15, $y)
+    $lblDiagNote.Size = New-Object System.Drawing.Size(460, 18)
+    $lblDiagNote.ForeColor = [System.Drawing.Color]::Gray
+    $f.Controls.Add($lblDiagNote)
+    $y += 24
+
+    $chkWinUpdate = New-Object System.Windows.Forms.CheckBox
+    $chkWinUpdate.Text = T "settings_winupdate_check"
+    $chkWinUpdate.Location = New-Object System.Drawing.Point(15, $y)
+    $chkWinUpdate.Size = New-Object System.Drawing.Size(460, 34)
+    $chkWinUpdate.Checked = [bool]$cfg.WindowsUpdateCheckEnabled
+    $f.Controls.Add($chkWinUpdate)
+    $y += 40
+
+    $chkWuDisable = New-Object System.Windows.Forms.CheckBox
+    $chkWuDisable.Text = T "settings_winupdate_disable"
+    $chkWuDisable.Location = New-Object System.Drawing.Point(15, $y)
+    $chkWuDisable.Size = New-Object System.Drawing.Size(460, 22)
+    # 設定ファイルではなく、実際にレジストリ/サービスの状態を見て初期状態を決める
+    $chkWuDisable.Checked = Test-WindowsUpdateDisabled
+    $f.Controls.Add($chkWuDisable)
+    $y += 24
+
+    $lblWuWarn = New-Object System.Windows.Forms.Label
+    $lblWuWarn.Text = "※ " + (T "settings_winupdate_warn")
+    $lblWuWarn.Location = New-Object System.Drawing.Point(35, $y)
+    $lblWuWarn.Size = New-Object System.Drawing.Size(440, 34)
+    $lblWuWarn.ForeColor = [System.Drawing.Color]::Firebrick
+    $f.Controls.Add($lblWuWarn)
+    $y += 44
+
+    $chkOneDriveDisable = New-Object System.Windows.Forms.CheckBox
+    $chkOneDriveDisable.Text = T "settings_onedrive_disable"
+    $chkOneDriveDisable.Location = New-Object System.Drawing.Point(15, $y)
+    $chkOneDriveDisable.Size = New-Object System.Drawing.Size(460, 22)
+    # 設定ファイルではなく、実際にレジストリの状態を見て初期状態を決める
+    $chkOneDriveDisable.Checked = Test-OneDriveDisabled
+    $f.Controls.Add($chkOneDriveDisable)
+    $y += 24
+
+    $lblOdWarn = New-Object System.Windows.Forms.Label
+    $lblOdWarn.Text = "※ " + (T "settings_onedrive_warn")
+    $lblOdWarn.Location = New-Object System.Drawing.Point(35, $y)
+    $lblOdWarn.Size = New-Object System.Drawing.Size(440, 34)
+    $lblOdWarn.ForeColor = [System.Drawing.Color]::Firebrick
+    $f.Controls.Add($lblOdWarn)
+    $y += 44
+
+    $sep3 = New-Object System.Windows.Forms.Label
+    $sep3.Text = T "sep_run"
+    $sep3.Location = New-Object System.Drawing.Point(15, $y)
+    $sep3.Size = New-Object System.Drawing.Size(460, 18)
+    $sep3.ForeColor = [System.Drawing.Color]::DimGray
+    $f.Controls.Add($sep3)
+    $y += 24
+
+    $chkAutoUpdate = New-Object System.Windows.Forms.CheckBox
+    $chkAutoUpdate.Text = T "settings_autoupdate"
+    $chkAutoUpdate.Location = New-Object System.Drawing.Point(15, $y)
+    $chkAutoUpdate.Size = New-Object System.Drawing.Size(460, 22)
+    $chkAutoUpdate.Checked = [bool]$cfg.AutoUpdateEnabled
+    $f.Controls.Add($chkAutoUpdate)
+    $y += 30
+
+    $chkShowConsole = New-Object System.Windows.Forms.CheckBox
+    $chkShowConsole.Text = T "settings_showconsole"
+    $chkShowConsole.Location = New-Object System.Drawing.Point(15, $y)
+    $chkShowConsole.Size = New-Object System.Drawing.Size(460, 22)
+    $chkShowConsole.Checked = [bool]$cfg.ShowCommandWindow
+    $f.Controls.Add($chkShowConsole)
+    $y += 30
+
+    $chkRestorePoint = New-Object System.Windows.Forms.CheckBox
+    $chkRestorePoint.Text = T "settings_restorepoint"
+    $chkRestorePoint.Location = New-Object System.Drawing.Point(15, $y)
+    $chkRestorePoint.Size = New-Object System.Drawing.Size(460, 34)
+    $chkRestorePoint.Checked = [bool]$cfg.CreateRestorePoint
+    $f.Controls.Add($chkRestorePoint)
+    $y += 40
+
+    $chkReport = New-Object System.Windows.Forms.CheckBox
+    $chkReport.Text = T "settings_report"
+    $chkReport.Location = New-Object System.Drawing.Point(15, $y)
+    $chkReport.Size = New-Object System.Drawing.Size(460, 22)
+    $chkReport.Checked = [bool]$cfg.ReportEnabled
+    $f.Controls.Add($chkReport)
+    $y += 26
+
+    Add-Label (T "settings_report_items") $y
+    $y += 20
+    $lstReportItems = New-Object System.Windows.Forms.CheckedListBox
+    $lstReportItems.Location = New-Object System.Drawing.Point(35, $y)
+    $lstReportItems.Size = New-Object System.Drawing.Size(440, 140)
+    $lstReportItems.CheckOnClick = $true
+    $lstReportItems.MultiColumn = $true
+    $lstReportItems.ColumnWidth = 215
+    $hiddenNow = @(([string]$cfg.ReportHiddenItems) -split ',' | ForEach-Object { $_.Trim() })
+    foreach ($ri in $script:ReportItemKeys) {
+        [void]$lstReportItems.Items.Add((T $ri[1]), ($hiddenNow -notcontains $ri[0]))
+    }
+    $lstReportItems.Enabled = $chkReport.Checked
+    $chkReport.Add_CheckedChanged({ $lstReportItems.Enabled = $chkReport.Checked })
+    $f.Controls.Add($lstReportItems)
+    $y += 150
+
+    $chkAutoClose = New-Object System.Windows.Forms.CheckBox
+    $chkAutoClose.Text = T "settings_autoclose"
+    $chkAutoClose.Location = New-Object System.Drawing.Point(15, $y)
+    $chkAutoClose.Size = New-Object System.Drawing.Size(460, 22)
+    $chkAutoClose.Checked = [bool]$cfg.AutoCloseAfterRun
+    $f.Controls.Add($chkAutoClose)
+    $y += 26
+
+    Add-Label (T "settings_autoclose_sec") $y
+    $numAutoCloseSec = New-Object System.Windows.Forms.NumericUpDown
+    $numAutoCloseSec.Location = New-Object System.Drawing.Point(230, $y)
+    $numAutoCloseSec.Size = New-Object System.Drawing.Size(60, 22)
+    $numAutoCloseSec.Minimum = 0
+    $numAutoCloseSec.Maximum = 120
+    Set-SafeNumericValue -Control $numAutoCloseSec -Value $cfg.AutoCloseSeconds
+    $f.Controls.Add($numAutoCloseSec)
+    $numAutoCloseSec.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 40
+
+    $chkSilent = New-Object System.Windows.Forms.CheckBox
+    $chkSilent.Text = T "settings_silent"
+    $chkSilent.Location = New-Object System.Drawing.Point(15, $y)
+    $chkSilent.Size = New-Object System.Drawing.Size(460, 22)
+    $chkSilent.Checked = [bool]$cfg.SilentMode
+    $f.Controls.Add($chkSilent)
+    $y += 30
+
+    $chkStartup = New-Object System.Windows.Forms.CheckBox
+    $chkStartup.Text = T "settings_startup"
+    $chkStartup.Location = New-Object System.Drawing.Point(15, $y)
+    $chkStartup.Size = New-Object System.Drawing.Size(460, 22)
+    # 設定ファイルではなく、実際にタスクスケジューラへ登録されているかを見て初期状態を決める
+    $chkStartup.Checked = Test-EngrowStartupEnabled
+    $f.Controls.Add($chkStartup)
+    $y += 30
+
+    $chkCompletionPopup = New-Object System.Windows.Forms.CheckBox
+    $chkCompletionPopup.Text = T "settings_popup"
+    $chkCompletionPopup.Location = New-Object System.Drawing.Point(15, $y)
+    $chkCompletionPopup.Size = New-Object System.Drawing.Size(460, 22)
+    $chkCompletionPopup.Checked = [bool]$cfg.SilentCompletionPopupEnabled
+    $f.Controls.Add($chkCompletionPopup)
+    $y += 26
+
+    Add-Label (T "settings_popup_timeout") $y
+    $numPopupTimeout = New-Object System.Windows.Forms.NumericUpDown
+    $numPopupTimeout.Location = New-Object System.Drawing.Point(230, $y)
+    $numPopupTimeout.Size = New-Object System.Drawing.Size(60, 22)
+    $numPopupTimeout.Minimum = 3
+    $numPopupTimeout.Maximum = 120
+    Set-SafeNumericValue -Control $numPopupTimeout -Value $cfg.SilentCompletionPopupTimeoutSeconds
+    $f.Controls.Add($numPopupTimeout)
+    $numPopupTimeout.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
+    $y += 40
+
+    Add-Label (T "settings_log_retention") $y
+    $numLogRetention = New-Object System.Windows.Forms.NumericUpDown
+    $numLogRetention.Location = New-Object System.Drawing.Point(15, ($y + 20))
+    $numLogRetention.Size = New-Object System.Drawing.Size(70, 22)
+    $numLogRetention.Minimum = 0
+    $numLogRetention.Maximum = 365
+    Set-SafeNumericValue -Control $numLogRetention -Value $cfg.LogRetentionDays
+    $f.Controls.Add($numLogRetention)
+    $y += 46
+
+    $lblNote = New-Object System.Windows.Forms.Label
+    $lblNote.Text = T "settings_note"
+    $lblNote.Location = New-Object System.Drawing.Point(15, $y)
+    $lblNote.Size = New-Object System.Drawing.Size(460, 55)
+    $lblNote.ForeColor = [System.Drawing.Color]::Gray
+    $f.Controls.Add($lblNote)
+    $y += 70
+
+    $btnSave = New-Object System.Windows.Forms.Button
+    $btnSave.Text = T "btn_save"
+    $btnSave.Location = New-Object System.Drawing.Point(295, $y)
+    $btnSave.Size = New-Object System.Drawing.Size(85, 30)
+    $f.Controls.Add($btnSave)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = T "btn_cancel"
+    $btnCancel.Location = New-Object System.Drawing.Point(390, $y)
+    $btnCancel.Size = New-Object System.Drawing.Size(85, 30)
+    $f.Controls.Add($btnCancel)
+
+    # 画面の高さに収まらない場合は、ウィンドウの高さを画面サイズ内に収め、
+    # はみ出した分はAutoScrollでスクロールして見られるようにする
+    $desiredHeight = $y + 110
+    $maxHeight = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height - 60
+    $f.Height = [Math]::Min($desiredHeight, $maxHeight)
+
+    $btnSave.Add_Click({
+        $newCfg = [ordered]@{
+            Language              = if ($cmbLanguage.SelectedIndex -eq 1) { "ko" } else { "ja" }
+            GasUrl                = $txtGasUrl.Text.Trim()
+            ApiToken              = $txtApiToken.Text.Trim()
+            DaysAgo               = [int]$numDaysAgo.Value
+            EventLogCriticalEnabled = $chkEventCritical.Checked
+            EventLogExcludedIds   = $txtEventExcluded.Text.Trim()
+            EventLogTopN          = [int]$numEventTopN.Value
+            DiskAlertThreshold    = [int]$numDiskAlert.Value
+            UptimeWarnDays        = [int]$numUptimeWarn.Value
+            ScheduledJitterMaxMinutes = [int]$numJitter.Value
+            DiskEventLogIncludeExternal = $chkDiskEventExternal.Checked
+            DiskEventRetryThreshold = [int]$numDiskEventRetry.Value
+            EnableBeep            = $chkBeep.Checked
+            SilentMode            = $chkSilent.Checked
+            SilentCompletionPopupEnabled = $chkCompletionPopup.Checked
+            SilentCompletionPopupTimeoutSeconds = [int]$numPopupTimeout.Value
+            LogRetentionDays      = [int]$numLogRetention.Value
+            AutoUpdateEnabled     = $chkAutoUpdate.Checked
+            ShowCommandWindow     = $chkShowConsole.Checked
+            AutoCloseAfterRun     = $chkAutoClose.Checked
+            AutoCloseSeconds      = [int]$numAutoCloseSec.Value
+            ReportEnabled         = $chkReport.Checked
+            ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
+            CreateRestorePoint    = $chkRestorePoint.Checked
+            SfcRepairEnabled      = $chkSfcEnabled.Checked
+            DismRepairEnabled     = $chkDismEnabled.Checked
+            AutoRunRepair         = $chkAutoRepair.Checked
+            RepairConfirmTimeoutSeconds = [int]$numRepairTimeout.Value
+            DiskCleanupEnabled    = $chkDiskCleanup.Checked
+            DiskCleanupIntervalDays = [int]$numDiskCleanupInterval.Value
+            MemoryOptimizeEnabled = $chkMemOpt.Checked
+            DefragEnabled         = $chkDefrag.Checked
+            DefragIntervalDays    = [int]$numDefragInterval.Value
+            WindowsUpdateCheckEnabled = $chkWinUpdate.Checked
+        }
+        Save-EngrowConfig -Config $newCfg
+
+        $startupOk = Set-EngrowStartup -Enable $chkStartup.Checked
+        $wuOk      = Set-WindowsUpdateDisabled -Disable $chkWuDisable.Checked
+        $odOk      = Set-OneDriveDisabled -Disable $chkOneDriveDisable.Checked
+
+        $problems = @()
+        if (-not $startupOk) { $problems += (T "err_startup") }
+        if (-not $wuOk)      { $problems += (T "err_wu") }
+        if (-not $odOk)      { $problems += (T "err_od") }
+
+        if ($problems.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show($f, (T "msg_saved"), (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+        } else {
+            $msg = (T "err_partial_save") + "`n" + ($problems -join "`n")
+            $msg += "`n" + (T "err_check_admin")
+            [System.Windows.Forms.MessageBox]::Show($f, $msg, (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+        $f.Close()
+    })
+
+    $btnCancel.Add_Click({ $f.Close() })
+
+    $f.ShowDialog() | Out-Null
+}
+
+if ($Settings -or $script:OverrideKeyHeld) {
+    try {
+        Show-SettingsForm
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("設定画面の表示中にエラーが発生しました:`n$($_.Exception.Message)", "PC情報取得ツール", "OK", "Error") | Out-Null
+    }
+    exit
+}
+
+# =====================================================
+# 上限時間つきの実行（v1.5.0 フリーズ対策）
+# =====================================================
+# WMI・ストレージ・Windows Update の取得は、環境によって何分も戻らないことがある。
+# 別のスレッド（ランスペース）で動かし、上限を過ぎたら待つのをやめて既定値を返す。
+# 待っている間も画面が固まらないよう DoEvents を回す。
+# 上限を過ぎた処理は裏に置いたまま進む（止められないCOM呼び出しもあるため）。
+function Invoke-WithTimeout {
+    param(
+        [scriptblock]$Script,
+        [int]$Seconds = 60,
+        $Default = $null,
+        [object[]]$Arguments = @(),
+        [string]$Name = ""
+    )
+    # 実行ポリシーの影響を受けないランスペースで動かす（モジュールの自動読み込みが止められないように）
+    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    try { $iss.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch {}
+    $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
+    try { $rs.Open() } catch {
+        # 実行ポリシーを指定できない環境では、ふつうのランスペースで動かす
+        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $rs.Open()
+    }
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+    $handle = $null
+    try {
+        [void]$ps.AddScript($Script.ToString())
+        foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+        $handle = $ps.BeginInvoke()
+        $end = (Get-Date).AddSeconds($Seconds)
+        while (-not $handle.IsCompleted -and (Get-Date) -lt $end) {
+            Start-Sleep -Milliseconds 150
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+        if (-not $handle.IsCompleted) {
+            try { [void]$ps.BeginStop($null, $null) } catch {}
+            if ($Name) { try { Write-EngrowLogLine ((T "log_timeout") + " $Name（${Seconds}秒）") "Warn" } catch {} }
+            return $Default
+        }
+        $out = $ps.EndInvoke($handle)
+        if ($out.Count -eq 0) { return $null }       # 時間内に終わって、結果が無かった
+        if ($out.Count -eq 1) { return $out[0] }
+        return @($out)
+    } catch {
+        return $Default
+    } finally {
+        # 時間切れのものは裏で動いているので片付けない（待つとここで固まるため）
+        if ($handle -and $handle.IsCompleted) { try { $ps.Dispose(); $rs.Dispose() } catch {} }
+    }
+}
+
+# =====================================================
+# 情報収集ロジック（GUI／サイレント共通）
+# =====================================================
+
+function Get-SerialNumberSafe {
+    $serial = $null
+    if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+        try { $serial = (Get-CimInstance Win32_BIOS -OperationTimeoutSec 20 -ErrorAction Stop).SerialNumber } catch {}
+    }
+    if (-not $serial) { try { $serial = (Get-CimInstance Win32_BaseBoard -OperationTimeoutSec 20 -ErrorAction Stop).SerialNumber } catch {} }
+    if (-not $serial) { try { $serial = (Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 20 -ErrorAction Stop).UUID } catch {} }
+    if ([string]::IsNullOrWhiteSpace($serial)) { return "取得失敗" }
+    return $serial
+}
+
+function Get-ManufacturerSafe {
+    $m = ""
+    try { $m = (Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 20 -ErrorAction Stop).Manufacturer } catch {}
+    if ([string]::IsNullOrWhiteSpace($m) -or $m -match "To Be Filled|System manufacturer") {
+        try { $m = (Get-CimInstance Win32_BaseBoard -OperationTimeoutSec 20 -ErrorAction Stop).Manufacturer } catch {}
+    }
+    if ([string]::IsNullOrWhiteSpace($m)) { return "不明" }
+    return $m.Trim()
+}
+
+function Get-IPSafe {
+    if (Get-Command Get-NetIPAddress -ErrorAction SilentlyContinue) {
+        try {
+            return (Get-NetIPAddress -AddressFamily IPv4 |
+                Where-Object { $_.IPAddress -notlike '169.*' -and $_.IPAddress -ne '127.0.0.1' } |
+                Select-Object -First 1 -ExpandProperty IPAddress)
+        } catch {}
+    }
+    try {
+        return (Get-CimInstance Win32_NetworkAdapterConfiguration -OperationTimeoutSec 20 -ErrorAction Stop |
+            Where-Object { $_.IPEnabled -and $_.IPAddress } |
+            Select-Object -ExpandProperty IPAddress -First 1)
+    } catch {}
+    return "取得失敗"
+}
+
+function Get-PrinterSummary {
+    try {
+        # 印刷スプーラーが不調だと Get-Printer が戻らないことがあるため上限60秒
+        $printers = Invoke-WithTimeout -Seconds 60 -Name "プリンター情報" -Default $null -Script {
+            if (Get-Command Get-Printer -ErrorAction SilentlyContinue) { Get-Printer | Select-Object Name, DriverName, PortName }
+            else { Get-CimInstance Win32_Printer -OperationTimeoutSec 30 | Select-Object Name, DriverName, PortName }
+        }
+        if (-not $printers) { return "なし" }
+        $lines = @()
+        foreach ($p in $printers) {
+            $lines += "■ $($p.Name)"
+            $lines += "  ドライバー: $($p.DriverName)"
+            $lines += "  ポート: $($p.PortName)"
+            $lines += ""
+        }
+        return ($lines -join "`n").Trim()
+    } catch { return "取得失敗" }
+}
+
+function Get-SmartStatus {
+    param([scriptblock]$Status, [int]$AlertThreshold = 80)
+
+    & $Status (T "log_smart_section") "Info"
+
+    $lines = @()
+    $diskObjs = @()      # 前回との比較用（v1.6.0）
+    $alertFlag = $false
+    $healthAlertFlag = $false
+
+    try {
+        # 外付け（USB接続）ドライブはブリッジチップの仕様上、S.M.A.R.T.情報が
+        # 正しく取得できない、または不正確なことが多いため対象から除外する
+        # 一部のRAID・ストレージドライバーで戻らないことがあるため上限60秒
+        $allDisks = Invoke-WithTimeout -Seconds 60 -Name "ディスク情報" -Default "__timeout__" -Script { Get-PhysicalDisk -ErrorAction Stop }
+        if ($allDisks -is [string] -and $allDisks -eq "__timeout__") { throw "timeout" }
+        $disks = @($allDisks) | Where-Object { $_ -and $_.BusType -ne "USB" }
+        foreach ($d in $disks) {
+            $health = $d.HealthStatus
+            $wear = $null; $temp = $null; $readErrors = $null
+
+            try {
+                $counter = Invoke-WithTimeout -Seconds 30 -Name "S.M.A.R.T.情報" -Arguments @($d) -Script { param($disk) $disk | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue }
+                if ($counter) {
+                    $wear = $counter.Wear
+                    $temp = $counter.Temperature
+                    $readErrors = $counter.ReadErrorsTotal
+                }
+            } catch {}
+
+            # 種別（SSD/HDD）と容量は、このディスク自身のプロパティから取得する
+            $type = switch ($d.MediaType) {
+                "SSD" { "SSD" }
+                "HDD" { "HDD" }
+                default { if ($d.FriendlyName -match "SSD") { "SSD" } else { "不明" } }
+            }
+            $sizeGB = if ($d.Size) { [math]::Round($d.Size / 1GB, 1) } else { $null }
+
+            # ----- このディスクに属するボリュームだけを対象に使用率・空き容量を計算 -----
+            $usageText = "取得不可"
+            $volUsedPct = $null
+            $isSystemDisk = $false
+            try {
+                $diskNumber = ($d | Get-Disk -ErrorAction Stop).Number
+                $partitions = Get-Partition -DiskNumber $diskNumber -ErrorAction SilentlyContinue |
+                    Where-Object { $_.DriveLetter }
+
+                # OS（システムドライブ）が含まれるディスクかどうかを判定
+                $systemDriveLetter = [char]($env:SystemDrive.TrimEnd(':'))
+                if ($partitions.DriveLetter -contains $systemDriveLetter) { $isSystemDisk = $true }
+
+                $volumes = $partitions | ForEach-Object { Get-Volume -Partition $_ -ErrorAction SilentlyContinue }
+
+                $volTotal = ($volumes | Measure-Object Size -Sum).Sum
+                $volFree  = ($volumes | Measure-Object SizeRemaining -Sum).Sum
+
+                if ($volTotal -gt 0) {
+                    $volTotalGB = [math]::Round($volTotal / 1GB, 1)
+                    $volFreeGB  = [math]::Round($volFree / 1GB, 1)
+                    $volUsedPct = [math]::Round((($volTotal - $volFree) / $volTotal) * 100, 1)
+                    $usageText = "空き: ${volFreeGB}GB / 使用率: ${volUsedPct}%"
+
+                    if ($volUsedPct -ge $AlertThreshold) { $alertFlag = $true }
+                } else {
+                    $usageText = "対象ボリュームなし（未フォーマット領域等）"
+                }
+            } catch {}
+
+            $osMarker = if ($isSystemDisk) { " ★OS" } else { "" }
+            $lines += "■ $($d.FriendlyName)（$type）$osMarker"
+            if ($null -ne $sizeGB) { $lines += "  容量: ${sizeGB}GB" }
+            $lines += "  $usageText"
+            $lines += "  健康状態: $health"
+            if ($null -ne $wear -and $wear -ge 0) { $lines += "  推定消耗度: ${wear}%" }
+            if ($null -ne $temp -and $temp -gt 0) { $lines += "  温度: ${temp}℃" }
+            if ($null -ne $readErrors -and $readErrors -gt 0) { $lines += "  読み取りエラー累計: $readErrors" }
+            $lines += ""
+
+            $diskKey = if ($d.SerialNumber -and ([string]$d.SerialNumber).Trim()) { ([string]$d.SerialNumber).Trim() } else { [string]$d.FriendlyName }
+            $diskObjs += @{ Key = $diskKey; Name = [string]$d.FriendlyName; Health = [string]$health; Wear = $wear; Used = $volUsedPct }
+
+            # Unknownは「不明」であって「異常」ではないため、警告扱いにしない
+            if ($health -eq "Warning" -or $health -eq "Unhealthy") {
+                $alertFlag = $true
+                $healthAlertFlag = $true
+            }
+            # ※ReadErrorsTotal（読み取りエラー累計）は生涯累計値のため警告条件にしない。
+            #   HealthStatusとSSDの推定消耗度のみを信頼できる基準として扱う。
+            if ($null -ne $wear -and $wear -ge 90) {
+                $healthAlertFlag = $true
+            }
+        }
+    } catch {
+        & $Status (T "log_smart_fail") "Warn"
+        return @{ Text = "取得失敗"; Alert = $false; HealthAlert = $false; Disks = @() }
+    }
+
+    if (-not $lines) {
+        & $Status (T "log_smart_notfound") "Info"
+        return @{ Text = "なし（内蔵ディスクなし、または外付けのみのため対象外）"; Alert = $false; HealthAlert = $false; Disks = @() }
+    }
+
+    if ($alertFlag) {
+        & $Status (T "log_smart_warn") "Warn"
+    } else {
+        & $Status (T "log_smart_ok") "OK"
+    }
+
+    return @{ Text = ($lines -join "`n").Trim(); Alert = $alertFlag; HealthAlert = $healthAlertFlag; Disks = $diskObjs }
+}
+
+# ----- ディスク関連イベントID検出（故障・I/Oエラーの早期検知） -----
+# 対象：
+#   7  (Disk)              不良ブロック検出
+#   11 (Disk)               コントローラーのI/Oエラー
+#   15 (Disk)               デバイスがアクセス可能な状態になっていない
+#   51 (Disk)               ページング処理中のI/Oエラー
+#   55 (Ntfs)               ファイルシステム破損
+#   57 (Ntfs)               データ損失の可能性
+#   98 (Ntfs)               ボリューム破損の可能性
+#   129 (storahci/stornvme) デバイスへのリセット発生
+#   153 (storahci/stornvme) I/O処理が再試行された
+#   157 (Disk)              ディスクが突然取り外された
+function Get-DiskEventLogAlerts {
+    param(
+        [scriptblock]$Status,
+        [array]$Events,             # イベント要約（重大・エラー）で既に取得済みの生イベントを渡す
+        [bool]$IncludeExternal = $false,
+        [int]$RetryEventThreshold = 5
+    )
+
+    $severeIds = @(7, 11, 15, 51, 55, 57, 98, 157)
+    $retryIds  = @(129, 153)
+    $targetIds = $severeIds + $retryIds
+
+    # 独自にイベントログへ問い合わせず、イベント要約（Level 1,2）で取得済みの
+    # 生イベントから対象IDだけを抜き出す（集計範囲を完全に一致させるため）
+    $events = @($Events) | Where-Object { $targetIds -contains $_.Id }
+
+    if (-not $events -or $events.Count -eq 0) {
+        return @{ Text = "なし"; Alert = $false; Count = 0 }
+    }
+
+    $busTypeMap = @{}
+    try {
+        @(Invoke-WithTimeout -Seconds 60 -Script { Get-PhysicalDisk -ErrorAction Stop }) | Where-Object { $_ } | ForEach-Object { $busTypeMap[[string]$_.DeviceId] = $_.BusType }
+    } catch {}
+
+    $driveLetterMap = @{}
+    try {
+        Get-Disk -ErrorAction Stop | ForEach-Object {
+            $diskNum = [string]$_.Number
+            $letters = Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue |
+                Where-Object { $_.DriveLetter } |
+                ForEach-Object { "$($_.DriveLetter):" }
+            if ($letters) { $driveLetterMap[$diskNum] = ($letters -join ", ") }
+        }
+    } catch {}
+
+    $candidates = @()
+    foreach ($e in $events) {
+        $msg = [string]$e.Message
+        $diskNum = $null
+        if ($msg -match '\\Device\\Harddisk(\d+)\\') { $diskNum = $Matches[1] }
+
+        $busType = if ($diskNum -and $busTypeMap.ContainsKey($diskNum)) { $busTypeMap[$diskNum] } else { $null }
+        $isExternal = ($busType -eq "USB")
+        $driveLabel = if ($null -eq $busType) { "ドライブ種別不明" } elseif ($isExternal) { "外付けドライブ" } else { "内蔵ドライブ" }
+
+        if ($diskNum -and $driveLetterMap.ContainsKey($diskNum)) {
+            $driveLabel += "（$($driveLetterMap[$diskNum])）"
+        }
+
+        if ($isExternal -and -not $IncludeExternal) { continue }
+
+        $candidates += [PSCustomObject]@{
+            Id      = $e.Id
+            Time    = $e.TimeCreated
+            Drive   = $driveLabel
+            Message = ($msg -replace "`r|`n", " ")
+        }
+    }
+
+    if ($candidates.Count -eq 0) {
+        return @{ Text = "なし"; Alert = $false; Count = 0 }
+    }
+
+    $retryCount = ($candidates | Where-Object { $retryIds -contains $_.Id }).Count
+    $includeRetry = ($retryCount -ge $RetryEventThreshold)
+
+    $matched = $candidates | Where-Object { ($severeIds -contains $_.Id) -or $includeRetry }
+
+    if ($matched.Count -eq 0) {
+        if ($retryCount -gt 0) {
+            $text = "重大な異常はなし（リセット/再試行イベントを ${retryCount} 件検出。しきい値 ${RetryEventThreshold} 件未満のため今回は経過観察）"
+            return @{ Text = $text; Alert = $false; Count = 0 }
+        }
+        return @{ Text = "なし"; Alert = $false; Count = 0 }
+    }
+
+    $lines = foreach ($m in ($matched | Sort-Object Time -Descending | Select-Object -First 10)) {
+        "■ EventID $($m.Id)（$($m.Drive)）[$($m.Time.ToString('yyyy/MM/dd HH:mm'))]`n  $($m.Message)"
+    }
+    $omitted = $matched.Count - [Math]::Min($matched.Count, 10)
+    if ($omitted -gt 0) { $lines += "…ほか ${omitted} 件"}
+
+    return @{ Text = ($lines -join "`n`n"); Alert = $true; Count = $matched.Count }
+}
+
+function Get-EventSummary {
+    param(
+        [int]$Level,
+        [datetime]$StartDate,
+        [int[]]$ExcludedIds = @(),
+        [int]$TopN = 10
+    )
+    try {
+        # 件数が極端に多いPCで固まらないよう、新しい順に最大5000件まで（それ以上は5000件として扱う）
+        $events = Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = $Level; StartTime = $StartDate } -MaxEvents 5000 -ErrorAction SilentlyContinue
+    } catch { return @{ Count = -1; Log = "取得失敗"; RawEvents = @() } }
+
+    if ($events -and $ExcludedIds -and $ExcludedIds.Count -gt 0) {
+        $events = $events | Where-Object { $ExcludedIds -notcontains $_.Id }
+    }
+
+    if (-not $events -or $events.Count -eq 0) { return @{ Count = 0; Log = "なし"; RawEvents = @() } }
+
+    $groups = $events | Group-Object Id | Sort-Object Count -Descending
+    $topGroups = $groups | Select-Object -First $TopN
+    $omittedGroupCount = $groups.Count - $topGroups.Count
+
+    $lines = @()
+    foreach ($g in $topGroups) {
+        $e = $g.Group | Sort-Object TimeCreated -Descending | Select-Object -First 1
+        $msg = $e.Message -replace "`r|`n"," "
+        $lines += "■ EventID $($g.Name)（件数: $($g.Count)）"
+        $lines += "  [$($e.TimeCreated.ToString('yyyy/MM/dd HH:mm'))] $msg"
+        $lines += ""
+    }
+    if ($omittedGroupCount -gt 0) {
+        $lines += "…ほか $omittedGroupCount 種類のEvent ID（件数の少ないもの）は省略"
+    }
+
+    return @{ Count = $events.Count; Log = ($lines -join "`n").Trim(); RawEvents = @($events) }
+}
+
+# ----- BitLocker暗号化状況の取得 -----
+function Get-BitLockerStatus {
+    param([scriptblock]$Status)
+
+    & $Status (T "log_bitlocker_section") "Info"
+
+    if (-not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) {
+        & $Status (T "log_bitlocker_unavail") "Info"
+        return "利用不可（BitLocker非対応環境）"
+    }
+
+    try {
+        $volumes = Invoke-WithTimeout -Seconds 60 -Name "BitLocker" -Default "__timeout__" -Script { Get-BitLockerVolume -ErrorAction Stop }
+        if ($volumes -is [string] -and $volumes -eq "__timeout__") { throw "timeout" }
+    } catch {
+        & $Status (T "log_bitlocker_fail") "Warn"
+        return "取得失敗"
+    }
+
+    if (-not $volumes) {
+        & $Status (T "log_bitlocker_none") "Info"
+        return "なし"
+    }
+
+    $lines = @()
+    $unprotectedFlag = $false
+    foreach ($v in $volumes) {
+        $lines += "■ $($v.MountPoint)"
+        $lines += "  保護状態: $($v.ProtectionStatus)"
+        $lines += "  暗号化状況: $($v.VolumeStatus)"
+        $lines += "  暗号化割合: $($v.EncryptionPercentage)%"
+        $lines += ""
+        if ($v.ProtectionStatus -eq "Off" -and $v.MountPoint -eq $env:SystemDrive) { $unprotectedFlag = $true }
+    }
+
+    if ($unprotectedFlag) {
+        & $Status (T "log_bitlocker_unencrypted") "Warn"
+    } else {
+        & $Status (T "log_bitlocker_ok") "OK"
+    }
+
+    return ($lines -join "`n").Trim()
+}
+
+# ----- ウイルス対策ソフトの状態 -----
+# productStateのビットは非公式な解釈のため、「の可能性」という表現にとどめる。
+function Get-AntivirusStatus {
+    try {
+        $products = Get-CimInstance -Namespace "root\SecurityCenter2" -ClassName AntiVirusProduct -OperationTimeoutSec 20 -ErrorAction Stop
+        if (-not $products) { return "検出されませんでした" }
+
+        $lines = foreach ($p in $products) {
+            $hex = "{0:x6}" -f [int]$p.productState
+            $statusByte = $hex.Substring(2, 2)
+            $enabledText = switch ($statusByte) {
+                { $_ -in @("10","11") } { "有効の可能性"; break }
+                { $_ -in @("00","01") } { "無効の可能性"; break }
+                default { "状態不明" }
+            }
+            "$($p.displayName)（$enabledText）"
+        }
+        return ($lines -join " / ")
+    } catch {
+        return "取得失敗（このWindowsバージョンでは非対応の可能性があります）"
+    }
+}
+
+# ----- バッテリー状態（ノートPC向け） -----
+function Get-BatteryHealth {
+    # ----- 方式①：WMI（root\wmi の BatteryStaticData / BatteryFullChargedCapacity） -----
+    try {
+        $designCap = (Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1).DesignedCapacity
+        $fullCap = (Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1).FullChargedCapacity
+        if ($designCap -and $fullCap -and $designCap -gt 0) {
+            $healthPct = [math]::Round(($fullCap / $designCap) * 100, 1)
+            $level = if ($healthPct -ge 80) { "OK" } elseif ($healthPct -ge 50) { "Warn" } else { "Error" }
+            $text = "劣化状況: 設計容量比 ${healthPct}%（設計:${designCap}mWh / 満充電:${fullCap}mWh）"
+            return @{ Text = $text; Level = $level; HasBattery = $true; Percent = $healthPct }
+        }
+    } catch {}
+
+    # ----- 方式②：powercfg /batteryreport（XML出力を正規表現でパース） -----
+    try {
+        $xmlPath = Join-Path $env:TEMP ("battery_report_{0}.xml" -f (Get-Random))
+        $pc = Start-Process -FilePath "powercfg.exe" -ArgumentList "/batteryreport","/xml","/output","`"$xmlPath`"" -PassThru -WindowStyle Hidden
+        if (-not $pc.WaitForExit(30000)) { try { $pc.Kill() } catch {} }
+        if (Test-Path $xmlPath) {
+            $raw = Get-Content -Path $xmlPath -Raw -ErrorAction Stop
+            Remove-Item -Path $xmlPath -Force -ErrorAction SilentlyContinue
+
+            $designMatch = [regex]::Match($raw, '<[^>]*DesignCapacity[^>]*>(\d+)</[^>]*DesignCapacity[^>]*>', 'IgnoreCase')
+            $fullMatch   = [regex]::Match($raw, '<[^>]*FullChargeCapacity[^>]*>(\d+)</[^>]*FullChargeCapacity[^>]*>', 'IgnoreCase')
+
+            if ($designMatch.Success -and $fullMatch.Success) {
+                $designCap = [double]$designMatch.Groups[1].Value
+                $fullCap = [double]$fullMatch.Groups[1].Value
+                if ($designCap -gt 0) {
+                    $healthPct = [math]::Round(($fullCap / $designCap) * 100, 1)
+                    $level = if ($healthPct -ge 80) { "OK" } elseif ($healthPct -ge 50) { "Warn" } else { "Error" }
+                    $text = "劣化状況: 設計容量比 ${healthPct}%（設計:${designCap}mWh / 満充電:${fullCap}mWh）※powercfgレポートより取得"
+                    return @{ Text = $text; Level = $level; HasBattery = $true; Percent = $healthPct }
+                }
+            }
+        }
+    } catch {}
+
+    # ----- 方式③：Win32_Batteryで存在確認のみ -----
+    try {
+        $hasBattery = [bool](Get-CimInstance -ClassName Win32_Battery -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1)
+        if ($hasBattery) {
+            return @{ Text = "バッテリーは検出されましたが、劣化状況の詳細（設計容量・満充電容量）は取得できませんでした"; Level = "Info"; HasBattery = $true }
+        }
+    } catch {}
+
+    return @{ Text = "バッテリーなし（デスクトップの可能性）"; Level = "Info"; HasBattery = $false }
+}
+
+# ----- システム稼働時間（アップタイム）チェック -----
+function Get-UptimeStatus {
+    param([int]$WarnDays = 30)
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop
+        $lastBoot = $os.LastBootUpTime
+        $days = [math]::Round(((Get-Date) - $lastBoot).TotalDays, 1)
+        $level = if ($days -ge $WarnDays) { "Warn" } else { "OK" }
+        $text = "稼働時間: 約 ${days} 日（最終起動: $($lastBoot.ToString('yyyy/MM/dd HH:mm'))）"
+        return @{ Text = $text; Level = $level; Days = $days }
+    } catch {
+        return @{ Text = "取得失敗"; Level = "Info"; Days = -1 }
+    }
+}
+
+# ----- クラッシュダンプ（BSOD）の検出 -----
+function Get-CrashDumpStatus {
+    try {
+        $dumpPath = "$env:WINDIR\Minidump"
+        if (-not (Test-Path $dumpPath)) {
+            return @{ Text = "クラッシュダンプなし"; Level = "OK"; Count = 0 }
+        }
+        $files = Get-ChildItem -Path $dumpPath -Filter "*.dmp" -File -ErrorAction SilentlyContinue
+        if (-not $files -or $files.Count -eq 0) {
+            return @{ Text = "クラッシュダンプなし"; Level = "OK"; Count = 0 }
+        }
+        $latest = $files | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $text = "クラッシュダンプ $($files.Count)件検出（最新: $($latest.LastWriteTime.ToString('yyyy/MM/dd HH:mm'))）"
+        return @{ Text = $text; Level = "Warn"; Count = $files.Count }
+    } catch {
+        return @{ Text = "取得失敗"; Level = "Info"; Count = -1 }
+    }
+}
+
+# ----- 前回メンテナンス実行日時のサマリー -----
+function Get-LastMaintenanceSummary {
+    $markers = Get-LastRunMarkers
+    $labels = [ordered]@{
+        sfc         = "SFC"
+        dism        = "DISM"
+        diskcleanup = "ディスククリーンアップ"
+        defrag      = "デフラグ"
+    }
+    $parts = foreach ($key in $labels.Keys) {
+        $value = if ($markers.ContainsKey($key)) { $markers[$key] } else { "未実行" }
+        "$($labels[$key]): $value"
+    }
+    return ($parts -join " / ")
+}
+
+function Get-WindowsUpdateStatus {
+    param([scriptblock]$Status)
+
+    & $Status (T "log_winupdate_section") "Info"
+
+    $rebootPending = $false
+    try {
+        $rebootKeys = @(
+            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
+            "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\Auto Update\RebootRequired"
+        )
+        foreach ($k in $rebootKeys) {
+            if (Test-Path $k) { $rebootPending = $true }
+        }
+    } catch {}
+
+    $lastInstalled = "不明"
+    try {
+        $lastHotfix = Invoke-WithTimeout -Seconds 60 -Name "適用済みの更新プログラム" -Script { Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending | Select-Object -First 1 HotFixID, InstalledOn }
+        if ($lastHotfix -and $lastHotfix.InstalledOn) {
+            $lastInstalled = "$($lastHotfix.HotFixID)（$($lastHotfix.InstalledOn.ToString('yyyy/MM/dd'))）"
+        }
+    } catch {}
+
+    $pendingCount = "取得失敗"
+    try {
+        & $Status (T "log_winupdate_searching") "Info"
+        # Windows Update の検索は、サービスの状態によって何分も戻らないことがある（フリーズの主な原因）。上限3分
+        $pendingCount = Invoke-WithTimeout -Seconds 180 -Name "Windows Update の確認" -Default "取得失敗" -Script {
+            $session = New-Object -ComObject Microsoft.Update.Session
+            $session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0").Updates.Count
+        }
+    } catch {
+        $pendingCount = "取得失敗"
+    }
+
+    if ($rebootPending) {
+        & $Status (T "log_winupdate_reboot") "Warn"
+    }
+
+    & $Status ((T "log_wu_summary") + " $lastInstalled / " + (T "log_wu_pending") + " $pendingCount " + (T "log_wu_count")) "OK"
+
+    return "再起動待ち: $(if ($rebootPending) { 'あり' } else { 'なし' }) / 直近の適用: $lastInstalled / 保留中の更新: $pendingCount 件"
+}
+
+
+# ----- システムドライブの空き容量取得（クリーンアップ系機能の前後比較レポート用） -----
+function Get-FreeSpaceGB {
+    try {
+        $driveLetter = $env:SystemDrive.TrimEnd(':')
+        $vol = Get-Volume -DriveLetter $driveLetter -ErrorAction Stop
+        return [math]::Round($vol.SizeRemaining / 1GB, 2)
+    } catch {
+        return $null
+    }
+}
+
+# ----- 実行日時マーカー（1つのJSONに集約） -----
+$script:LastRunMarkerPath = "$env:ProgramData\engrow_last_run.json"
+
+function Get-LastRunMarkers {
+    if (-not (Test-Path $script:LastRunMarkerPath)) { return @{} }
+    try {
+        $json = Get-Content $script:LastRunMarkerPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $map = @{}
+        if ($json) {
+            $json.PSObject.Properties | ForEach-Object { $map[$_.Name] = $_.Value }
+        }
+        return $map
+    } catch {
+        return @{}
+    }
+}
+
+function Test-RecentRun {
+    param([string]$Key, [int]$Hours = 24)
+    $markers = Get-LastRunMarkers
+    if (-not $markers.ContainsKey($Key)) { return $false }
+    try {
+        $lastRunDate = [datetime]$markers[$Key]
+        return ((Get-Date) -lt $lastRunDate.AddHours($Hours))
+    } catch { return $false }
+}
+
+function Save-RunTimestamp {
+    param([string]$Key)
+    try {
+        $markers = Get-LastRunMarkers
+        $markers[$Key] = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+        $markers | ConvertTo-Json | Out-File -FilePath $script:LastRunMarkerPath -Force -Encoding UTF8
+    } catch {}
+}
+
+# ----- 時間のかかるコマンドの実行（v1.3.0） -----
+# 表示モードで ShowCommandWindow が有効な場合は、コマンドプロンプト画面を表示して
+# SFC/DISM/デフラグ自身の進捗表示（%表示・プログレスバー）をそのまま見せる。
+# バックグラウンド実行時は従来どおり非表示で実行する。
+# 一時バッチ経由で実行し、終了コードはバッチの exit で本体へ返す。
+$script:ShowConsoleWindow = $false
+
+function Invoke-LongCommand {
+    param(
+        [string]$Title,
+        [string]$CommandLine,   # 例: 'sfc.exe /scannow'
+        [int]$MaxMinutes = 120, # これを超えたら中断する（フリーズ対策）
+        [scriptblock]$Status = $null
+    )
+
+    $dir = Join-Path $env:TEMP "PCInfoTool_Cmd"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $bat = Join-Path $dir ("run_{0}.cmd" -f (Get-Random))
+
+    $visible = [bool]$script:ShowConsoleWindow
+    $lines = @(
+        '@echo off',
+        'chcp 65001 >nul',
+        "title $Title",
+        "echo ===== $Title =====",
+        "echo $(T 'console_note')",
+        'echo.',
+        $CommandLine,
+        'set RC=%ERRORLEVEL%',
+        'echo.'
+    )
+    if ($visible) {
+        $lines += "echo $(T 'console_done')"
+        $lines += 'ping -n 6 127.0.0.1 >nul'
+    }
+    $lines += 'exit %RC%'
+
+    # chcp 65001 で日本語を表示するため、BOMなしUTF-8で保存する（BOMがあると1行目が壊れる）
+    [System.IO.File]::WriteAllText($bat, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+
+    # メイン画面が最前面固定(TopMost)だとコマンド画面が裏に隠れるため、実行中だけ解除する
+    $restoreTopMost = $false
+    if ($visible -and $script:MainForm -and -not $script:MainForm.IsDisposed -and $script:MainForm.TopMost) {
+        $script:MainForm.TopMost = $false
+        $restoreTopMost = $true
+    }
+
+    try {
+        $style = if ($visible) { "Normal" } else { "Hidden" }
+        $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/c `"`"$bat`"`"" -PassThru -WindowStyle $style
+        $deadline = (Get-Date).AddMinutes($MaxMinutes)
+        while (-not $p.HasExited) {
+            if ((Get-Date) -gt $deadline) {
+                # コマンド画面ごと（子プロセスも含めて）止める
+                try { Start-Process -FilePath "taskkill.exe" -ArgumentList "/PID $($p.Id) /T /F" -WindowStyle Hidden -Wait } catch {}
+                if ($Status) { & $Status ((T "log_timeout") + " $Title（${MaxMinutes}分）") "Warn" }
+                return -999
+            }
+            Start-Sleep -Milliseconds 300
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+        return $p.ExitCode
+    } finally {
+        if ($restoreTopMost) { $script:MainForm.TopMost = $true }
+        Remove-Item $bat -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# ----- 修復機能：SFC と DISM -----
+# -Force（手動ボタン）は24時間スキップ・確認ダイアログを無視して即実行する。
+function Invoke-SystemRepair {
+    param(
+        [scriptblock]$Status,
+        [bool]$SfcEnabled,
+        [bool]$DismEnabled,
+        [bool]$AutoRun,
+        [scriptblock]$ConfirmRepair,
+        [switch]$Force
+    )
+
+    if ($Force) {
+        $SfcEnabled = $true
+        $DismEnabled = $true
+    }
+
+    if (-not $SfcEnabled -and -not $DismEnabled) {
+        & $Status (T "log_repair_disabled") "Info"
+        return
+    }
+
+    & $Status (T "log_repair_section") "Info"
+
+    $needSfc  = $SfcEnabled  -and ($Force -or -not (Test-RecentRun -Key "sfc"))
+    $needDism = $DismEnabled -and ($Force -or -not (Test-RecentRun -Key "dism"))
+
+    if (-not $needSfc -and -not $needDism) {
+        & $Status (T "log_repair_skip_both") "Info"
+        return
+    }
+
+    $proceed = if ($Force -or $AutoRun) { $true } else { & $ConfirmRepair }
+
+    if (-not $proceed) {
+        & $Status (T "log_repair_skip") "Info"
+        return
+    }
+
+    if ($needSfc) {
+        & $Status (T "log_sfc_running") "Info"
+        $sfcExit = Invoke-LongCommand -Title "SFC /scannow" -CommandLine "sfc.exe /scannow" -MaxMinutes 120 -Status $Status
+        Save-RunTimestamp -Key "sfc"
+
+        switch ($sfcExit) {
+            0 { & $Status (T "log_sfc_ok") "OK" }
+            1 { & $Status (T "log_sfc_fixed") "OK" }
+            default { & $Status ((T "log_sfc_error") + " $sfcExit）") "Warn" }
+        }
+    }
+
+    if ($needDism) {
+        & $Status (T "log_dism_running") "Info"
+        $dismExit = Invoke-LongCommand -Title "DISM /RestoreHealth" -CommandLine "DISM.exe /Online /Cleanup-Image /RestoreHealth" -MaxMinutes 120 -Status $Status
+        Save-RunTimestamp -Key "dism"
+
+        switch ($dismExit) {
+            0 { & $Status (T "log_dism_ok") "OK" }
+            default { & $Status ((T "log_dism_warn") + " $dismExit" + (T "log_dism_warn2")) "Warn" }
+        }
+    }
+}
+
+# ----- Windows標準のディスク クリーンアップ（全カテゴリ、ごみ箱を含む）-----
+function Invoke-DiskCleanup {
+    param(
+        [scriptblock]$Status,
+        [int]$IntervalDays = 7,
+        [switch]$Force
+    )
+
+    & $Status (T "log_cleanup_section") "Info"
+
+    if (-not $Force -and (Test-RecentRun -Key "diskcleanup" -Hours ($IntervalDays * 24))) {
+        & $Status ((T "log_cleanup_skip") + " ${IntervalDays} " + (T "log_cleanup_skip2")) "Info"
+        return
+    }
+
+    # 本ツール専用のsageset番号（他と衝突しにくい番号）
+    $sageNumber = "6425"
+    $volumeCachesPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches"
+    $stateFlagsName = "StateFlags" + $sageNumber
+
+    try {
+        $categories = Get-ChildItem -Path $volumeCachesPath -ErrorAction Stop
+        foreach ($cat in $categories) {
+            try {
+                New-ItemProperty -Path $cat.PSPath -Name $stateFlagsName -Value 2 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+            } catch {}
+        }
+    } catch {
+        & $Status ((T "log_cleanup_setfail") + ": $($_.Exception.Message)") "Error"
+        return
+    }
+
+    & $Status (T "log_cleanup_running") "Info"
+
+    try {
+        # 表示モードでは cleanmgr 自身の進捗ダイアログを見せる（v1.3.0）
+        $cleanStyle = if ($script:ShowConsoleWindow) { "Normal" } else { "Hidden" }
+        $process = Start-Process -FilePath "cleanmgr.exe" -ArgumentList "/sagerun:$sageNumber" -PassThru -WindowStyle $cleanStyle
+        # cleanmgr は、隠れた画面を出したまま止まることがあるため上限60分
+        $deadline = (Get-Date).AddMinutes(60)
+        $timedOut = $false
+        while (-not $process.HasExited) {
+            if ((Get-Date) -gt $deadline) {
+                try { $process.Kill() } catch {}
+                $timedOut = $true
+                break
+            }
+            Start-Sleep -Milliseconds 500
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+        if ($timedOut) {
+            & $Status ((T "log_timeout") + " cleanmgr（60分）") "Warn"
+        } else {
+            Save-RunTimestamp -Key "diskcleanup"
+            & $Status (T "log_cleanup_ok") "OK"
+        }
+    } catch {
+        & $Status ((T "log_cleanup_fail") + ": $($_.Exception.Message)") "Error"
+    }
+}
+
+# ----- メモリの最適化（各プロセスのワーキングセットをトリミング） -----
+function Invoke-MemoryOptimization {
+    param([scriptblock]$Status)
+
+    & $Status (T "log_memopt_section") "Info"
+
+    $before = $null
+    try { $before = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20).FreePhysicalMemory } catch {}
+
+    $count = 0
+    foreach ($proc in [System.Diagnostics.Process]::GetProcesses()) {
+        try {
+            $proc.MinWorkingSet = $proc.MinWorkingSet
+            $count++
+            if ($count % 20 -eq 0) { [System.Windows.Forms.Application]::DoEvents() }
+        } catch {} finally {
+            $proc.Dispose()
+        }
+    }
+
+    Start-Sleep -Milliseconds 800
+    $after = $null
+    try { $after = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20).FreePhysicalMemory } catch {}
+
+    if ($before -and $after) {
+        $freedMB = [math]::Round(($after - $before) / 1024, 1)
+        & $Status ((T "log_memopt_ok") + "（$count " + (T "log_memopt_proc") + " ${freedMB}" + (T "log_freed_mb") + "）") "OK"
+    } else {
+        & $Status ((T "log_memopt_ok") + "（$count " + (T "log_memopt_proc2") + "）") "OK"
+    }
+}
+
+# ----- Windows標準のメモリ診断（mdsched.exe）を起動 -----
+function Invoke-MemoryDiagnostic {
+    param([scriptblock]$Status)
+
+    & $Status (T "log_memdiag_section") "Info"
+
+    try {
+        Start-Process -FilePath "mdsched.exe"
+        & $Status (T "log_memdiag_started") "Info"
+    } catch {
+        & $Status ((T "log_memdiag_fail") + ": $($_.Exception.Message)") "Error"
+    }
+}
+
+# ----- SMB有効化（一方向、無効化機能なし） -----
+function Invoke-EnableSmb {
+    param([scriptblock]$Status)
+
+    & $Status (T "log_smb_section") "Info"
+
+    $needsRestart = $false
+
+    try {
+        $feature = Get-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -ErrorAction Stop
+        if ($feature.State -ne "Enabled") {
+            & $Status (T "log_smb_enabling") "Info"
+            # 更新プログラムの処理中などは長く待たされることがあるため上限10分
+            $result = Invoke-WithTimeout -Seconds 600 -Name "SMB1.0/CIFS の有効化" -Default "__timeout__" -Script { Enable-WindowsOptionalFeature -Online -FeatureName "SMB1Protocol" -NoRestart -ErrorAction Stop }
+            if ($result -is [string] -and $result -eq "__timeout__") { throw (T "log_timeout") }
+            if ($result -and $result.RestartNeeded) { $needsRestart = $true }
+            & $Status (T "log_smb_ok") "OK"
+        } else {
+            & $Status (T "log_smb_already") "OK"
+        }
+    } catch {
+        & $Status ((T "log_smb_fail") + ": $($_.Exception.Message)") "Error"
+    }
+
+    try {
+        Set-Service -Name LanmanServer -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service -Name LanmanServer -ErrorAction SilentlyContinue
+        Set-Service -Name LanmanWorkstation -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service -Name LanmanWorkstation -ErrorAction SilentlyContinue
+        & $Status (T "log_smb_svc_ok") "OK"
+    } catch {
+        & $Status (T "log_smb_svc_warn") "Warn"
+    }
+
+    try {
+        Enable-NetFirewallRule -DisplayGroup "ファイルとプリンターの共有" -ErrorAction SilentlyContinue
+        Enable-NetFirewallRule -DisplayGroup "File and Printer Sharing" -ErrorAction SilentlyContinue
+    } catch {}
+
+    if ($needsRestart) {
+        & $Status (T "log_smb_reboot") "Warn"
+    }
+}
+
+# ----- ディスク最適化（デフラグ）-----
+function Invoke-DiskDefrag {
+    param(
+        [scriptblock]$Status,
+        [int]$IntervalDays = 7,
+        [switch]$Force
+    )
+
+    & $Status (T "log_defrag_section") "Info"
+
+    if (-not $Force -and (Test-RecentRun -Key "defrag" -Hours ($IntervalDays * 24))) {
+        & $Status ((T "log_defrag_skip") + " ${IntervalDays} " + (T "log_defrag_skip2")) "Info"
+        return
+    }
+
+    & $Status (T "log_defrag_running") "Info"
+
+    try {
+        $defragExit = Invoke-LongCommand -Title "Defrag" -CommandLine "defrag.exe /C /O /U /V" -MaxMinutes 180 -Status $Status
+        Save-RunTimestamp -Key "defrag"
+
+        switch ($defragExit) {
+            0 { & $Status (T "log_defrag_ok") "OK" }
+            default { & $Status ((T "log_defrag_warn") + " $defragExit）") "Warn" }
+        }
+    } catch {
+        & $Status ((T "log_defrag_fail") + ": $($_.Exception.Message)") "Error"
+    }
+}
+
+# ----- OneDriveの確認（メンテナンス処理の一環） -----
+function Invoke-OneDriveCheck {
+    param(
+        [scriptblock]$Status,
+        [scriptblock]$ConfirmOneDrive
+    )
+
+    & $Status (T "log_onedrive_section") "Info"
+
+    if (Test-OneDriveDisabled) {
+        & $Status (T "log_onedrive_already_disabled") "Info"
+        return
+    }
+
+    if (Test-OneDriveSignedIn) {
+        & $Status (T "log_onedrive_signedin_warn") "Warn"
+        return
+    }
+
+    $proceed = & $ConfirmOneDrive
+    if ($proceed) {
+        if (Set-OneDriveDisabled -Disable $true) {
+            & $Status (T "log_onedrive_disabled_now") "OK"
+        } else {
+            & $Status (T "log_onedrive_disable_fail") "Error"
+        }
+    } else {
+        & $Status (T "log_onedrive_skip") "Info"
+    }
+}
+
+# =====================================================
+# スタートアップアプリの一覧（v1.6.0）
+# =====================================================
+# 「設定 → アプリ → スタートアップ」と同じ場所（Run キーとスタートアップフォルダー）を読む。
+# 有効／無効は StartupApproved（タスクマネージャーで切り替えたときの記録）で判断する。
+# ※このユーザーのぶん（HKCU）は、ツールを起動した（管理者に昇格した）ユーザーのもの。
+function Get-StartupApps {
+    $items = @()
+    $isEnabled = {
+        param([string]$Root, [string]$Sub, [string]$Name)
+        try {
+            $v = (Get-ItemProperty -Path "$Root\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\$Sub" -Name $Name -ErrorAction Stop).$Name
+            if ($v -and $v.Length -gt 0) { return (($v[0] -band 1) -eq 0) }   # 先頭が奇数（03/07…）なら無効
+        } catch {}
+        return $true
+    }
+    $skip = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider', '(default)')
+    $runKeys = @(
+        @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run';             Root = 'HKLM:'; Sub = 'Run';   Scope = '全ユーザー' },
+        @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; Root = 'HKLM:'; Sub = 'Run32'; Scope = '全ユーザー' },
+        @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run';             Root = 'HKCU:'; Sub = 'Run';   Scope = 'このユーザー' }
+    )
+    foreach ($k in $runKeys) {
+        if (-not (Test-Path $k.Path)) { continue }
+        $props = Get-ItemProperty -Path $k.Path -ErrorAction SilentlyContinue
+        if (-not $props) { continue }
+        foreach ($pp in $props.PSObject.Properties) {
+            if ($skip -contains $pp.Name) { continue }
+            $items += [PSCustomObject]@{ Name = $pp.Name; Command = [string]$pp.Value; Scope = $k.Scope; Enabled = (& $isEnabled $k.Root $k.Sub $pp.Name) }
+        }
+    }
+    $folders = @(
+        @{ Path = (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp'); Root = 'HKLM:'; Scope = '全ユーザー' },
+        @{ Path = (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup');     Root = 'HKCU:'; Scope = 'このユーザー' }
+    )
+    foreach ($fd in $folders) {
+        if (-not (Test-Path $fd.Path)) { continue }
+        Get-ChildItem -Path $fd.Path -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
+            $items += [PSCustomObject]@{ Name = $_.BaseName; Command = $_.FullName; Scope = $fd.Scope; Enabled = (& $isEnabled $fd.Root 'StartupFolder' $_.Name) }
+        }
+    }
+
+    $items = @($items | Sort-Object @{ Expression = { -not $_.Enabled } }, Name)
+    $enabled = @($items | Where-Object { $_.Enabled })
+    $lines = @("有効 $($enabled.Count)件 / 無効 $($items.Count - $enabled.Count)件")
+    foreach ($it in $items) {
+        $state = if ($it.Enabled) { "有効" } else { "無効" }
+        $cmd = $it.Command
+        if ($cmd.Length -gt 150) { $cmd = $cmd.Substring(0, 150) + "…" }
+        $lines += "■ $($it.Name)（$state・$($it.Scope)）"
+        $lines += "  $cmd"
+    }
+    return @{
+        Text = ($lines -join "`n")
+        Total = $items.Count
+        Enabled = $enabled.Count
+        Names = @($enabled | ForEach-Object { $_.Name } | Sort-Object -Unique)
+    }
+}
+
+# =====================================================
+# 前回との比較（v1.6.0）
+# =====================================================
+# 前回の主な数値をこのPCに保存しておき、今回と比べて悪くなったものを知らせる。
+# 保存先：%ProgramData%\PCInfoTool\last_snapshot.json（1回ぶんだけ。毎回上書き）
+$script:SnapshotPath = Join-Path $script:ConfigDir "last_snapshot.json"
+
+function Save-RunSnapshot {
+    param([hashtable]$Snap)
+    try {
+        if (-not (Test-Path $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
+        $Snap | ConvertTo-Json -Depth 5 | Out-File -FilePath $script:SnapshotPath -Encoding UTF8 -Force
+    } catch {}
+}
+
+function Read-RunSnapshot {
+    if (-not (Test-Path $script:SnapshotPath)) { return $null }
+    try { return (Get-Content $script:SnapshotPath -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
+}
+
+# 数値に直せないものは $null
+function ConvertTo-NumberOrNull {
+    param($Value)
+    if ($null -eq $Value -or "$Value" -eq "") { return $null }
+    $n = 0.0
+    if ([double]::TryParse("$Value", [ref]$n)) { return $n }
+    return $null
+}
+
+# 戻り値：@{ Header = 見出し; Items = @(@{T=文; L=OK/Info/Warn/Error}); Text = 送信用の文 }
+function Compare-RunSnapshot {
+    param($Prev, [hashtable]$Now)
+    $items = @()
+    if (-not $Prev) {
+        $msg = T "cmp_none"
+        return @{ Header = (T "rpt_compare"); Items = @(@{ T = $msg; L = "Info" }); Text = $msg }
+    }
+    $num = { param($v) ConvertTo-NumberOrNull $v }
+    $header = (T "cmp_header") -f $Prev.at
+
+    # Cドライブの空き容量：5GB以上減ったら
+    $pf = & $num $Prev.freeC; $nf = & $num $Now.freeC
+    if ($null -ne $pf -and $null -ne $nf -and ($pf - $nf) -ge 5) {
+        $items += @{ T = ((T "cmp_free_down") -f [math]::Round($pf - $nf, 1), $pf, $nf); L = "Warn" }
+    }
+    # ディスクごと（シリアルで突き合わせる）
+    foreach ($d in @($Now.disks)) {
+        $old = $null
+        if ($Prev.disks) { $old = @($Prev.disks) | Where-Object { $_.Key -eq $d.Key } | Select-Object -First 1 }
+        if (-not $old) { continue }
+        if ($old.Health -and $d.Health -and $old.Health -ne $d.Health -and $d.Health -ne 'Healthy' -and $d.Health -ne 'Unknown') {
+            $items += @{ T = ((T "cmp_health") -f $d.Name, $old.Health, $d.Health); L = "Error" }
+        }
+        $ow = & $num $old.Wear; $nw = & $num $d.Wear
+        if ($null -ne $ow -and $null -ne $nw -and ($nw - $ow) -ge 5) { $items += @{ T = ((T "cmp_wear") -f $d.Name, $ow, $nw); L = "Warn" } }
+        $ou = & $num $old.Used; $nu = & $num $d.Used
+        if ($null -ne $ou -and $null -ne $nu -and ($nu - $ou) -ge 10) { $items += @{ T = ((T "cmp_used") -f $d.Name, $ou, $nu); L = "Warn" } }
+    }
+    # イベントログ：エラーは「2倍以上かつ50件以上増」、重大は「3件以上増」
+    $oe = & $num $Prev.err; $ne = & $num $Now.err
+    if ($null -ne $oe -and $null -ne $ne -and $ne -ge ($oe * 2) -and ($ne - $oe) -ge 50) { $items += @{ T = ((T "cmp_err") -f $oe, $ne); L = "Warn" } }
+    $oc = & $num $Prev.crit; $nc = & $num $Now.crit
+    if ($null -ne $oc -and $null -ne $nc -and ($nc - $oc) -ge 3) { $items += @{ T = ((T "cmp_crit") -f $oc, $nc); L = "Warn" } }
+    # バッテリー：設計容量比が5ポイント以上下がったら
+    $ob = & $num $Prev.battery; $nb = & $num $Now.battery
+    if ($null -ne $ob -and $null -ne $nb -and ($ob - $nb) -ge 5) { $items += @{ T = ((T "cmp_battery") -f $ob, $nb); L = "Warn" } }
+    # ブルースクリーン・ディスクの異常イベント：増えたら
+    $ocr = & $num $Prev.crash; $ncr = & $num $Now.crash
+    if ($null -ne $ocr -and $null -ne $ncr -and $ncr -gt $ocr) { $items += @{ T = ((T "cmp_crash") -f $ocr, $ncr); L = "Warn" } }
+    $odv = & $num $Prev.diskEvents; $ndv = & $num $Now.diskEvents
+    if ($null -ne $odv -and $null -ne $ndv -and $ndv -gt $odv) { $items += @{ T = ((T "cmp_diskev") -f $odv, $ndv); L = "Error" } }
+    # スタートアップ：新しく有効になったアプリ
+    if ($null -ne $Prev.startup -and $null -ne $Now.startup) {
+        $added = @($Now.startup | Where-Object { @($Prev.startup) -notcontains $_ })
+        if ($added.Count) { $items += @{ T = ((T "cmp_startup_new") -f ($added -join "、")); L = "Info" } }
+    }
+
+    if (-not $items.Count) {
+        $msg = (T "cmp_nochange") -f $Prev.at
+        return @{ Header = $header; Items = @(@{ T = $msg; L = "OK" }); Text = $msg }
+    }
+    return @{ Header = $header; Items = $items; Text = ($header + "`n" + (($items | ForEach-Object { "・" + $_.T }) -join "`n")) }
+}
+
+# =====================================================
+# システムの復元ポイント（v1.6.0）
+# =====================================================
+# メンテナンスの前に1回だけ作る。Windowsは24時間に1つしか作らない決まりがあるので、
+# 24時間以内のものがあればそれを使う。システムの保護が無効なPCでは作れない（設定は変えない）。
+$script:RestorePointDone = $false
+
+# システムの保護（Cドライブ）が有効か。$true / $false / $null（分からない）
+function Test-SystemRestoreEnabled {
+    if (-not (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue)) { return $false }   # Windows Server など
+    try {
+        $pol = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore' -Name DisableSR -ErrorAction Stop
+        if ($pol.DisableSR -eq 1) { return $false }    # グループポリシーで止められている
+    } catch {}
+    try {
+        $v = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore' -Name RPSessionInterval -ErrorAction Stop).RPSessionInterval
+        return ($v -ne 0)                              # 0 = システムの保護がオフ
+    } catch {}
+    return $null
+}
+
+function New-MaintenanceRestorePoint {
+    param([scriptblock]$Status)
+    if ($script:RestorePointDone) { return }
+    $script:RestorePointDone = $true
+    & $Status (T "log_rp_section") "Info"
+
+    # 無効なPCでは、作ろうとせず（設定も変えず）知らせて飛ばす
+    if ((Test-SystemRestoreEnabled) -eq $false) {
+        & $Status (T "log_rp_disabled") "Warn"
+        return
+    }
+
+    $last = Invoke-WithTimeout -Seconds 60 -Script {
+        $rp = Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber -Descending | Select-Object -First 1
+        if ($rp) { [System.Management.ManagementDateTimeConverter]::ToDateTime($rp.CreationTime) }
+    }
+    if ($last -is [datetime] -and $last -gt (Get-Date).AddHours(-24)) {
+        & $Status ((T "log_rp_recent") -f $last.ToString("yyyy/MM/dd HH:mm")) "OK"
+        return
+    }
+
+    & $Status (T "log_rp_creating") "Info"
+    $r = Invoke-WithTimeout -Seconds 300 -Name "復元ポイントの作成" -Default "__fail__" -Script {
+        Checkpoint-Computer -Description "PCInfoTool メンテナンス前" -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
+        "ok"
+    }
+    if ($r -eq "ok") {
+        & $Status (T "log_rp_ok") "OK"
+    } else {
+        & $Status (T "log_rp_fail") "Warn"
+    }
+}
+
+# =====================================================
+# 送信（v1.5.0：送り直し・保存して次回送信）
+# =====================================================
+$script:PendingPath = Join-Path $script:ConfigDir "pending_send.json"
+
+# 1回送る。戻り値：'ok'（届いた）／'retry'（通信の失敗・混雑。あとで送り直す価値がある）／'rejected'（設定の誤りなど。送り直しても無駄）
+function Send-PayloadOnce {
+    param([string]$Url, [byte[]]$Body, [int]$TimeoutSec = 60, [ref]$Message)
+    try {
+        $r = Invoke-RestMethod -Uri $Url -Method Post -Body $Body -ContentType "application/json" -TimeoutSec $TimeoutSec
+        $script:LastServerReply = $r      # v1.8.1：返事をログに出すために覚えておく
+        # 旧受信GASは "OK" / "NG: …" の文字、PC管理パッケージは {ok, error, message} のJSONで返す
+        if ($r -is [string]) {
+            if ($r -match '^\s*OK') { return 'ok' }
+            $Message.Value = $r
+            if ($r -match '混雑|busy') { return 'retry' }
+            return 'rejected'
+        }
+        if ($r -and $r.ok -eq $true) { return 'ok' }
+        $Message.Value = if ($r -and $r.message) { [string]$r.message } else { [string]$r.error }
+        if ($r -and ($r.error -eq 'busy' -or $r.error -eq 'server')) { return 'retry' }
+        return 'rejected'
+    } catch {
+        $Message.Value = $_.Exception.Message
+        return 'retry'
+    }
+}
+
+# サーバーの返事を、1行のログ文にする（v1.8.1）。送信先が正しいか、どの機器に入ったかを見分けるため
+function Get-ServerReplyText {
+    param($Reply)
+    if ($null -eq $Reply) { return @{ T = "サーバーの返事が空でした（送信先がPC管理パッケージではない可能性があります）"; L = "Warn" } }
+    if ($Reply -is [string]) {
+        $s = $Reply.Trim(); if ($s.Length -gt 80) { $s = $s.Substring(0, 80) }
+        return @{ T = "サーバーの返事が想定と違います（文字で「$s」）。送信先が古い受信用のGASで、PC管理のシートには入っていない可能性があります。送信先URLを確認してください"; L = "Warn" }
+    }
+    if ($null -ne $Reply.deviceId) {
+        $kind = if ($Reply.created -eq $true) { "新規登録" } else { "更新" }
+        $where = if ($Reply.customerName) { "／登録先: " + [string]$Reply.customerName } else { "" }
+        return @{ T = "サーバーの返事: 機器ID " + [string]$Reply.deviceId + "（" + $kind + "）" + $where; L = "Info" }
+    }
+    return @{ T = "サーバーの返事が想定と違います（機器IDがありません）。送信先がPC管理パッケージではない可能性があります"; L = "Warn" }
+}
+
+# 送り直しつきで送る。だめなら保存して次回送る。届いたら $true
+function Send-PayloadWithRetry {
+    param([hashtable]$Config, [byte[]]$Body, [scriptblock]$Status)
+    $waits = @(10, 30)       # 1回目の失敗のあと10秒、2回目のあと30秒待って、計3回
+    $total = $waits.Count + 1
+    for ($i = 1; $i -le $total; $i++) {
+        $msg = ""
+        $result = Send-PayloadOnce -Url $Config.GasUrl -Body $Body -Message ([ref]$msg)
+        if ($result -eq 'ok') {
+            & $Status (T "log_send_ok") "OK"
+            $rt = Get-ServerReplyText -Reply $script:LastServerReply
+            & $Status $rt.T $rt.L
+            if (Test-Path $script:PendingPath) {
+                Remove-Item $script:PendingPath -Force -ErrorAction SilentlyContinue
+                & $Status (T "log_pending_obsolete") "Info"
+            }
+            return $true
+        }
+        if ($result -eq 'rejected') {
+            & $Status ((T "log_send_rejected") + " $msg") "Error"
+            return $false
+        }
+        & $Status ((T "log_send_fail") + ": $msg") "Warn"
+        if ($i -lt $total) {
+            $wait = $waits[$i - 1]
+            & $Status ((T "log_send_retry") -f $wait, $i, ($total - 1)) "Info"
+            $until = (Get-Date).AddSeconds($wait)
+            while ((Get-Date) -lt $until) { Start-Sleep -Milliseconds 200; [System.Windows.Forms.Application]::DoEvents() }
+        }
+    }
+    # 送れなかった：最新の1回ぶんだけ保存（同じPCのデータは新しいもので上書きされるため）
+    try {
+        if (-not (Test-Path $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
+        [System.IO.File]::WriteAllBytes($script:PendingPath, $Body)
+        & $Status (T "log_send_saved") "Warn"
+    } catch {}
+    return $false
+}
+
+# 前回送れなかったデータがあれば送る（起動時に呼ぶ。待ちすぎないよう1回だけ・短めの時間で）
+function Send-PendingData {
+    param([hashtable]$Config, [scriptblock]$Status)
+    if (-not (Test-Path $script:PendingPath)) { return }
+    try {
+        # 7日より古いものは送らずに捨てる
+        if ((Get-Item $script:PendingPath).LastWriteTime -lt (Get-Date).AddDays(-7)) { Remove-Item $script:PendingPath -Force; return }
+        & $Status (T "log_pending_sending") "Info"
+        $body = [System.IO.File]::ReadAllBytes($script:PendingPath)
+        $msg = ""
+        $result = Send-PayloadOnce -Url $Config.GasUrl -Body $body -TimeoutSec 20 -Message ([ref]$msg)
+        if ($result -eq 'ok') {
+            Remove-Item $script:PendingPath -Force -ErrorAction SilentlyContinue
+            & $Status (T "log_pending_ok") "OK"
+        } elseif ($result -eq 'rejected') {
+            Remove-Item $script:PendingPath -Force -ErrorAction SilentlyContinue
+            & $Status ((T "log_send_rejected") + " $msg") "Error"
+        } else {
+            & $Status (T "log_pending_fail") "Warn"
+        }
+    } catch {}
+}
+
+# =====================================================
+# 結果レポート（v1.5.0：お客様向けHTML）
+# =====================================================
+function ConvertTo-HtmlText {
+    param($Value)
+    return [System.Net.WebUtility]::HtmlEncode([string]$Value)
+}
+
+# レポート（HTML）をサーバーへ送る（v1.7.0）。PC管理パッケージ v0.25.0 以降が受け取り、機器に貼り付ける。
+# 古い受信GASや、受け取らないサーバーでは何もしない（失敗しても収集は続ける）
+function Send-ReportToServer {
+    param([hashtable]$Config, [string]$Path, [string]$Serial, [string]$ComputerName, [scriptblock]$Status)
+    try {
+        if (-not $Config.GasUrl -or -not $Path -or -not (Test-Path $Path)) { return }
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        if ($bytes.Length -gt 1400000) { & $Status "レポートが大きいため、PC管理には送りませんでした" "Warn"; return }
+        $body = @{
+            kind = 'report'; token = $Config.ApiToken; serial = $Serial; computerName = $ComputerName
+            name = [System.IO.Path]::GetFileName($Path); base64 = [Convert]::ToBase64String($bytes); toolVersion = $script:AppVersion
+        } | ConvertTo-Json -Depth 3
+        $msg = ""
+        $result = Send-PayloadOnce -Url $Config.GasUrl -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 60 -Message ([ref]$msg)
+        if ($result -eq 'ok') { & $Status "レポートをPC管理の機器に貼り付けました" "OK" }
+        else { & $Status ("レポートはPC管理に貼り付けられませんでした（" + $msg + "）") "Warn" }
+    } catch {
+        & $Status ("レポートの送信をとばしました：" + $_.Exception.Message) "Warn"
+    }
+}
+
+function New-RunReport {
+    param([hashtable]$Data, [System.Collections.ArrayList]$RunLog, [int]$MaintStart, [string]$Hidden = "")
+    $hiddenSet = @($Hidden -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $show = { param($key) $hiddenSet -notcontains $key }
+    $badge = {
+        param($level)
+        switch ($level) {
+            "OK"    { '<span class="b ok">' + (T "rpt_ok") + '</span>' }
+            "Warn"  { '<span class="b warn">' + (T "rpt_warn") + '</span>' }
+            "Error" { '<span class="b err">' + (T "rpt_error") + '</span>' }
+            default { '<span class="b info">' + (T "rpt_info") + '</span>' }
+        }
+    }
+    $row = {
+        param($label, $level, $text)
+        '<tr><th>' + (ConvertTo-HtmlText $label) + '</th><td class="lv">' + (& $badge $level) + '</td><td><div class="v">' + (ConvertTo-HtmlText $text) + '</div></td></tr>'
+    }
+
+    # 確認が必要な項目＝処理中に「注意」「エラー」になった行
+    $attention = @($RunLog | Where-Object { $_.L -eq 'Warn' -or $_.L -eq 'Error' } | ForEach-Object { $_.T } | Select-Object -Unique)
+    $attentionHtml = if ($attention.Count) {
+        '<ul class="att">' + (($attention | ForEach-Object { '<li>' + (ConvertTo-HtmlText $_) + '</li>' }) -join '') + '</ul>'
+    } else { '<p class="good">' + (T "rpt_no_attention") + '</p>' }
+
+    $maint = @()
+    for ($i = $MaintStart; $i -lt $RunLog.Count; $i++) {
+        $e = $RunLog[$i]
+        if (($e.L -eq 'OK' -or $e.L -eq 'Warn' -or $e.L -eq 'Error') -and $e.T -and $e.T -notmatch '^===') { $maint += $e }
+    }
+    $maintHtml = if ($maint.Count) {
+        '<ul class="mt">' + (($maint | ForEach-Object { '<li class="' + $_.L.ToLower() + '">' + (ConvertTo-HtmlText $_.T) + '</li>' }) -join '') + '</ul>'
+    } else { '<p>' + (T "rpt_no_maint") + '</p>' }
+
+    $freeHtml = ''
+    if ($null -ne $Data.FreeBefore -and $null -ne $Data.FreeAfter) {
+        $delta = [math]::Round($Data.FreeAfter - $Data.FreeBefore, 2)
+        $sign = if ($delta -ge 0) { "+" } else { "" }
+        $freeHtml = '<div class="free"><span>' + (T "rpt_freespace") + '</span><b>' + $Data.FreeBefore + ' GB → ' + $Data.FreeAfter + ' GB</b><em>（' + $sign + $delta + ' GB）</em></div>'
+    } elseif ($null -ne $Data.FreeNow) {
+        $freeHtml = '<div class="free"><span>' + (T "rpt_freespace") + '</span><b>' + $Data.FreeNow + ' GB</b></div>'
+    }
+
+    $basic = @(
+        @("PC名", $Data.ComputerName), @("メーカー / 機種", "$($Data.Manufacturer) $($Data.Model)"), @("シリアル", $Data.Serial),
+        @("OS", $Data.OS), @("CPU", $Data.CPU), @("メモリ", $Data.Memory), @("IPアドレス", $Data.IP)
+    )
+    $basicHtml = '<table class="kv">' + (($basic | ForEach-Object { '<tr><th>' + (ConvertTo-HtmlText $_[0]) + '</th><td>' + (ConvertTo-HtmlText $_[1]) + '</td></tr>' }) -join '') + '</table>'
+
+    $checkRows = @(
+        @('disk', 'rpt_disk', $Data.DiskLevel, $Data.Disk),
+        @('diskevents', 'rpt_diskevents', $Data.DiskEventLevel, $Data.DiskEvents),
+        @('battery', 'rpt_battery', $Data.BatteryLevel, $Data.Battery),
+        @('uptime', 'rpt_uptime', $Data.UptimeLevel, $Data.Uptime),
+        @('crash', 'rpt_crash', $Data.CrashLevel, $Data.Crash),
+        @('events', 'rpt_events', $Data.EventLevel, $Data.Events),
+        @('bitlocker', 'rpt_bitlocker', 'Info', $Data.BitLocker),
+        @('av', 'rpt_av', 'Info', $Data.Antivirus),
+        @('wu', 'rpt_wu', $Data.WuLevel, $Data.WindowsUpdate),
+        @('printer', 'rpt_printer', 'Info', $Data.Printer),
+        @('startup', 'rpt_startup', 'Info', $Data.Startup)
+    )
+    $checks = (@($checkRows | Where-Object { & $show $_[0] } | ForEach-Object { & $row (T $_[1]) $_[2] $_[3] })) -join ''
+    $checksSection = if ($checks) { '<section><h2>' + (T "rpt_checks") + '</h2><table>' + $checks + '</table></section>' } else { '' }
+
+    # 前回との比較（v1.6.0）
+    $compareHtml = ''
+    if ($Data.Compare -and (& $show 'compare')) {
+        $compareHtml = '<section><h2>' + (ConvertTo-HtmlText $Data.Compare.Header) + '</h2><ul class="mt">' +
+            ((@($Data.Compare.Items) | ForEach-Object { '<li class="' + ([string]$_.L).ToLower() + '">' + (& $badge $_.L) + ' ' + (ConvertTo-HtmlText $_.T) + '</li>' }) -join '') + '</ul></section>'
+    }
+
+    $html = @"
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>$(T "rpt_title") - $(ConvertTo-HtmlText $Data.ComputerName)</title>
+<style>
+body{font-family:"Yu Gothic UI","Meiryo","Malgun Gothic",sans-serif;color:#1f2933;background:#eef1f4;margin:0;padding:24px}
+.page{max-width:860px;margin:0 auto;background:#fff;border-radius:10px;box-shadow:0 1px 6px rgba(0,0,0,.12);overflow:hidden}
+header{background:#212f3d;color:#fff;padding:20px 28px}header h1{margin:0;font-size:22px}header p{margin:6px 0 0;color:#becbd8;font-size:13px}
+section{padding:18px 28px;border-top:1px solid #e5e9ed}h2{font-size:16px;margin:0 0 12px;border-left:4px solid #1e6ec8;padding-left:8px}
+.att{margin:0;padding-left:20px;color:#9a3412}.att li{margin:4px 0}.good{color:#2e7d32;font-weight:bold;margin:0}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid #eef1f4;font-size:13px}
+th{width:190px;color:#52606d;font-weight:600}.lv{width:72px}.v{white-space:pre-wrap;word-break:break-word}
+.kv th{width:140px}.b{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:bold;white-space:nowrap}
+.ok{background:#e3f4e5;color:#2e7d32}.warn{background:#fff4e0;color:#b45309}.err{background:#fde8e8;color:#b91c1c}.info{background:#e8eef5;color:#475569}
+.mt{margin:0;padding-left:20px}.mt li{margin:4px 0}.mt li.warn{color:#b45309;background:none}.mt li.error{color:#b91c1c}.mt li.ok{color:#1f2933;background:none}.mt li.info{color:#475569;background:none}
+.free{display:flex;gap:12px;align-items:baseline;background:#f6f8fa;border-radius:8px;padding:10px 14px;margin-bottom:12px}.free b{font-size:18px}.free em{color:#2e7d32;font-style:normal}
+footer{padding:14px 28px;color:#7b8794;font-size:12px;border-top:1px solid #e5e9ed}
+@media print{body{background:#fff;padding:0}.page{box-shadow:none}}
+</style></head><body><div class="page">
+<header><h1>$(T "rpt_title")</h1><p>$(T "rpt_run_at")：$(ConvertTo-HtmlText $Data.RunAt)　／　$(ConvertTo-HtmlText $Data.ComputerName)</p></header>
+$(if (& $show 'attention') { '<section><h2>' + (T "rpt_attention") + '</h2>' + $attentionHtml + '</section>' })
+$compareHtml
+$checksSection
+$(if (& $show 'maint') { '<section><h2>' + (T "rpt_maint") + '</h2>' + $freeHtml + $maintHtml + '</section>' })
+$(if (& $show 'basic') { '<section><h2>' + (T "rpt_basic") + '</h2>' + $basicHtml + '</section>' })
+<footer>$(T "rpt_footer")　v$($script:AppVersion)</footer>
+</div></body></html>
+"@
+    $path = Join-Path $script:LogDir ("report_{0}_{1}.html" -f ($Data.ComputerName -replace '[^A-Za-z0-9_-]', '_'), (Get-Date -Format "yyyyMMdd_HHmmss"))
+    [System.IO.File]::WriteAllText($path, $html, (New-Object System.Text.UTF8Encoding($true)))
+    return $path
+}
+
+function Invoke-PCInfoCollection {
+    param(
+        [hashtable]$Config,
+        [scriptblock]$Status,      # param($Text,$Level)
+        [scriptblock]$Progress,    # param($Step,$Title)
+        [scriptblock]$ConfirmRepair, # returns $true/$false
+        [scriptblock]$ConfirmOneDrive, # returns $true/$false
+        [scriptblock]$ConfirmDiskHealth # param($Message) returns $true/$false
+    )
+
+    # レポート用に、処理中のメッセージを記録しておく（v1.5.0）
+    $script:RunLog = New-Object System.Collections.ArrayList
+    $script:LastReportPath = $null
+    $reportOuterStatus = $Status
+    $Status = { param($Text, $Level) [void]$script:RunLog.Add(@{ T = [string]$Text; L = [string]$Level }); & $reportOuterStatus $Text $Level }
+
+    & $Status (T "log_start") "Info"
+
+    & $Progress 1 "[1/13] 基本情報"
+    $serialNumber = Get-SerialNumberSafe
+    $manufacturer = Get-ManufacturerSafe
+    $computerName = $env:COMPUTERNAME
+    try { $pcModel = (Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 20 -ErrorAction Stop).Model } catch { $pcModel = "取得失敗" }
+    $ip = Get-IPSafe
+    try { $os  = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop).Caption } catch { $os = "取得失敗" }
+    try { $cpu = (Get-CimInstance Win32_Processor -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Name) } catch { $cpu = "取得失敗" }
+    try { $memoryGB = [math]::Round(((Get-CimInstance Win32_PhysicalMemory -OperationTimeoutSec 20 -ErrorAction Stop | Measure-Object Capacity -Sum).Sum / 1GB), 1) } catch { $memoryGB = "取得失敗" }
+    & $Status ((T "log_basic_ok") + "（$computerName / $manufacturer $pcModel）") "OK"
+
+    & $Progress 2 "[2/13] イベントログ"
+    $startDate = (Get-Date).AddDays(-[int]$Config.DaysAgo)
+    $excludedEventIds = @($Config.EventLogExcludedIds -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ })
+    $eventTopN = [int]$Config.EventLogTopN
+
+    if ($Config.EventLogCriticalEnabled) {
+        $criticalEvents = Get-EventSummary -Level 1 -StartDate $startDate -ExcludedIds $excludedEventIds -TopN $eventTopN
+    } else {
+        $criticalEvents = @{ Count = 0; Log = "確認していません（設定で無効）" }
+    }
+    $errorEvents = Get-EventSummary -Level 2 -StartDate $startDate -ExcludedIds $excludedEventIds -TopN $eventTopN
+    & $Status ((T "log_event_ok") + "（重大: $($criticalEvents.Count)件 / エラー: $($errorEvents.Count)件）") "OK"
+
+    & $Progress 3 "[3/13] ディスク・S.M.A.R.T.情報"
+    $smartResult = Get-SmartStatus -Status $Status -AlertThreshold ([int]$Config.DiskAlertThreshold)
+    $smartInfo = $smartResult.Text
+    if ($smartResult.Alert -and $Config.EnableBeep) { [console]::Beep(1500, 800) }
+
+    $combinedEventsForDiskCheck = @($criticalEvents.RawEvents) + @($errorEvents.RawEvents)
+    $diskEventResult = Get-DiskEventLogAlerts -Status $Status -Events $combinedEventsForDiskCheck -IncludeExternal ([bool]$Config.DiskEventLogIncludeExternal) -RetryEventThreshold ([int]$Config.DiskEventRetryThreshold)
+    if ($diskEventResult.Alert) {
+        & $Status ((T "log_diskevent_found") + " $($diskEventResult.Count)件") "Warn"
+    } else {
+        & $Status (T "log_diskevent_none") "OK"
+    }
+    # バックアップ推奨警告は、イベントログでの実際の異常検出のみを判定基準にする
+    $diskHealthAlertCombined = $diskEventResult.Alert
+
+    & $Progress 4 "[4/13] BitLocker暗号化状況"
+    $bitlockerInfo = Get-BitLockerStatus -Status $Status
+
+    & $Progress 5 "[5/13] Windows Update状況"
+    $windowsUpdateInfo = "確認していません（設定で無効）"
+    if ($Config.WindowsUpdateCheckEnabled) {
+        $windowsUpdateInfo = Get-WindowsUpdateStatus -Status $Status
+    } else {
+        & $Status (T "log_winupdate_disabled_skip") "Info"
+    }
+
+    & $Progress 6 "[6/13] プリンター"
+    $printerSummary = Get-PrinterSummary
+    & $Status (T "log_printer_ok") "OK"
+
+    & $Progress 7 "[7/13] セキュリティ・バッテリー等"
+    $antivirusInfo = Get-AntivirusStatus
+
+    $batteryResult = Get-BatteryHealth
+    & $Status ((T "log_battery_prefix") + $batteryResult.Text) $batteryResult.Level
+
+    $uptimeResult = Get-UptimeStatus -WarnDays ([int]$Config.UptimeWarnDays)
+    & $Status $uptimeResult.Text $uptimeResult.Level
+
+    $crashDumpResult = Get-CrashDumpStatus
+    & $Status $crashDumpResult.Text $crashDumpResult.Level
+
+    $lastMaintenanceInfo = Get-LastMaintenanceSummary
+    & $Status (T "log_extra_ok") "OK"
+
+    # ----- スタートアップアプリ（v1.6.0） -----
+    $startupResult = @{ Text = "取得失敗"; Total = $null; Enabled = $null; Names = $null }
+    try {
+        $startupResult = Get-StartupApps
+        & $Status ((T "log_startup_ok") -f $startupResult.Total, $startupResult.Enabled) "OK"
+    } catch {
+        & $Status (T "log_startup_fail") "Warn"
+    }
+
+    # ----- 前回との比較（v1.6.0） -----
+    $nowSnap = @{
+        at = (Get-Date -Format "yyyy/MM/dd HH:mm")
+        freeC = (Get-FreeSpaceGB)
+        disks = @($smartResult.Disks)
+        crit = $criticalEvents.Count
+        err = $errorEvents.Count
+        battery = $batteryResult.Percent
+        crash = $crashDumpResult.Count
+        diskEvents = $diskEventResult.Count
+        startup = $startupResult.Names
+    }
+    $compareResult = Compare-RunSnapshot -Prev (Read-RunSnapshot) -Now $nowSnap
+    & $Status ("--- " + $compareResult.Header + " ---") "Info"
+    foreach ($ci in $compareResult.Items) { & $Status $ci.T $ci.L }
+    Save-RunSnapshot -Snap $nowSnap
+
+    # ----- ここまでが情報収集。先にサーバーへ送信してから、メンテナンス処理に入る -----
+
+    & $Progress 8 "[8/13] データ送信中"
+    & $Status (T "log_send") "Info"
+
+    $payload = @{
+        serial = $serialNumber
+        token = $Config.ApiToken
+        data = @{
+            'メーカー名'             = if ($manufacturer) { $manufacturer } else { "不明" }
+            '機種名'                 = $pcModel
+            'シリアル'               = $serialNumber
+            'コンピューター名'       = $computerName
+            'IPアドレス'             = $ip
+            'OS'                     = $os
+            'CPU'                    = $cpu
+            'メモリ'                 = "$memoryGB GB"
+            'SSD/HDD'                = $smartInfo
+            'イベント重大'           = $criticalEvents.Count
+            'イベント重大（内容）'   = $criticalEvents.Log
+            'イベントエラー'         = $errorEvents.Count
+            'イベントエラー（内容）' = $errorEvents.Log
+            'プリンター情報'         = $printerSummary
+            'BitLocker暗号化状況'    = $bitlockerInfo
+            'Windows Update状況'     = $windowsUpdateInfo
+            'ツールバージョン'       = $script:AppVersion
+            'ウイルス対策ソフト'     = $antivirusInfo
+            'バッテリー状態'         = $batteryResult.Text
+            '前回メンテナンス'       = $lastMaintenanceInfo
+            '稼働時間'               = $uptimeResult.Text
+            'クラッシュダンプ'       = $crashDumpResult.Text
+            'ディスク関連イベント'   = $diskEventResult.Text
+            'スタートアップ'         = $startupResult.Text
+            '前回との比較'           = $compareResult.Text
+            'Cドライブ空き'          = $nowSnap.freeC
+        }
+    }
+
+    $json = $payload | ConvertTo-Json -Depth 6
+    $utf8Json = [System.Text.Encoding]::UTF8.GetBytes($json)
+
+    $script:MainSent = [bool](Send-PayloadWithRetry -Config $Config -Body $utf8Json -Status $Status)
+
+    # ----- ここからがメンテナンス処理 -----
+    $maintLogStart = $script:RunLog.Count
+
+    $diskMaintenanceAllowed = $true
+    if ($diskHealthAlertCombined) {
+        & $Status (T "log_disk_health_warning") "Warn"
+        $diskMaintenanceAllowed = & $ConfirmDiskHealth (T "disk_health_confirm_msg")
+        if (-not $diskMaintenanceAllowed) {
+            & $Status (T "log_disk_maintenance_skipped") "Warn"
+        }
+    }
+
+    # ----- メンテナンスの前に復元ポイント（v1.6.0） -----
+    $maintWillRun = [bool]$Config.SfcRepairEnabled -or [bool]$Config.DismRepairEnabled -or [bool]$Config.DiskCleanupEnabled -or [bool]$Config.DefragEnabled
+    if ($diskMaintenanceAllowed -and $maintWillRun -and [bool]$Config.CreateRestorePoint) {
+        & $Progress 9 "[9/13] システムの復元ポイント"
+        New-MaintenanceRestorePoint -Status $Status
+    }
+
+    & $Progress 9 "[9/13] システム修復チェック（SFC/DISM）"
+    if ($diskMaintenanceAllowed) {
+        Invoke-SystemRepair -Status $Status `
+            -SfcEnabled ([bool]$Config.SfcRepairEnabled) `
+            -DismEnabled ([bool]$Config.DismRepairEnabled) `
+            -AutoRun ([bool]$Config.AutoRunRepair) `
+            -ConfirmRepair $ConfirmRepair
+    } else {
+        & $Status (T "log_repair_skip_diskhealth") "Warn"
+    }
+
+    # ディスククリーンアップ／デフラグの前後で空き容量を比較するため、開始前に記録しておく
+    $freeSpaceBeforeGB = Get-FreeSpaceGB
+    $freeSpaceAfterGB = $null
+    $spaceReportNeeded = $diskMaintenanceAllowed -and ([bool]$Config.DiskCleanupEnabled -or [bool]$Config.DefragEnabled)
+
+    & $Progress 10 "[10/13] ディスククリーンアップ"
+    if (-not $diskMaintenanceAllowed) {
+        & $Status (T "log_cleanup_skip_diskhealth") "Warn"
+    } elseif ($Config.DiskCleanupEnabled) {
+        Invoke-DiskCleanup -Status $Status -IntervalDays ([int]$Config.DiskCleanupIntervalDays)
+    } else {
+        & $Status (T "log_cleanup_disabled") "Info"
+    }
+
+    & $Progress 11 "[11/13] メモリの最適化"
+    if ($Config.MemoryOptimizeEnabled) {
+        Invoke-MemoryOptimization -Status $Status
+    } else {
+        & $Status (T "log_memopt_disabled") "Info"
+    }
+
+    & $Progress 12 "[12/13] ディスク最適化（デフラグ）"
+    if (-not $diskMaintenanceAllowed) {
+        & $Status (T "log_defrag_skip_diskhealth") "Warn"
+    } elseif ($Config.DefragEnabled) {
+        Invoke-DiskDefrag -Status $Status -IntervalDays ([int]$Config.DefragIntervalDays)
+    } else {
+        & $Status (T "log_defrag_disabled") "Info"
+    }
+
+    if ($spaceReportNeeded -and $null -ne $freeSpaceBeforeGB) {
+        $freeSpaceAfterGB = Get-FreeSpaceGB
+        if ($null -ne $freeSpaceAfterGB) {
+            $deltaGB = [math]::Round($freeSpaceAfterGB - $freeSpaceBeforeGB, 2)
+            $deltaText = if ($deltaGB -ge 0) { "+${deltaGB}GB 解放" } else { "${deltaGB}GB（減少）" }
+            & $Status ((T "log_freespace") + " ${freeSpaceBeforeGB}GB → ${freeSpaceAfterGB}GB（$deltaText）") "OK"
+        }
+    }
+
+    & $Progress 13 "[13/13] OneDrive確認"
+    Invoke-OneDriveCheck -Status $Status -ConfirmOneDrive $ConfirmOneDrive
+
+    # ----- 結果レポート（v1.5.0） -----
+    if ([bool]$Config.ReportEnabled) {
+        try {
+            $wuLevel = if ($windowsUpdateInfo -match '再起動待ち: あり') { "Warn" } else { "Info" }
+            $evLevel = if ([int]$errorEvents.Count -ge 200) { "Warn" } else { "Info" }
+            $reportData = @{
+                RunAt = (Get-Date -Format "yyyy/MM/dd HH:mm"); ComputerName = $computerName; Manufacturer = $manufacturer; Model = $pcModel
+                Serial = $serialNumber; OS = $os; CPU = $cpu; Memory = "$memoryGB GB"; IP = $ip
+                Disk = $smartInfo; DiskLevel = $(if ($smartResult.Alert) { "Warn" } else { "OK" })
+                DiskEvents = $diskEventResult.Text; DiskEventLevel = $(if ($diskEventResult.Alert) { "Error" } else { "OK" })
+                Battery = $batteryResult.Text; BatteryLevel = $batteryResult.Level
+                Uptime = $uptimeResult.Text; UptimeLevel = $uptimeResult.Level
+                Crash = $crashDumpResult.Text; CrashLevel = $crashDumpResult.Level
+                Events = "重大: $($criticalEvents.Count) 件 / エラー: $($errorEvents.Count) 件（直近 $($Config.DaysAgo) 日）"; EventLevel = $evLevel
+                BitLocker = $bitlockerInfo; Antivirus = $antivirusInfo; WindowsUpdate = $windowsUpdateInfo; WuLevel = $wuLevel; Printer = $printerSummary
+                Startup = $startupResult.Text; Compare = $compareResult
+                FreeBefore = $(if ($spaceReportNeeded) { $freeSpaceBeforeGB } else { $null }); FreeAfter = $freeSpaceAfterGB; FreeNow = (Get-FreeSpaceGB)
+            }
+            $script:LastReportPath = New-RunReport -Data $reportData -RunLog $script:RunLog -MaintStart $maintLogStart -Hidden ([string]$Config.ReportHiddenItems)
+            & $reportOuterStatus ((T "log_report_ok") + " $($script:LastReportPath)") "OK"
+            # v1.7.0：レポートをPC管理にも送る（本体のデータが届いたときだけ。1回だけ試す）
+            if ($script:MainSent) { Send-ReportToServer -Config $Config -Path $script:LastReportPath -Serial $serialNumber -ComputerName $computerName -Status $reportOuterStatus }
+        } catch {
+            & $reportOuterStatus ((T "log_report_fail") + ": $($_.Exception.Message)") "Warn"
+        }
+    }
+
+    & $Progress 13 "完了"
+    & $reportOuterStatus "" "Info"
+    & $reportOuterStatus (T "log_done") "OK"
+}
+
+# =====================================================
+# 実行モード分岐
+# =====================================================
+
+$config = Get-EngrowConfig
+$isSilent = $Silent -or [bool]$config.SilentMode
+
+# ----- ログファイルの共通初期化（表示・バックグラウンドどちらでも記録） -----
+if (-not (Test-Path $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
+
+# ----- ログのローテーション（古いログファイルの自動削除） -----
+function Invoke-LogRotation {
+    param([int]$RetentionDays = 30)
+
+    if ($RetentionDays -le 0) { return }
+    if (-not (Test-Path $script:LogDir)) { return }
+
+    try {
+        $cutoff = (Get-Date).AddDays(-$RetentionDays)
+        Get-ChildItem -Path $script:LogDir -Filter "run_*.log" -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch {}
+}
+Invoke-LogRotation -RetentionDays ([int]$config.LogRetentionDays)
+
+$script:LogFile = Join-Path $script:LogDir ("run_{0}.log" -f (Get-Date -Format "yyyyMMdd_HHmmss"))
+
+function Write-EngrowLogLine {
+    param([string]$Text, [string]$Level = "Info")
+    try {
+        "$(Get-Date -Format 'HH:mm:ss') [$Level] $Text" | Out-File -FilePath $script:LogFile -Append -Encoding UTF8
+    } catch {}
+}
+
+if ($isSilent) {
+    # ----------------- サイレント（バックグラウンド）実行 -----------------
+    $statusCb = { param($Text, $Level) Write-EngrowLogLine $Text $Level }.GetNewClosure()
+
+    # ----- 実行タイミングの分散（ジッター） -----
+    $jitterMaxMinutes = [int]$config.ScheduledJitterMaxMinutes
+    if ($jitterMaxMinutes -gt 0) {
+        $jitterSeconds = Get-Random -Minimum 0 -Maximum ($jitterMaxMinutes * 60)
+        Write-EngrowLogLine "実行タイミング分散のため ${jitterSeconds} 秒待機します" "Info"
+        Start-Sleep -Seconds $jitterSeconds
+    }
+
+    Send-PendingData -Config $config -Status $statusCb
+
+    $progressCb = { param($Step, $Title) }  # サイレント時は何もしない
+    $confirmCb  = { $false }                # AutoRunRepairがtrueでない限り確認なしでスキップ
+    $confirmOneDriveCb = { $false }          # OneDriveの無効化も確認なしでは行わない
+    $confirmDiskHealthCb = { param($Message) $false }  # ディスク異常時は安全側で自動スキップ
+
+    Invoke-PCInfoCollection -Config $config -Status $statusCb -Progress $progressCb -ConfirmRepair $confirmCb -ConfirmOneDrive $confirmOneDriveCb -ConfirmDiskHealth $confirmDiskHealthCb
+
+    if ($config.SilentCompletionPopupEnabled) {
+        try {
+            $wshell = New-Object -ComObject WScript.Shell
+            $timeoutSec = [int]$config.SilentCompletionPopupTimeoutSeconds
+            $wshell.Popup("PC情報取得・メンテナンス処理が完了しました。", $timeoutSec, (T "msg_saved_title"), 64) | Out-Null
+        } catch {
+            Write-EngrowLogLine "完了ポップアップの表示に失敗しました: $($_.Exception.Message)" "Error"
+        }
+    }
+
+    # ----- 自動更新（収集・送信が終わってから。差し替えのみで再起動はしない） -----
+    if ($config.AutoUpdateEnabled) {
+        Write-EngrowLogLine (T "log_update_check") "Info"
+        $upd = Get-AvailableUpdate -Config $config
+        if ($upd) {
+            Write-EngrowLogLine ((T "log_update_found") + " v$($upd.version)") "Info"
+            Start-SelfUpdate -Config $config -Info $upd -Status $statusCb | Out-Null
+        } else {
+            Write-EngrowLogLine (T "log_update_latest") "Info"
+        }
+    }
+
+    exit
+}
+
+# ----------------- 通常（GUI）実行 -----------------
+$script:ShowConsoleWindow = [bool]$config.ShowCommandWindow
+
+# =====================================================
+# メイン画面（v1.4.0 レイアウト）
+#   ┌ ヘッダー：ツール名・PC名/OS/空き容量・設定/説明 ┐
+#   │ 状態メッセージ＋プログレスバー                  │
+#   │ [Go！]          │ 詳細ログ                       │
+#   │ 進行状況(13)    │ 個別に手動実行（自動で詰めて並ぶ）│
+#   └ ログフォルダー／結果をコピー ……… 閉じる        ┘
+# =====================================================
+$clrHeader  = [System.Drawing.Color]::FromArgb(33, 47, 61)
+$clrHeaderSub = [System.Drawing.Color]::FromArgb(190, 203, 216)
+$clrGo      = [System.Drawing.Color]::FromArgb(67, 160, 71)
+$clrGoOff   = [System.Drawing.Color]::FromArgb(150, 160, 170)
+$clrAccent  = [System.Drawing.Color]::FromArgb(30, 110, 200)
+$clrDone    = [System.Drawing.Color]::FromArgb(46, 125, 50)
+$clrMuted   = [System.Drawing.Color]::FromArgb(120, 128, 136)
+$clrPanelBg = [System.Drawing.Color]::FromArgb(246, 248, 250)
+$fontBase   = New-Object System.Drawing.Font("Yu Gothic UI", 9)
+$fontBold   = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text            = T "app_title"
+$form.ClientSize      = New-Object System.Drawing.Size(780, 660)
+$form.StartPosition   = "CenterScreen"
+$form.FormBorderStyle = "FixedDialog"
+$form.MaximizeBox     = $false
+$form.TopMost         = $false   # v1.8.2：強制的に最前面へ出さない（ほかの作業の邪魔にならない）
+$form.BackColor       = [System.Drawing.Color]::White
+$form.Font            = $fontBase
+$script:MainForm      = $form
+
+# 小さめの平たいボタンを作る（手動実行・フッター用）
+function New-FlatButton {
+    param([string]$Text, [int]$Width = 160, [int]$Height = 32)
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $Text
+    $b.Size = New-Object System.Drawing.Size($Width, $Height)
+    $b.FlatStyle = "Flat"
+    $b.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(200, 206, 212)
+    $b.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(232, 240, 250)
+    $b.BackColor = [System.Drawing.Color]::White
+    $b.Cursor = [System.Windows.Forms.Cursors]::Hand
+    return $b
+}
+
+# ----- ヘッダー -----
+$header = New-Object System.Windows.Forms.Panel
+$header.Location = New-Object System.Drawing.Point(0, 0)
+$header.Size = New-Object System.Drawing.Size(780, 70)
+$header.BackColor = $clrHeader
+$form.Controls.Add($header)
+
+$lblAppTitle = New-Object System.Windows.Forms.Label
+$lblAppTitle.Text = T "app_title"
+$lblAppTitle.Font = New-Object System.Drawing.Font("Yu Gothic UI", 15, [System.Drawing.FontStyle]::Bold)
+$lblAppTitle.ForeColor = [System.Drawing.Color]::White
+$lblAppTitle.Location = New-Object System.Drawing.Point(16, 8)
+$lblAppTitle.AutoSize = $true
+$header.Controls.Add($lblAppTitle)
+
+# このPCの要約（起動時に軽く取れるものだけ）
+$pcOs = ""
+try { $pcOs = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 10 -ErrorAction Stop).Caption } catch {}
+$pcFree = Get-FreeSpaceGB
+$pcFreeText = if ($null -ne $pcFree) { "$pcFree GB" } else { "-" }
+$lblPcSummary = New-Object System.Windows.Forms.Label
+$lblPcSummary.Text = (T "pc_summary") -f $env:COMPUTERNAME, $pcOs, $pcFreeText
+$lblPcSummary.ForeColor = $clrHeaderSub
+$lblPcSummary.Location = New-Object System.Drawing.Point(18, 44)
+$lblPcSummary.Size = New-Object System.Drawing.Size(540, 18)
+$header.Controls.Add($lblPcSummary)
+
+$btnSettings = New-Object System.Windows.Forms.Button
+$btnSettings.Text = T "btn_settings"
+$btnSettings.Location = New-Object System.Drawing.Point(580, 12)
+$btnSettings.Size = New-Object System.Drawing.Size(88, 30)
+$btnSettings.FlatStyle = "Flat"
+$btnSettings.ForeColor = [System.Drawing.Color]::White
+$btnSettings.FlatAppearance.BorderColor = $clrHeaderSub
+$btnSettings.Cursor = [System.Windows.Forms.Cursors]::Hand
+$header.Controls.Add($btnSettings)
+
+$btnHelp = New-Object System.Windows.Forms.Button
+$btnHelp.Text = T "btn_help"
+$btnHelp.Location = New-Object System.Drawing.Point(676, 12)
+$btnHelp.Size = New-Object System.Drawing.Size(88, 30)
+$btnHelp.FlatStyle = "Flat"
+$btnHelp.ForeColor = [System.Drawing.Color]::White
+$btnHelp.FlatAppearance.BorderColor = $clrHeaderSub
+$btnHelp.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnHelp.Add_Click({ Show-HelpForm })
+$header.Controls.Add($btnHelp)
+
+$versionLabel = New-Object System.Windows.Forms.Label
+$versionLabel.Text = "v$($script:AppVersion)"
+$versionLabel.ForeColor = $clrHeaderSub
+$versionLabel.Location = New-Object System.Drawing.Point(580, 46)
+$versionLabel.Size = New-Object System.Drawing.Size(184, 18)
+$versionLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$header.Controls.Add($versionLabel)
+
+# ----- 状態メッセージとプログレスバー -----
+$titleLabel = New-Object System.Windows.Forms.Label
+$titleLabel.Text = T "go_hint"
+$titleLabel.Font = New-Object System.Drawing.Font("Yu Gothic UI", 11, [System.Drawing.FontStyle]::Bold)
+$titleLabel.Location = New-Object System.Drawing.Point(16, 82)
+$titleLabel.Size = New-Object System.Drawing.Size(748, 26)
+$form.Controls.Add($titleLabel)
+
+$progressBar = New-Object System.Windows.Forms.ProgressBar
+$progressBar.Location = New-Object System.Drawing.Point(16, 110)
+$progressBar.Size = New-Object System.Drawing.Size(748, 14)
+$progressBar.Minimum = 0
+$progressBar.Maximum = 13
+$progressBar.Value = 0
+$form.Controls.Add($progressBar)
+
+# ----- 左：Go！ボタン -----
+$btnGo = New-Object System.Windows.Forms.Button
+$btnGo.Text = "▶  " + (T "btn_go")
+$btnGo.Font = New-Object System.Drawing.Font("Yu Gothic UI", 20, [System.Drawing.FontStyle]::Bold)
+$btnGo.Size = New-Object System.Drawing.Size(230, 80)
+$btnGo.Location = New-Object System.Drawing.Point(16, 138)
+$btnGo.BackColor = $clrGo
+$btnGo.ForeColor = [System.Drawing.Color]::White
+$btnGo.FlatStyle = "Flat"
+$btnGo.FlatAppearance.BorderSize = 0
+$btnGo.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(56, 142, 60)
+$btnGo.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(46, 125, 50)
+$btnGo.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnGo.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+
+# ----- 角丸にする（GraphicsPathでボタンの領域そのものを丸めた形に切り抜く） -----
+function Set-RoundedButtonRegion {
+    param([System.Windows.Forms.Button]$Button, [int]$Radius = 22)
+    $w = $Button.Width
+    $h = $Button.Height
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = $Radius * 2
+    $path.AddArc(0, 0, $d, $d, 180, 90)
+    $path.AddArc($w - $d, 0, $d, $d, 270, 90)
+    $path.AddArc($w - $d, $h - $d, $d, $d, 0, 90)
+    $path.AddArc(0, $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    $Button.Region = New-Object System.Drawing.Region($path)
+}
+Set-RoundedButtonRegion -Button $btnGo -Radius 16
+$form.Controls.Add($btnGo)
+
+$goHintLabel = New-Object System.Windows.Forms.Label
+$goHintLabel.Text = T "go_hint_click"
+$goHintLabel.Location = New-Object System.Drawing.Point(16, 222)
+$goHintLabel.Size = New-Object System.Drawing.Size(230, 34)
+$goHintLabel.TextAlign = [System.Drawing.ContentAlignment]::TopCenter
+$goHintLabel.ForeColor = $clrMuted
+$form.Controls.Add($goHintLabel)
+
+# ----- 左：進行状況（13ステップ） -----
+$stepsPanel = New-Object System.Windows.Forms.Panel
+$stepsPanel.Location = New-Object System.Drawing.Point(16, 260)
+$stepsPanel.Size = New-Object System.Drawing.Size(230, 330)
+$stepsPanel.BackColor = $clrPanelBg
+$form.Controls.Add($stepsPanel)
+
+$lblStepsTitle = New-Object System.Windows.Forms.Label
+$lblStepsTitle.Text = T "steps_title"
+$lblStepsTitle.Font = $fontBold
+$lblStepsTitle.Location = New-Object System.Drawing.Point(10, 8)
+$lblStepsTitle.Size = New-Object System.Drawing.Size(210, 18)
+$stepsPanel.Controls.Add($lblStepsTitle)
+
+$script:StepLabels = @()
+for ($i = 1; $i -le 13; $i++) {
+    $sl = New-Object System.Windows.Forms.Label
+    $sl.Text = "○  $i. " + (T "step_$i")
+    $sl.ForeColor = $clrMuted
+    $sl.Location = New-Object System.Drawing.Point(10, (30 + ($i - 1) * 22))
+    $sl.Size = New-Object System.Drawing.Size(214, 20)
+    $stepsPanel.Controls.Add($sl)
+    $script:StepLabels += $sl
+}
+
+# ----- 右：詳細ログ -----
+$lblLogTitle = New-Object System.Windows.Forms.Label
+$lblLogTitle.Text = T "log_title"
+$lblLogTitle.Font = $fontBold
+$lblLogTitle.Location = New-Object System.Drawing.Point(262, 138)
+$lblLogTitle.Size = New-Object System.Drawing.Size(502, 18)
+$form.Controls.Add($lblLogTitle)
+
+$logBox = New-Object System.Windows.Forms.RichTextBox
+$logBox.Location = New-Object System.Drawing.Point(262, 158)
+$logBox.Size = New-Object System.Drawing.Size(502, 284)
+$logBox.ReadOnly = $true
+$logBox.BackColor = [System.Drawing.Color]::White
+$logBox.BorderStyle = "FixedSingle"
+$logBox.Font = New-Object System.Drawing.Font("Consolas", 9.5)
+$form.Controls.Add($logBox)
+
+# ----- 確認パネル（ログ欄の上に重ねて出す） -----
+$confirmPanel = New-Object System.Windows.Forms.Panel
+$confirmPanel.Location = New-Object System.Drawing.Point(262, 158)
+$confirmPanel.Size = New-Object System.Drawing.Size(502, 74)
+$confirmPanel.BorderStyle = "FixedSingle"
+$confirmPanel.BackColor = [System.Drawing.Color]::FromArgb(255, 248, 225)
+$confirmPanel.Visible = $false
+$form.Controls.Add($confirmPanel)
+$confirmPanel.BringToFront()
+
+$confirmLabel = New-Object System.Windows.Forms.Label
+$confirmLabel.Text = T "confirm_repair_msg"
+$confirmLabel.Location = New-Object System.Drawing.Point(10, 8)
+$confirmLabel.Size = New-Object System.Drawing.Size(310, 58)
+$confirmPanel.Controls.Add($confirmLabel)
+
+$btnYes = New-Object System.Windows.Forms.Button
+$btnYes.Text = T "confirm_run"
+$btnYes.Location = New-Object System.Drawing.Point(328, 20)
+$btnYes.Size = New-Object System.Drawing.Size(80, 32)
+$btnYes.BackColor = $clrAccent
+$btnYes.ForeColor = [System.Drawing.Color]::White
+$btnYes.FlatStyle = "Flat"
+$btnYes.FlatAppearance.BorderSize = 0
+$confirmPanel.Controls.Add($btnYes)
+
+$btnNo = New-Object System.Windows.Forms.Button
+$btnNo.Text = T "confirm_skip"
+$btnNo.Location = New-Object System.Drawing.Point(414, 20)
+$btnNo.Size = New-Object System.Drawing.Size(80, 32)
+$btnNo.FlatStyle = "Flat"
+$btnNo.BackColor = [System.Drawing.Color]::White
+$confirmPanel.Controls.Add($btnNo)
+
+# 確認パネルのボタンは1回だけ登録する（v1.3.0までは確認のたびに重ねて登録していた）
+$btnYes.Add_Click({ $script:repairChoice = $true })
+$btnNo.Add_Click({ $script:repairChoice = $false })
+
+# ----- 右下：個別に手動実行（非表示のボタンは自動で詰まる） -----
+$toolbarLabel = New-Object System.Windows.Forms.Label
+$toolbarLabel.Text = T "tools_title"
+$toolbarLabel.Font = $fontBold
+$toolbarLabel.Location = New-Object System.Drawing.Point(262, 450)
+$toolbarLabel.Size = New-Object System.Drawing.Size(502, 18)
+$form.Controls.Add($toolbarLabel)
+
+$toolsFlow = New-Object System.Windows.Forms.FlowLayoutPanel
+$toolsFlow.Location = New-Object System.Drawing.Point(262, 470)
+$toolsFlow.Size = New-Object System.Drawing.Size(506, 120)
+$toolsFlow.FlowDirection = "LeftToRight"
+$toolsFlow.WrapContents = $true
+$form.Controls.Add($toolsFlow)
+
+$btnRunRepair      = New-FlatButton (T "btn_repair")
+$btnRunDiskCleanup = New-FlatButton (T "btn_diskcleanup")
+$btnRunMemOpt      = New-FlatButton (T "btn_memopt")
+$btnRunDefrag      = New-FlatButton (T "btn_defrag")
+$btnRunWinUpdate   = New-FlatButton (T "btn_winupdate")
+$btnRunMemDiag     = New-FlatButton (T "btn_memdiag")
+$btnRunSmb         = New-FlatButton (T "btn_smb")
+foreach ($b in @($btnRunRepair, $btnRunDiskCleanup, $btnRunMemOpt, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb)) {
+    $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
+    $toolsFlow.Controls.Add($b)
+}
+$btnRunRepair.Visible      = -not [bool]$config.AutoRunRepair
+$btnRunDiskCleanup.Visible = -not [bool]$config.DiskCleanupEnabled
+$btnRunMemOpt.Visible      = -not [bool]$config.MemoryOptimizeEnabled
+$btnRunDefrag.Visible      = -not [bool]$config.DefragEnabled
+$btnRunWinUpdate.Visible   = -not [bool]$config.WindowsUpdateCheckEnabled
+
+# ----- フッター -----
+$btnOpenLogs = New-FlatButton (T "btn_open_logs") 120 30
+$btnOpenLogs.Location = New-Object System.Drawing.Point(16, 604)
+$btnOpenLogs.Add_Click({
+    try { Start-Process -FilePath "explorer.exe" -ArgumentList "`"$($script:LogDir)`"" } catch {}
+})
+$form.Controls.Add($btnOpenLogs)
+
+$btnCopyLog = New-FlatButton (T "btn_copy_log") 120 30
+$btnCopyLog.Location = New-Object System.Drawing.Point(142, 604)
+$btnCopyLog.Add_Click({
+    try {
+        if ($logBox.TextLength -gt 0) {
+            [System.Windows.Forms.Clipboard]::SetText($logBox.Text)
+            $titleLabel.Text = T "msg_copied"
+        }
+    } catch {}
+})
+$form.Controls.Add($btnCopyLog)
+
+$btnOpenReport = New-FlatButton (T "btn_open_report") 130 30
+$btnOpenReport.Location = New-Object System.Drawing.Point(268, 604)
+$btnOpenReport.Visible = $false
+$btnOpenReport.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250)
+$btnOpenReport.Add_Click({
+    try { if ($script:LastReportPath -and (Test-Path $script:LastReportPath)) { Start-Process -FilePath $script:LastReportPath } } catch {}
+})
+$form.Controls.Add($btnOpenReport)
+
+# 実行中に×で閉じると、裏で処理が続いて固まったように見えるため止める（v1.5.0）
+$script:Busy = $false
+$form.Add_FormClosing({
+    param($sender, $e)
+    if ($script:Busy) {
+        $e.Cancel = $true
+        [System.Windows.Forms.MessageBox]::Show($form, (T "msg_busy_close"), (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    }
+})
+
+$btnStopAutoClose = New-FlatButton (T "btn_stop_autoclose") 170 30
+$btnStopAutoClose.Location = New-Object System.Drawing.Point(482, 604)
+$btnStopAutoClose.Visible = $false
+$btnStopAutoClose.Add_Click({ $script:cancelAutoClose = $true })
+$form.Controls.Add($btnStopAutoClose)
+
+$btnClose = New-FlatButton (T "btn_close") 106 30
+$btnClose.Location = New-Object System.Drawing.Point(658, 604)
+$btnClose.Visible = $false
+$btnClose.Add_Click({ $form.Close() })
+$form.Controls.Add($btnClose)
+
+$lblCopyright = New-Object System.Windows.Forms.Label
+$lblCopyright.Text = T "copyright"
+$lblCopyright.Font = New-Object System.Drawing.Font("Yu Gothic UI", 8)
+$lblCopyright.ForeColor = $clrMuted
+$lblCopyright.Location = New-Object System.Drawing.Point(16, 638)
+$lblCopyright.Size = New-Object System.Drawing.Size(748, 18)
+$lblCopyright.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$form.Controls.Add($lblCopyright)
+
+$btnSettings.Add_Click({
+    try {
+        Show-SettingsForm
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("設定画面の表示中にエラーが発生しました:`n$($_.Exception.Message)", "PC情報取得ツール", "OK", "Error") | Out-Null
+    }
+    # 設定画面で変更された内容（各「自動実行/有効」の有無）を反映するため再読込
+    $script:config = Get-EngrowConfig
+    $btnRunRepair.Visible  = -not [bool]$script:config.AutoRunRepair
+    $btnRunMemOpt.Visible  = -not [bool]$script:config.MemoryOptimizeEnabled
+    $btnRunDefrag.Visible  = -not [bool]$script:config.DefragEnabled
+    $btnRunWinUpdate.Visible = -not [bool]$script:config.WindowsUpdateCheckEnabled
+    $btnRunDiskCleanup.Visible = -not [bool]$script:config.DiskCleanupEnabled
+    $script:ShowConsoleWindow = [bool]$script:config.ShowCommandWindow
+})
+
+$form.Show()
+[System.Windows.Forms.Application]::DoEvents()
+
+function Update-Status {
+    param([string]$Text, [string]$Level = "Info")
+    $color = switch ($Level) {
+        "OK"    { [System.Drawing.Color]::ForestGreen }
+        "Warn"  { [System.Drawing.Color]::DarkOrange }
+        "Error" { [System.Drawing.Color]::Firebrick }
+        default { [System.Drawing.Color]::Black }
+    }
+    $logBox.SelectionStart = $logBox.TextLength
+    $logBox.SelectionLength = 0
+    $logBox.SelectionColor = $color
+    $logBox.AppendText("$Text`n")
+    $logBox.ScrollToCaret()
+    [System.Windows.Forms.Application]::DoEvents()
+
+    # 表示モードでも同じログファイルに記録する
+    Write-EngrowLogLine $Text $Level
+}
+
+function Set-Progress {
+    param([int]$Step, [string]$Title)
+    $progressBar.Value = [Math]::Min($Step, $progressBar.Maximum)
+    $titleLabel.Text = (T "collecting_title") + " $Title"
+
+    # 進行状況：終わったステップは ✓、いまのステップは ▶（最後の「完了」は全部 ✓）
+    $allDone = ($Title -eq "完了")
+    for ($i = 1; $i -le $script:StepLabels.Count; $i++) {
+        $sl = $script:StepLabels[$i - 1]
+        $name = "$i. " + (T "step_$i")
+        if ($allDone -or $i -lt $Step) {
+            $sl.Text = "✓  $name"; $sl.ForeColor = $clrDone; $sl.Font = $fontBase
+        } elseif ($i -eq $Step) {
+            $sl.Text = "▶  $name"; $sl.ForeColor = $clrAccent; $sl.Font = $fontBold
+        } else {
+            $sl.Text = "○  $name"; $sl.ForeColor = $clrMuted; $sl.Font = $fontBase
+        }
+    }
+    [System.Windows.Forms.Application]::DoEvents()
+}
+
+function Set-ToolbarEnabled {
+    param([bool]$Enabled)
+    $btnRunRepair.Enabled     = $Enabled
+    $btnRunMemOpt.Enabled     = $Enabled
+    $btnRunMemDiag.Enabled    = $Enabled
+    $btnRunDefrag.Enabled     = $Enabled
+    $btnRunWinUpdate.Enabled  = $Enabled
+    $btnRunSmb.Enabled        = $Enabled
+    $btnRunDiskCleanup.Enabled = $Enabled
+    # 実行中は設定も開けないようにし、閉じる操作も止める（v1.5.0 フリーズ対策）
+    $btnSettings.Enabled = $Enabled
+    $script:Busy = -not $Enabled
+    # 手動実行の最中は Go！も押せないようにする（一度 Go！を押したあとは、完了の表示のまま）
+    if (-not $script:GoUsed) {
+        $btnGo.Enabled = $Enabled
+        $btnGo.BackColor = if ($Enabled) { $clrGo } else { $clrGoOff }
+    }
+}
+
+Set-ToolbarEnabled $true
+
+function Confirm-RepairInline {
+    param([int]$TimeoutSeconds = 0, [string]$Message = (T "confirm_repair_msg"))
+
+    $script:repairChoice = $null
+    $confirmPanel.Visible = $true
+
+    $baseText = $Message
+    $confirmLabel.Text = $baseText
+
+    $confirmPanel.BringToFront()
+    $startTime = Get-Date
+
+    while ($null -eq $script:repairChoice) {
+
+        if ($TimeoutSeconds -gt 0) {
+            $elapsedSec = ((Get-Date) - $startTime).TotalSeconds
+            $remaining = [int]([math]::Ceiling($TimeoutSeconds - $elapsedSec))
+
+            if ($remaining -le 0) {
+                # タイムアウト時は安全側として「スキップ」扱いにする
+                $script:repairChoice = $false
+                break
+            }
+
+            $confirmLabel.Text = "$baseText`n（${remaining}" + (T "confirm_skip_countdown")
+        }
+
+        Start-Sleep -Milliseconds 100
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+
+    $confirmPanel.Visible = $false
+    $confirmLabel.Text = $baseText
+    return $script:repairChoice
+}
+
+$statusCb   = { param($Text, $Level) Update-Status $Text $Level }.GetNewClosure()
+$progressCb = { param($Step, $Title) Set-Progress $Step $Title }.GetNewClosure()
+$repairTimeoutSeconds = [int]$config.RepairConfirmTimeoutSeconds
+$confirmCb  = { Confirm-RepairInline -TimeoutSeconds $repairTimeoutSeconds }.GetNewClosure()
+$confirmOneDriveCb = { Confirm-RepairInline -TimeoutSeconds $repairTimeoutSeconds -Message (T "onedrive_confirm_msg") }.GetNewClosure()
+# ディスク異常時の確認はタイムアウトで自動実行されると危険なため、タイムアウトなしのMessageBox
+$confirmDiskHealthCb = {
+    param($Message)
+    # 親を指定して、最前面のメイン画面の裏に隠れないようにする（v1.5.0）
+    $result = [System.Windows.Forms.MessageBox]::Show($script:MainForm, $Message, (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    return ($result -eq [System.Windows.Forms.DialogResult]::Yes)
+}.GetNewClosure()
+
+# ----- 手動実行ボタンのイベント（-Force で即実行） -----
+$btnRunRepair.Add_Click({
+    Set-ToolbarEnabled $false
+    try {
+        if ([bool]$script:config.CreateRestorePoint) { New-MaintenanceRestorePoint -Status $statusCb }
+        Invoke-SystemRepair -Status $statusCb `
+            -SfcEnabled ([bool]$config.SfcRepairEnabled) `
+            -DismEnabled ([bool]$config.DismRepairEnabled) `
+            -AutoRun $true -ConfirmRepair { $true } -Force
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+})
+
+$btnRunMemOpt.Add_Click({
+    Set-ToolbarEnabled $false
+    try {
+        Invoke-MemoryOptimization -Status $statusCb
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+})
+
+$btnRunMemDiag.Add_Click({
+    Set-ToolbarEnabled $false
+    try {
+        Invoke-MemoryDiagnostic -Status $statusCb
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+})
+
+$btnRunDefrag.Add_Click({
+    Set-ToolbarEnabled $false
+    try {
+        if ([bool]$script:config.CreateRestorePoint) { New-MaintenanceRestorePoint -Status $statusCb }
+        Invoke-DiskDefrag -Status $statusCb -IntervalDays ([int]$config.DefragIntervalDays) -Force
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+})
+
+$btnRunWinUpdate.Add_Click({
+    Set-ToolbarEnabled $false
+    try {
+        Get-WindowsUpdateStatus -Status $statusCb | Out-Null
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+})
+
+$btnRunSmb.Add_Click({
+    Set-ToolbarEnabled $false
+    try {
+        Invoke-EnableSmb -Status $statusCb
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+})
+
+$btnRunDiskCleanup.Add_Click({
+    Set-ToolbarEnabled $false
+    try {
+        if ([bool]$script:config.CreateRestorePoint) { New-MaintenanceRestorePoint -Status $statusCb }
+        Invoke-DiskCleanup -Status $statusCb -IntervalDays ([int]$config.DiskCleanupIntervalDays) -Force
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+})
+
+$btnGo.Add_Click({
+    $script:GoUsed = $true
+    $btnGo.Enabled = $false
+    $btnGo.BackColor = $clrGoOff
+    $btnGo.Text = T "go_running"
+    $goHintLabel.Visible = $false
+    Set-ToolbarEnabled $false
+
+    try {
+        Invoke-PCInfoCollection -Config $config -Status $statusCb -Progress $progressCb -ConfirmRepair $confirmCb -ConfirmOneDrive $confirmOneDriveCb -ConfirmDiskHealth $confirmDiskHealthCb
+    } catch {
+        Update-Status ("エラーが起きたため中断しました: " + $_.Exception.Message) "Error"
+    } finally {
+        Set-ToolbarEnabled $true
+    }
+    if ($script:LastReportPath) { $btnOpenReport.Visible = $true }
+    $btnGo.Text = T "go_done"
+    $btnGo.BackColor = $clrDone
+    $btnClose.Visible = $true
+
+    # ----- 処理完了後の自動終了（カウントダウン中に「自動で閉じない」で中止可） -----
+    if ([bool]$script:config.AutoCloseAfterRun) {
+        $script:cancelAutoClose = $false
+        $btnStopAutoClose.Visible = $true
+        $endTime = (Get-Date).AddSeconds([int]$script:config.AutoCloseSeconds)
+        while (-not $script:cancelAutoClose -and -not $form.IsDisposed) {
+            $remain = [int][math]::Ceiling(($endTime - (Get-Date)).TotalSeconds)
+            if ($remain -le 0) { $form.Close(); return }
+            $titleLabel.Text = (T "autoclose_countdown") -f $remain
+            Start-Sleep -Milliseconds 100
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+        if (-not $form.IsDisposed) {
+            $btnStopAutoClose.Visible = $false
+            $titleLabel.Text = T "autoclose_stopped"
+        }
+    }
+})
+
+# ----- 前回送れなかったデータがあれば送る（v1.5.0） -----
+if (Test-Path $script:PendingPath) {
+    Set-ToolbarEnabled $false
+    try { Send-PendingData -Config $config -Status $statusCb } finally { Set-ToolbarEnabled $true }
+}
+
+# ----- 自動更新の確認（表示モード：起動直後、Go！を押す前に確認する） -----
+if ($config.AutoUpdateEnabled) {
+    Update-Status (T "log_update_check") "Info"
+    $upd = Get-AvailableUpdate -Config $config
+    if ($upd) {
+        Update-Status ((T "log_update_found") + " v$($upd.version)") "Info"
+        $msg = (T "update_available_msg") -f $script:AppVersion, $upd.version, $upd.notes
+        $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+            if (Start-SelfUpdate -Config $config -Info $upd -Status $statusCb -Restart) {
+                $form.Close()
+                exit
+            }
+        }
+    } else {
+        Update-Status (T "log_update_latest") "OK"
+    }
+}
+
+[System.Windows.Forms.Application]::Run($form)

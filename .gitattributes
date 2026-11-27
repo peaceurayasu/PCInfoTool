@@ -1,0 +1,4 @@
+# PowerShell 5.1 で文字化けしないよう、BOM付きUTF-8・CRLFのまま保存する（Gitに改行を変えさせない）
+*.ps1 -text
+*.cmd -text
+*.bat -text
