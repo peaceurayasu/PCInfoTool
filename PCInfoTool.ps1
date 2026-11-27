@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.9.0
+# v1.9.1
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -93,9 +93,12 @@ param(
 #     Windows Update の保留件数が空になることがある。
 #     高速化：イベントログを1回の読み込みで重大・エラーをまとめて取る、
 #     ディスク一覧を使い回す、同じWMIの問い合わせを使い回す
+#   ・【v1.9.1】APIトークンが空（仮受付で入ったPC）でも自動更新する。PC管理パッケージ
+#     v0.109.0 以降はトークンなしでも配っているのに、ツール側が問い合わせをとばしていた。
+#     サーバーが混んでいる（busy）ときは、次に起動したときにまた確かめる
 # =====================================================
 
-$script:AppVersion = "1.9.0"
+$script:AppVersion = "1.9.1"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -306,7 +309,7 @@ $script:I18N = @{
         settings_gas_url_builtin = "exe に入っているURL: {0}"
         settings_gas_url_none = "（exe にURLが入っていません。上の欄に入れてください）"
         settings_disk_system_only = "ディスクの確認とデフラグは、Windows が入っている内蔵ドライブだけにする（既定）"
-        settings_api_token  = "APIトークン（顧客の受信トークン。空欄だと、PC管理の「トークンなしの仮受付」が開いているときだけ届き、自動更新は動きません）"
+        settings_api_token  = "APIトークン（顧客の受信トークン。空欄だと、PC管理の「トークンなしの仮受付」が開いているときだけ届きます。自動更新はトークンなしでも動きます）"
         settings_days_ago   = "イベントログ取得日数"
         settings_event_critical = "イベントログの「重大」レベルも確認する"
         settings_event_excluded = "イベントログ：除外するEvent ID（カンマ区切り。例: 10016,1014）"
@@ -583,7 +586,7 @@ $script:I18N = @{
         settings_gas_url_builtin = "exe에 들어 있는 URL: {0}"
         settings_gas_url_none = "（exe에 URL이 없습니다. 위 칸에 입력하세요）"
         settings_disk_system_only = "디스크 확인과 조각 모음은 Windows가 설치된 내장 드라이브만（기본값）"
-        settings_api_token  = "API 토큰（고객의 수신 토큰. 비워 두면 PC관리의 「토큰 없는 임시 접수」가 열려 있을 때만 전송되며 자동 업데이트는 동작하지 않음）"
+        settings_api_token  = "API 토큰（고객의 수신 토큰. 비워 두면 PC관리의 「토큰 없는 임시 접수」가 열려 있을 때만 전송됨. 자동 업데이트는 토큰 없이도 동작）"
         settings_days_ago   = "이벤트 로그 수집 기간(일)"
         settings_event_critical = "이벤트 로그의 「심각」 수준도 확인"
         settings_event_excluded = "이벤트 로그：제외할 Event ID（쉼표로 구분. 예: 10016,1014）"
@@ -1036,8 +1039,9 @@ function Get-UpdateUrl {
 # 新しいバージョンがあればその情報を返す。無い・取得失敗なら $null
 function Get-AvailableUpdate {
     param([hashtable]$Config)
-    # v1.8.0：APIトークンが空（仮受付）のときは、自動更新の問い合わせをしない（トークンが要るため）
-    if ([string]::IsNullOrWhiteSpace([string]$Config.ApiToken)) { return $null }
+    # v1.9.1：APIトークンが空でも問い合わせる（PC管理パッケージ v0.109.0 以降はトークンなしでも答える）。
+    #   古いサーバーや混雑で断られたときは version が空で返るので、「更新なし」として扱う
+    if ([string]::IsNullOrWhiteSpace([string]$Config.GasUrl)) { return $null }
     try {
         $info = Invoke-RestMethod -Uri (Get-UpdateUrl $Config "version") -Method Get -TimeoutSec 20
         if (-not $info -or [string]::IsNullOrWhiteSpace([string]$info.version)) { return $null }
