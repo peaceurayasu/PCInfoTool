@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.8.3
+# v1.9.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -82,9 +82,30 @@ param(
 #     「サーバーの返事が想定と違う」と注意を出す（「送信成功」でも届いていない、を見分けるため）
 #   ・【v1.8.2】画面を最前面に固定しない。exe と同じフォルダーの config.json を、
 #     設定の見本として読む（このPCに設定が無いときだけ。USBで設定を持ち歩ける）
+#   ・【v1.9.0】送信先URLを exe に埋め込む（$script:BuiltInGasUrl）。各PCに古いURLが
+#     保存されていても、exe に入っているURLを使う（別のURLにしたいときだけ設定画面で上書き）。
+#     ディスクの確認（S.M.A.R.T.・使用率・異常イベント）とデフラグを、既定で
+#     Windows が入っている内蔵ドライブだけにする（設定で全内蔵ドライブに戻せる）。
+#     不具合の修正：SFC/DISM/デフラグの終了コードが取れずに「エラー」と出ることがある、
+#     ディスククリーンアップが「ダウンロード」フォルダーまで消すことがある、
+#     メモリ最適化が実際には何もしていなかった、.ps1 で直接動かすとログが出ない、
+#     IPアドレスに仮想アダプター（Hyper-V・VPN）のものが出ることがある、
+#     Windows Update の保留件数が空になることがある。
+#     高速化：イベントログを1回の読み込みで重大・エラーをまとめて取る、
+#     ディスク一覧を使い回す、同じWMIの問い合わせを使い回す
 # =====================================================
 
-$script:AppVersion = "1.8.3"
+$script:AppVersion = "1.9.0"
+
+# -----------------------------------------------------
+# exe に埋め込む送信先（v1.9.0）
+# -----------------------------------------------------
+# exe を作る前に、ここを本物のウェブアプリURLに差し替える（リポジトリにはダミーのまま置く）。
+# 各PCの設定にURLが保存されていても、ここに本物のURLが入っていれば、こちらを使う。
+# 別のサーバーに送りたいPCだけ、設定画面の「送信先URL（上書き）」に入れる。
+$script:BuiltInGasUrl   = "https://script.google.com/macros/s/ここにデプロイIDを入れる/exec"
+# 顧客ごとに exe を作るなら、ここにその顧客の受信トークンを入れてもよい（各PCの設定が空のときに使う）
+$script:BuiltInApiToken = ""
 
 # -----------------------------------------------------
 # 実行ファイル（exe）の場所を特定
@@ -166,7 +187,8 @@ $script:LogDir     = Join-Path $script:AppDir "Logs"
 
 function Get-EngrowConfig {
     $default = [ordered]@{
-        GasUrl              = "https://script.google.com/macros/s/ここにデプロイIDを入れる/exec"
+        GasUrl              = ""    # 実際に使う送信先（読み込み時に決める。保存はしない）
+        GasUrlOverride      = ""    # 設定画面で上書きしたときだけ入る
         ApiToken            = ""
         DaysAgo             = 7
         EventLogCriticalEnabled = $true
@@ -175,6 +197,7 @@ function Get-EngrowConfig {
         DiskAlertThreshold  = 80
         UptimeWarnDays      = 30
         DiskEventLogIncludeExternal = $false
+        DiskSystemDriveOnly = $true     # v1.9.0：ディスクの確認・デフラグは Windows の入った内蔵ドライブだけ
         DiskEventRetryThreshold = 5
         ScheduledJitterMaxMinutes = 10
         EnableBeep          = $true
@@ -204,17 +227,39 @@ function Get-EngrowConfig {
 
     # v1.8.2：このPCに設定がまだ無いときは、exe と同じフォルダーの config.json（USBで持ち歩く設定の見本）を読む
     $cfgFile = $script:ConfigPath
+    $fromSeed = $false
     if (-not (Test-Path $cfgFile)) {
         $seed = Join-Path $script:AppDir "config.json"
-        if (Test-Path $seed) { $cfgFile = $seed }
+        if (Test-Path $seed) { $cfgFile = $seed; $fromSeed = $true }
     }
+    $legacyUrl = ""
     if (Test-Path $cfgFile) {
         try {
             $loaded = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($key in @($default.Keys)) {
+                if ($key -eq 'GasUrl') { continue }
                 if ($null -ne $loaded.$key) { $default[$key] = $loaded.$key }
             }
+            if ($loaded.GasUrl) { $legacyUrl = ([string]$loaded.GasUrl).Trim() }
         } catch {}
+    }
+
+    # v1.9.0：送信先は exe に埋め込んだURLを優先する（各PCに残った古いURLで届かなくなるのを防ぐ）
+    #   1) 設定画面で上書きしたURL（GasUrlOverride）
+    #   2) exe に埋め込んだURL（$script:BuiltInGasUrl。ダミーのままでなければ）
+    #   3) 古い設定の GasUrl（埋め込みがダミーのとき＝.ps1 をそのまま動かすとき）。
+    #      USB の config.json に書いた GasUrl は、その場で持ち込んだ指定なので上書きとして扱う
+    $builtIn = [string]$script:BuiltInGasUrl
+    $builtInOk = $builtIn -and ($builtIn -notmatch 'ここに')
+    $override = ([string]$default.GasUrlOverride).Trim()
+    if (-not $override -and $legacyUrl -and $legacyUrl -notmatch 'ここに' -and ($fromSeed -or -not $builtInOk)) {
+        if ($legacyUrl -ne $builtIn) { $override = $legacyUrl }
+    }
+    $default.GasUrlOverride = $override
+    $default.GasUrl = if ($override) { $override } elseif ($builtInOk) { $builtIn } else { "" }
+
+    if ([string]::IsNullOrWhiteSpace([string]$default.ApiToken) -and $script:BuiltInApiToken) {
+        $default.ApiToken = [string]$script:BuiltInApiToken
     }
     return $default
 }
@@ -224,7 +269,10 @@ function Save-EngrowConfig {
     if (-not (Test-Path $script:ConfigDir)) {
         New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null
     }
-    $Config | ConvertTo-Json -Depth 4 | Out-File -FilePath $script:ConfigPath -Encoding UTF8 -Force
+    # 実際に使う送信先（GasUrl）は毎回決め直すので保存しない（古いURLが残らないように）
+    $toSave = [ordered]@{}
+    foreach ($k in @($Config.Keys)) { if ($k -ne 'GasUrl') { $toSave[$k] = $Config[$k] } }
+    $toSave | ConvertTo-Json -Depth 4 | Out-File -FilePath $script:ConfigPath -Encoding UTF8 -Force
 }
 
 # =====================================================
@@ -254,7 +302,10 @@ $script:I18N = @{
         settings_title      = "PC情報取得ツール - 設定"
         settings_language   = "表示言語"
         settings_lang_note  = "※ 言語の変更は次回起動時から反映されます。"
-        settings_gas_url    = "送信先GAS URL"
+        settings_gas_url    = "送信先URL（上書き）：ふだんは空欄（exe に入っているURLを使う）"
+        settings_gas_url_builtin = "exe に入っているURL: {0}"
+        settings_gas_url_none = "（exe にURLが入っていません。上の欄に入れてください）"
+        settings_disk_system_only = "ディスクの確認とデフラグは、Windows が入っている内蔵ドライブだけにする（既定）"
         settings_api_token  = "APIトークン（顧客の受信トークン。空欄だと、PC管理の「トークンなしの仮受付」が開いているときだけ届き、自動更新は動きません）"
         settings_days_ago   = "イベントログ取得日数"
         settings_event_critical = "イベントログの「重大」レベルも確認する"
@@ -528,7 +579,10 @@ $script:I18N = @{
         settings_title      = "PC 정보 수집 도구 - 설정"
         settings_language   = "표시 언어"
         settings_lang_note  = "※ 언어 변경은 다음 실행부터 적용됩니다."
-        settings_gas_url    = "전송할 GAS URL"
+        settings_gas_url    = "전송할 URL（덮어쓰기）：보통은 비워 둠（exe에 들어 있는 URL을 사용）"
+        settings_gas_url_builtin = "exe에 들어 있는 URL: {0}"
+        settings_gas_url_none = "（exe에 URL이 없습니다. 위 칸에 입력하세요）"
+        settings_disk_system_only = "디스크 확인과 조각 모음은 Windows가 설치된 내장 드라이브만（기본값）"
         settings_api_token  = "API 토큰（고객의 수신 토큰. 비워 두면 PC관리의 「토큰 없는 임시 접수」가 열려 있을 때만 전송되며 자동 업데이트는 동작하지 않음）"
         settings_days_ago   = "이벤트 로그 수집 기간(일)"
         settings_event_critical = "이벤트 로그의 「심각」 수준도 확인"
@@ -1326,9 +1380,17 @@ function Show-SettingsForm {
     $txtGasUrl = New-Object System.Windows.Forms.TextBox
     $txtGasUrl.Location = New-Object System.Drawing.Point(15, $y)
     $txtGasUrl.Size = New-Object System.Drawing.Size(460, 22)
-    $txtGasUrl.Text = $cfg.GasUrl
+    $txtGasUrl.Text = $cfg.GasUrlOverride
     $f.Controls.Add($txtGasUrl)
-    $y += 35
+    $y += 24
+
+    $lblGasBuiltIn = New-Object System.Windows.Forms.Label
+    $lblGasBuiltIn.Text = if ([string]$script:BuiltInGasUrl -and [string]$script:BuiltInGasUrl -notmatch 'ここに') { (T "settings_gas_url_builtin") -f $script:BuiltInGasUrl } else { T "settings_gas_url_none" }
+    $lblGasBuiltIn.Location = New-Object System.Drawing.Point(15, $y)
+    $lblGasBuiltIn.Size = New-Object System.Drawing.Size(460, 30)
+    $lblGasBuiltIn.ForeColor = [System.Drawing.Color]::Gray
+    $f.Controls.Add($lblGasBuiltIn)
+    $y += 36
 
     Add-Label (T "settings_api_token") $y
     $y += 20
@@ -1410,6 +1472,14 @@ function Show-SettingsForm {
     $f.Controls.Add($numJitter)
     $numJitter.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
     $y += 40
+
+    $chkDiskSystemOnly = New-Object System.Windows.Forms.CheckBox
+    $chkDiskSystemOnly.Text = T "settings_disk_system_only"
+    $chkDiskSystemOnly.Location = New-Object System.Drawing.Point(15, $y)
+    $chkDiskSystemOnly.Size = New-Object System.Drawing.Size(460, 22)
+    $chkDiskSystemOnly.Checked = [bool]$cfg.DiskSystemDriveOnly
+    $f.Controls.Add($chkDiskSystemOnly)
+    $y += 26
 
     $chkDiskEventExternal = New-Object System.Windows.Forms.CheckBox
     $chkDiskEventExternal.Text = T "settings_diskevent_external"
@@ -1741,7 +1811,7 @@ function Show-SettingsForm {
     $btnSave.Add_Click({
         $newCfg = [ordered]@{
             Language              = if ($cmbLanguage.SelectedIndex -eq 1) { "ko" } else { "ja" }
-            GasUrl                = $txtGasUrl.Text.Trim()
+            GasUrlOverride        = $(if ($txtGasUrl.Text.Trim() -eq [string]$script:BuiltInGasUrl) { "" } else { $txtGasUrl.Text.Trim() })
             ApiToken              = $txtApiToken.Text.Trim()
             DaysAgo               = [int]$numDaysAgo.Value
             EventLogCriticalEnabled = $chkEventCritical.Checked
@@ -1751,6 +1821,7 @@ function Show-SettingsForm {
             UptimeWarnDays        = [int]$numUptimeWarn.Value
             ScheduledJitterMaxMinutes = [int]$numJitter.Value
             DiskEventLogIncludeExternal = $chkDiskEventExternal.Checked
+            DiskSystemDriveOnly   = $chkDiskSystemOnly.Checked
             DiskEventRetryThreshold = [int]$numDiskEventRetry.Value
             EnableBeep            = $chkBeep.Checked
             SilentMode            = $chkSilent.Checked
@@ -1867,12 +1938,20 @@ function Invoke-WithTimeout {
 # 情報収集ロジック（GUI／サイレント共通）
 # =====================================================
 
+# 同じクラスを何度も問い合わせないよう、1回の実行の中で使い回す（v1.9.0 高速化）。失敗は覚えない
+$script:CimCache = @{}
+function Get-CimCached {
+    param([string]$ClassName)
+    if ($script:CimCache.ContainsKey($ClassName)) { return $script:CimCache[$ClassName] }
+    $r = Get-CimInstance -ClassName $ClassName -OperationTimeoutSec 20 -ErrorAction Stop
+    $script:CimCache[$ClassName] = $r
+    return $r
+}
+
 function Get-SerialNumberSafe {
     $serial = $null
-    if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
-        try { $serial = (Get-CimInstance Win32_BIOS -OperationTimeoutSec 20 -ErrorAction Stop).SerialNumber } catch {}
-    }
-    if (-not $serial) { try { $serial = (Get-CimInstance Win32_BaseBoard -OperationTimeoutSec 20 -ErrorAction Stop).SerialNumber } catch {} }
+    try { $serial = (Get-CimCached Win32_BIOS).SerialNumber } catch {}
+    if (-not $serial) { try { $serial = (Get-CimCached Win32_BaseBoard).SerialNumber } catch {} }
     if (-not $serial) { try { $serial = (Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 20 -ErrorAction Stop).UUID } catch {} }
     if ([string]::IsNullOrWhiteSpace($serial)) { return "取得失敗" }
     return $serial
@@ -1880,26 +1959,40 @@ function Get-SerialNumberSafe {
 
 function Get-ManufacturerSafe {
     $m = ""
-    try { $m = (Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 20 -ErrorAction Stop).Manufacturer } catch {}
+    try { $m = (Get-CimCached Win32_ComputerSystem).Manufacturer } catch {}
     if ([string]::IsNullOrWhiteSpace($m) -or $m -match "To Be Filled|System manufacturer") {
-        try { $m = (Get-CimInstance Win32_BaseBoard -OperationTimeoutSec 20 -ErrorAction Stop).Manufacturer } catch {}
+        try { $m = (Get-CimCached Win32_BaseBoard).Manufacturer } catch {}
     }
     if ([string]::IsNullOrWhiteSpace($m)) { return "不明" }
     return $m.Trim()
 }
 
 function Get-IPSafe {
+    $usable = { param($a) $a -and $a -notlike '169.254.*' -and $a -ne '127.0.0.1' }
     if (Get-Command Get-NetIPAddress -ErrorAction SilentlyContinue) {
+        # v1.9.0：インターネットへ出ていく（既定ゲートウェイのある）アダプターのIPを優先する。
+        #   前は最初に見つかったIPを返していたので、Hyper-V・VPN などの仮想アダプターのIPが出ることがあった
         try {
-            return (Get-NetIPAddress -AddressFamily IPv4 |
-                Where-Object { $_.IPAddress -notlike '169.*' -and $_.IPAddress -ne '127.0.0.1' } |
-                Select-Object -First 1 -ExpandProperty IPAddress)
+            $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop |
+                Sort-Object RouteMetric | Select-Object -First 1
+            if ($route) {
+                $ip = Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $route.ifIndex -ErrorAction Stop |
+                    Where-Object { & $usable $_.IPAddress } | Select-Object -First 1 -ExpandProperty IPAddress
+                if ($ip) { return $ip }
+            }
+        } catch {}
+        try {
+            $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+                Where-Object { & $usable $_.IPAddress } | Select-Object -First 1 -ExpandProperty IPAddress
+            if ($ip) { return $ip }
         } catch {}
     }
     try {
-        return (Get-CimInstance Win32_NetworkAdapterConfiguration -OperationTimeoutSec 20 -ErrorAction Stop |
+        $ip = Get-CimInstance Win32_NetworkAdapterConfiguration -OperationTimeoutSec 20 -ErrorAction Stop |
             Where-Object { $_.IPEnabled -and $_.IPAddress } |
-            Select-Object -ExpandProperty IPAddress -First 1)
+            ForEach-Object { $_.IPAddress } | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' -and (& $usable $_) } |
+            Select-Object -First 1
+        if ($ip) { return $ip }
     } catch {}
     return "取得失敗"
 }
@@ -1923,8 +2016,27 @@ function Get-PrinterSummary {
     } catch { return "取得失敗" }
 }
 
+# Get-PhysicalDisk の結果を、S.M.A.R.T. とディスク異常イベントで使い回す（v1.9.0 高速化）
+$script:PhysicalDiskCache = $null
+function Get-PhysicalDiskCached {
+    if ($null -ne $script:PhysicalDiskCache) { return $script:PhysicalDiskCache }
+    $all = Invoke-WithTimeout -Seconds 60 -Name "ディスク情報" -Default "__timeout__" -Script { Get-PhysicalDisk -ErrorAction Stop }
+    if ($all -is [string] -and $all -eq "__timeout__") { throw "timeout" }
+    $script:PhysicalDiskCache = @(@($all) | Where-Object { $_ })
+    return $script:PhysicalDiskCache
+}
+
+# Windows（システムドライブ）が入っているディスクの番号。分からなければ $null
+function Get-SystemDiskNumber {
+    try {
+        $p = Get-Partition -DriveLetter ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop | Select-Object -First 1
+        if ($null -ne $p.DiskNumber) { return [int]$p.DiskNumber }
+    } catch {}
+    return $null
+}
+
 function Get-SmartStatus {
-    param([scriptblock]$Status, [int]$AlertThreshold = 80)
+    param([scriptblock]$Status, [int]$AlertThreshold = 80, [bool]$SystemDriveOnly = $true)
 
     & $Status (T "log_smart_section") "Info"
 
@@ -1937,10 +2049,26 @@ function Get-SmartStatus {
         # 外付け（USB接続）ドライブはブリッジチップの仕様上、S.M.A.R.T.情報が
         # 正しく取得できない、または不正確なことが多いため対象から除外する
         # 一部のRAID・ストレージドライバーで戻らないことがあるため上限60秒
-        $allDisks = Invoke-WithTimeout -Seconds 60 -Name "ディスク情報" -Default "__timeout__" -Script { Get-PhysicalDisk -ErrorAction Stop }
-        if ($allDisks -is [string] -and $allDisks -eq "__timeout__") { throw "timeout" }
-        $disks = @($allDisks) | Where-Object { $_ -and $_.BusType -ne "USB" }
-        foreach ($d in $disks) {
+        $allDisks = Get-PhysicalDiskCached
+        $internal = @($allDisks | Where-Object { $_ -and $_.BusType -ne "USB" })
+
+        # v1.9.0：ディスク番号を先に調べ、既定では Windows の入ったディスクだけを見る。
+        #   記憶域スペース・RAID などで見分けられないときは、内蔵ドライブ全部に戻す
+        $numbered = foreach ($d in $internal) {
+            $n = $null
+            try { $n = ($d | Get-Disk -ErrorAction Stop).Number } catch {}
+            [PSCustomObject]@{ Disk = $d; Number = $n }
+        }
+        $numbered = @($numbered)
+        $sysNo = Get-SystemDiskNumber
+        $targets = $numbered
+        if ($SystemDriveOnly -and $null -ne $sysNo) {
+            $onlySys = @($numbered | Where-Object { $null -ne $_.Number -and $_.Number -eq $sysNo })
+            if ($onlySys.Count) { $targets = $onlySys }
+        }
+
+        foreach ($nd in $targets) {
+            $d = $nd.Disk
             $health = $d.HealthStatus
             $wear = $null; $temp = $null; $readErrors = $null
 
@@ -1966,7 +2094,8 @@ function Get-SmartStatus {
             $volUsedPct = $null
             $isSystemDisk = $false
             try {
-                $diskNumber = ($d | Get-Disk -ErrorAction Stop).Number
+                $diskNumber = $nd.Number
+                if ($null -eq $diskNumber) { throw "no disk number" }
                 $partitions = Get-Partition -DiskNumber $diskNumber -ErrorAction SilentlyContinue |
                     Where-Object { $_.DriveLetter }
 
@@ -2051,7 +2180,8 @@ function Get-DiskEventLogAlerts {
         [scriptblock]$Status,
         [array]$Events,             # イベント要約（重大・エラー）で既に取得済みの生イベントを渡す
         [bool]$IncludeExternal = $false,
-        [int]$RetryEventThreshold = 5
+        [int]$RetryEventThreshold = 5,
+        [bool]$SystemDriveOnly = $true
     )
 
     $severeIds = @(7, 11, 15, 51, 55, 57, 98, 157)
@@ -2068,8 +2198,10 @@ function Get-DiskEventLogAlerts {
 
     $busTypeMap = @{}
     try {
-        @(Invoke-WithTimeout -Seconds 60 -Script { Get-PhysicalDisk -ErrorAction Stop }) | Where-Object { $_ } | ForEach-Object { $busTypeMap[[string]$_.DeviceId] = $_.BusType }
+        Get-PhysicalDiskCached | ForEach-Object { $busTypeMap[[string]$_.DeviceId] = $_.BusType }
     } catch {}
+    $sysNo = if ($SystemDriveOnly) { Get-SystemDiskNumber } else { $null }
+    $sysLetter = $env:SystemDrive.TrimEnd(':').ToUpper()
 
     $driveLetterMap = @{}
     try {
@@ -2097,6 +2229,14 @@ function Get-DiskEventLogAlerts {
         }
 
         if ($isExternal -and -not $IncludeExternal) { continue }
+
+        # v1.9.0：既定では Windows の入ったドライブのイベントだけ。どのドライブか分からないものは安全側で残す
+        if ($SystemDriveOnly) {
+            if ($diskNum -and $null -ne $sysNo -and [int]$diskNum -ne $sysNo) { continue }
+            if (-not $diskNum -and $msg -match '(?i)(?:volume|ボリューム|볼륨)\s*"?([A-Z]):') {
+                if ($Matches[1].ToUpper() -ne $sysLetter) { continue }
+            }
+        }
 
         $candidates += [PSCustomObject]@{
             Id      = $e.Id
@@ -2132,17 +2272,29 @@ function Get-DiskEventLogAlerts {
     return @{ Text = ($lines -join "`n`n"); Alert = $true; Count = $matched.Count }
 }
 
+# v1.9.0：重大(1)とエラー(2)を1回の読み込みでまとめて取る（前は2回ログ全体を読んでいた）。
+# 件数が極端に多いPCで固まらないよう、新しい順に最大10000件まで
+function Get-SystemEventsRaw {
+    param([int[]]$Levels, [datetime]$StartDate)
+    try {
+        # 先頭のカンマ：配列のまま返す（0件・1件でも $null や単体にほどかれないように）
+        return ,@(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = $Levels; StartTime = $StartDate } -MaxEvents 10000 -ErrorAction Stop)
+    } catch {
+        # 「該当するイベントがない」も例外になるので、それは空として扱う
+        if ($_.FullyQualifiedErrorId -match 'NoMatchingEventsFound') { return ,@() }
+        return $null
+    }
+}
+
 function Get-EventSummary {
     param(
         [int]$Level,
-        [datetime]$StartDate,
+        [array]$Events,             # Get-SystemEventsRaw で取ったもの（$null＝取得失敗）
         [int[]]$ExcludedIds = @(),
         [int]$TopN = 10
     )
-    try {
-        # 件数が極端に多いPCで固まらないよう、新しい順に最大5000件まで（それ以上は5000件として扱う）
-        $events = Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = $Level; StartTime = $StartDate } -MaxEvents 5000 -ErrorAction SilentlyContinue
-    } catch { return @{ Count = -1; Log = "取得失敗"; RawEvents = @() } }
+    if ($null -eq $Events) { return @{ Count = -1; Log = "取得失敗"; RawEvents = @() } }
+    $events = @($Events | Where-Object { $_.Level -eq $Level } | Select-Object -First 5000)
 
     if ($events -and $ExcludedIds -and $ExcludedIds.Count -gt 0) {
         $events = $events | Where-Object { $ExcludedIds -notcontains $_.Id }
@@ -2371,14 +2523,18 @@ function Get-WindowsUpdateStatus {
     } catch {
         $pendingCount = "取得失敗"
     }
+    # v1.9.0：検索が中でエラーになると空で返ってくるので、そのときも「取得失敗」にする
+    if ($null -eq $pendingCount -or "$pendingCount" -notmatch '^\d+$') { $pendingCount = "取得失敗" }
+    $pendingText = if ($pendingCount -eq "取得失敗") { $pendingCount } else { "$pendingCount 件" }
 
     if ($rebootPending) {
         & $Status (T "log_winupdate_reboot") "Warn"
     }
 
-    & $Status ((T "log_wu_summary") + " $lastInstalled / " + (T "log_wu_pending") + " $pendingCount " + (T "log_wu_count")) "OK"
+    $wuLogCount = if ($pendingCount -eq "取得失敗") { $pendingCount } else { "$pendingCount " + (T "log_wu_count") }
+    & $Status ((T "log_wu_summary") + " $lastInstalled / " + (T "log_wu_pending") + " $wuLogCount") "OK"
 
-    return "再起動待ち: $(if ($rebootPending) { 'あり' } else { 'なし' }) / 直近の適用: $lastInstalled / 保留中の更新: $pendingCount 件"
+    return "再起動待ち: $(if ($rebootPending) { 'あり' } else { 'なし' }) / 直近の適用: $lastInstalled / 保留中の更新: $pendingText"
 }
 
 
@@ -2479,6 +2635,8 @@ function Invoke-LongCommand {
     try {
         $style = if ($visible) { "Normal" } else { "Hidden" }
         $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/c `"`"$bat`"`"" -PassThru -WindowStyle $style
+        # v1.9.0：ハンドルを先に開いておかないと、終わったあと ExitCode が空になることがある（.NET の仕様）
+        $null = $p.Handle
         $deadline = (Get-Date).AddMinutes($MaxMinutes)
         while (-not $p.HasExited) {
             if ((Get-Date) -gt $deadline) {
@@ -2490,6 +2648,7 @@ function Invoke-LongCommand {
             Start-Sleep -Milliseconds 300
             [System.Windows.Forms.Application]::DoEvents()
         }
+        $p.WaitForExit()
         return $p.ExitCode
     } finally {
         if ($restoreTopMost) { $script:MainForm.TopMost = $true }
@@ -2581,9 +2740,16 @@ function Invoke-DiskCleanup {
     $stateFlagsName = "StateFlags" + $sageNumber
 
     try {
+        # v1.9.0：「ダウンロード」フォルダー（DownloadsFolder）は、お客様のファイルが消えるので対象にしない。
+        #   前のバージョンで印を付けてしまったPCもあるので、ここで外す
+        $excludedCategories = @('DownloadsFolder')
         $categories = Get-ChildItem -Path $volumeCachesPath -ErrorAction Stop
         foreach ($cat in $categories) {
             try {
+                if ($excludedCategories -contains $cat.PSChildName) {
+                    Remove-ItemProperty -Path $cat.PSPath -Name $stateFlagsName -ErrorAction SilentlyContinue
+                    continue
+                }
                 New-ItemProperty -Path $cat.PSPath -Name $stateFlagsName -Value 2 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
             } catch {}
         }
@@ -2628,13 +2794,25 @@ function Invoke-MemoryOptimization {
     & $Status (T "log_memopt_section") "Info"
 
     $before = $null
-    try { $before = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20).FreePhysicalMemory } catch {}
+    try { $before = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop).FreePhysicalMemory } catch {}
 
+    # v1.9.0：前は MinWorkingSet に同じ値を入れ直していただけで、実際には何も減っていなかった。
+    #   Windows の EmptyWorkingSet で、各プロセスの使っていないメモリを手放させる
+    if (-not ('EngrowPsApi' -as [type])) {
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class EngrowPsApi {
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern bool EmptyWorkingSet(IntPtr hProcess);
+}
+"@
+    }
     $count = 0
     foreach ($proc in [System.Diagnostics.Process]::GetProcesses()) {
         try {
-            $proc.MinWorkingSet = $proc.MinWorkingSet
-            $count++
+            if ($proc.Id -le 4) { continue }      # System Idle / System
+            if ([EngrowPsApi]::EmptyWorkingSet($proc.Handle)) { $count++ }
             if ($count % 20 -eq 0) { [System.Windows.Forms.Application]::DoEvents() }
         } catch {} finally {
             $proc.Dispose()
@@ -2643,7 +2821,7 @@ function Invoke-MemoryOptimization {
 
     Start-Sleep -Milliseconds 800
     $after = $null
-    try { $after = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20).FreePhysicalMemory } catch {}
+    try { $after = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop).FreePhysicalMemory } catch {}
 
     if ($before -and $after) {
         $freedMB = [math]::Round(($after - $before) / 1024, 1)
@@ -2716,7 +2894,8 @@ function Invoke-DiskDefrag {
     param(
         [scriptblock]$Status,
         [int]$IntervalDays = 7,
-        [switch]$Force
+        [switch]$Force,
+        [bool]$SystemDriveOnly = $true
     )
 
     & $Status (T "log_defrag_section") "Info"
@@ -2729,7 +2908,9 @@ function Invoke-DiskDefrag {
     & $Status (T "log_defrag_running") "Info"
 
     try {
-        $defragExit = Invoke-LongCommand -Title "Defrag" -CommandLine "defrag.exe /C /O /U /V" -MaxMinutes 180 -Status $Status
+        # v1.9.0：既定では Windows の入ったドライブだけ（前は /C で外付けを含む全ドライブだった）
+        $target = if ($SystemDriveOnly) { $env:SystemDrive } else { "/C" }
+        $defragExit = Invoke-LongCommand -Title "Defrag" -CommandLine "defrag.exe $target /O /U /V" -MaxMinutes 180 -Status $Status
         Save-RunTimestamp -Key "defrag"
 
         switch ($defragExit) {
@@ -3226,12 +3407,14 @@ function Invoke-PCInfoCollection {
     & $Status (T "log_start") "Info"
 
     & $Progress 1 "[1/13] 基本情報"
+    $script:CimCache = @{}      # 実行のたびに取り直す
+    $script:PhysicalDiskCache = $null
     $serialNumber = Get-SerialNumberSafe
     $manufacturer = Get-ManufacturerSafe
     $computerName = $env:COMPUTERNAME
-    try { $pcModel = (Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 20 -ErrorAction Stop).Model } catch { $pcModel = "取得失敗" }
+    try { $pcModel = (Get-CimCached Win32_ComputerSystem).Model } catch { $pcModel = "取得失敗" }
     $ip = Get-IPSafe
-    try { $os  = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop).Caption } catch { $os = "取得失敗" }
+    try { $os  = (Get-CimCached Win32_OperatingSystem).Caption } catch { $os = "取得失敗" }
     try { $cpu = (Get-CimInstance Win32_Processor -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Name) } catch { $cpu = "取得失敗" }
     try { $memoryGB = [math]::Round(((Get-CimInstance Win32_PhysicalMemory -OperationTimeoutSec 20 -ErrorAction Stop | Measure-Object Capacity -Sum).Sum / 1GB), 1) } catch { $memoryGB = "取得失敗" }
     & $Status ((T "log_basic_ok") + "（$computerName / $manufacturer $pcModel）") "OK"
@@ -3241,21 +3424,24 @@ function Invoke-PCInfoCollection {
     $excludedEventIds = @($Config.EventLogExcludedIds -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ })
     $eventTopN = [int]$Config.EventLogTopN
 
+    $levels = if ($Config.EventLogCriticalEnabled) { @(1, 2) } else { @(2) }
+    $rawSystemEvents = Get-SystemEventsRaw -Levels $levels -StartDate $startDate
     if ($Config.EventLogCriticalEnabled) {
-        $criticalEvents = Get-EventSummary -Level 1 -StartDate $startDate -ExcludedIds $excludedEventIds -TopN $eventTopN
+        $criticalEvents = Get-EventSummary -Level 1 -Events $rawSystemEvents -ExcludedIds $excludedEventIds -TopN $eventTopN
     } else {
         $criticalEvents = @{ Count = 0; Log = "確認していません（設定で無効）" }
     }
-    $errorEvents = Get-EventSummary -Level 2 -StartDate $startDate -ExcludedIds $excludedEventIds -TopN $eventTopN
+    $errorEvents = Get-EventSummary -Level 2 -Events $rawSystemEvents -ExcludedIds $excludedEventIds -TopN $eventTopN
+    $rawSystemEvents = $null
     & $Status ((T "log_event_ok") + "（重大: $($criticalEvents.Count)件 / エラー: $($errorEvents.Count)件）") "OK"
 
     & $Progress 3 "[3/13] ディスク・S.M.A.R.T.情報"
-    $smartResult = Get-SmartStatus -Status $Status -AlertThreshold ([int]$Config.DiskAlertThreshold)
+    $smartResult = Get-SmartStatus -Status $Status -AlertThreshold ([int]$Config.DiskAlertThreshold) -SystemDriveOnly ([bool]$Config.DiskSystemDriveOnly)
     $smartInfo = $smartResult.Text
     if ($smartResult.Alert -and $Config.EnableBeep) { [console]::Beep(1500, 800) }
 
     $combinedEventsForDiskCheck = @($criticalEvents.RawEvents) + @($errorEvents.RawEvents)
-    $diskEventResult = Get-DiskEventLogAlerts -Status $Status -Events $combinedEventsForDiskCheck -IncludeExternal ([bool]$Config.DiskEventLogIncludeExternal) -RetryEventThreshold ([int]$Config.DiskEventRetryThreshold)
+    $diskEventResult = Get-DiskEventLogAlerts -Status $Status -Events $combinedEventsForDiskCheck -IncludeExternal ([bool]$Config.DiskEventLogIncludeExternal) -RetryEventThreshold ([int]$Config.DiskEventRetryThreshold) -SystemDriveOnly ([bool]$Config.DiskSystemDriveOnly)
     if ($diskEventResult.Alert) {
         & $Status ((T "log_diskevent_found") + " $($diskEventResult.Count)件") "Warn"
     } else {
@@ -3418,7 +3604,7 @@ function Invoke-PCInfoCollection {
     if (-not $diskMaintenanceAllowed) {
         & $Status (T "log_defrag_skip_diskhealth") "Warn"
     } elseif ($Config.DefragEnabled) {
-        Invoke-DiskDefrag -Status $Status -IntervalDays ([int]$Config.DefragIntervalDays)
+        Invoke-DiskDefrag -Status $Status -IntervalDays ([int]$Config.DefragIntervalDays) -SystemDriveOnly ([bool]$Config.DiskSystemDriveOnly)
     } else {
         & $Status (T "log_defrag_disabled") "Info"
     }
@@ -3504,7 +3690,8 @@ function Write-EngrowLogLine {
 
 if ($isSilent) {
     # ----------------- サイレント（バックグラウンド）実行 -----------------
-    $statusCb = { param($Text, $Level) Write-EngrowLogLine $Text $Level }.GetNewClosure()
+    # v1.9.0：GetNewClosure() を使うと、.ps1 で直接動かしたときにスクリプト内の関数が見えずログが出なかった
+    $statusCb = { param($Text, $Level) Write-EngrowLogLine $Text $Level }
 
     # ----- 実行タイミングの分散（ジッター） -----
     $jitterMaxMinutes = [int]$config.ScheduledJitterMaxMinutes
@@ -3995,18 +4182,19 @@ function Confirm-RepairInline {
     return $script:repairChoice
 }
 
-$statusCb   = { param($Text, $Level) Update-Status $Text $Level }.GetNewClosure()
-$progressCb = { param($Step, $Title) Set-Progress $Step $Title }.GetNewClosure()
-$repairTimeoutSeconds = [int]$config.RepairConfirmTimeoutSeconds
-$confirmCb  = { Confirm-RepairInline -TimeoutSeconds $repairTimeoutSeconds }.GetNewClosure()
-$confirmOneDriveCb = { Confirm-RepairInline -TimeoutSeconds $repairTimeoutSeconds -Message (T "onedrive_confirm_msg") }.GetNewClosure()
+# v1.9.0：GetNewClosure() をやめる（.ps1 で直接動かしたときにスクリプト内の関数が見えなくなるため）
+$statusCb   = { param($Text, $Level) Update-Status $Text $Level }
+$progressCb = { param($Step, $Title) Set-Progress $Step $Title }
+$script:RepairTimeoutSeconds = [int]$config.RepairConfirmTimeoutSeconds
+$confirmCb  = { Confirm-RepairInline -TimeoutSeconds $script:RepairTimeoutSeconds }
+$confirmOneDriveCb = { Confirm-RepairInline -TimeoutSeconds $script:RepairTimeoutSeconds -Message (T "onedrive_confirm_msg") }
 # ディスク異常時の確認はタイムアウトで自動実行されると危険なため、タイムアウトなしのMessageBox
 $confirmDiskHealthCb = {
     param($Message)
     # 親を指定して、最前面のメイン画面の裏に隠れないようにする（v1.5.0）
     $result = [System.Windows.Forms.MessageBox]::Show($script:MainForm, $Message, (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
     return ($result -eq [System.Windows.Forms.DialogResult]::Yes)
-}.GetNewClosure()
+}
 
 # ----- 手動実行ボタンのイベント（-Force で即実行） -----
 $btnRunRepair.Add_Click({
@@ -4044,7 +4232,7 @@ $btnRunDefrag.Add_Click({
     Set-ToolbarEnabled $false
     try {
         if ([bool]$script:config.CreateRestorePoint) { New-MaintenanceRestorePoint -Status $statusCb }
-        Invoke-DiskDefrag -Status $statusCb -IntervalDays ([int]$config.DefragIntervalDays) -Force
+        Invoke-DiskDefrag -Status $statusCb -IntervalDays ([int]$config.DefragIntervalDays) -Force -SystemDriveOnly ([bool]$script:config.DiskSystemDriveOnly)
     } finally {
         Set-ToolbarEnabled $true
     }
