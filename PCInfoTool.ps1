@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.9.1
+# v1.10.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -96,9 +96,20 @@ param(
 #   ・【v1.9.1】APIトークンが空（仮受付で入ったPC）でも自動更新する。PC管理パッケージ
 #     v0.109.0 以降はトークンなしでも配っているのに、ツール側が問い合わせをとばしていた。
 #     サーバーが混んでいる（busy）ときは、次に起動したときにまた確かめる
+#   ・【v1.10.0】基本の運用は PC管理の「トークンなしの仮受付」を開いた状態。
+#     送信先・トークンが古いまま残って届かない問題をツール側で自動で直す：
+#     設定画面で上書きしたURLが届かない・PC管理ではない（旧受信GASなど）ときは、
+#     exe に入っているURLで送り直し、届いたら上書きを消す。APIトークンを断られた
+#     （作り直された・古い）ときは、トークンなし（仮受付）で送り直し、届いたら
+#     このPCのトークンを消す（登録済みのPCは、シリアルで元の顧客の機器に入る）。
+#     送信先URLが入っていないときは、起動時に赤字で知らせる。exe は build.ps1 で
+#     作る（URLを入れ忘れたら作らない・管理者で動く exe にする）。
+#     起動の高速化：画面を先に出し、更新の確認は裏で行う（前は確認が終わるまで
+#     画面が出なかった）。Shiftキーの判定でC#のコンパイルをやめる。
+#     OS名・空き容量をWMIを使わずに取る。時間制限つきの処理を軽い形で動かす
 # =====================================================
 
-$script:AppVersion = "1.9.1"
+$script:AppVersion = "1.10.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -130,7 +141,26 @@ $script:AppDir = Split-Path $script:AppExePath -Parent
 # ウィンドウが無い（フォーカスが無い）起動直後の段階でも呼び出せる。
 # ここで検出しておき、管理者昇格の再起動が発生する場合は
 # -Settings スイッチとして引き継ぐことで、判定のタイミングずれを防ぐ。
-Add-Type @"
+# v1.10.0：Add-Type で C# をその場でコンパイルすると起動が1秒ほど遅くなるので、
+#   コンパイルなしで Win32 API を呼べる形（動的アセンブリ）にする。うまくいかないときだけ従来の Add-Type
+$script:VK_SHIFT = 0x10
+function Get-ShiftKeyHeld {
+    try {
+        $an = New-Object System.Reflection.AssemblyName 'EngrowKeyState'
+        $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($an, [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+        $mb = $ab.DefineDynamicModule('EngrowKeyState')
+        $tb = $mb.DefineType('EngrowKeyStateNative', [System.Reflection.TypeAttributes]'Public, Class')
+        $m = $tb.DefinePInvokeMethod('GetAsyncKeyState', 'user32.dll',
+            [System.Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+            [System.Reflection.CallingConventions]::Standard, [int16], [type[]]@([int]),
+            [System.Runtime.InteropServices.CallingConvention]::Winapi, [System.Runtime.InteropServices.CharSet]::Auto)
+        $m.SetImplementationFlags([System.Reflection.MethodImplAttributes]::PreserveSig)
+        $t = $tb.CreateType()
+        $v = $t::GetAsyncKeyState($script:VK_SHIFT)
+        return (([int]$v) -band 0x8000) -ne 0
+    } catch {}
+    try {
+        Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class EngrowKeyState {
@@ -138,9 +168,12 @@ public class EngrowKeyState {
     public static extern short GetAsyncKeyState(int vKey);
 }
 "@
-
-$script:VK_SHIFT = 0x10
-$script:OverrideKeyHeld = ([EngrowKeyState]::GetAsyncKeyState($script:VK_SHIFT) -band 0x8000) -ne 0
+        $v2 = [EngrowKeyState]::GetAsyncKeyState($script:VK_SHIFT)
+        return (([int]$v2) -band 0x8000) -ne 0
+    } catch {}
+    return $false
+}
+$script:OverrideKeyHeld = Get-ShiftKeyHeld
 
 # -----------------------------------------------------
 # 管理者自動昇格（スイッチも引き継いで再起動）
@@ -1030,10 +1063,65 @@ function Test-OneDriveSignedIn {
 # exeを入れ替える。旧exeは「.bak」として残し、差し替えに失敗した場合は
 # 自動で元に戻す。.ps1で直接実行している場合は対象外。
 
+# v1.10.0：exe に入っているURL（ダミーのままなら空）
+function Get-BuiltInGasUrl {
+    $b = ([string]$script:BuiltInGasUrl).Trim()
+    if ($b -and $b -notmatch 'ここに') { return $b }
+    return ""
+}
+
+# v1.10.0：送る先の候補。1) いま使う送信先（上書きがあればそれ）2) exe に入っているURL（1と違うときだけ）
+function Get-ServerUrls {
+    param([hashtable]$Config)
+    $list = New-Object System.Collections.ArrayList
+    foreach ($u in @(([string]$Config.GasUrl).Trim(), (Get-BuiltInGasUrl))) {
+        if ($u -and -not $list.Contains($u)) { [void]$list.Add($u) }
+    }
+    return $list.ToArray()
+}
+
+# 更新の問い合わせ先（見つかった先とトークンを覚えておき、ダウンロードも同じ先に聞く）
+$script:UpdateBaseUrl = ""
+$script:UpdateToken   = $null
 function Get-UpdateUrl {
     param([hashtable]$Config, [string]$Action)
-    $token = [uri]::EscapeDataString([string]$Config.ApiToken)
-    return "$($Config.GasUrl)?action=$Action&token=$token"
+    $base = if ($script:UpdateBaseUrl) { $script:UpdateBaseUrl } else { [string]$Config.GasUrl }
+    $raw  = if ($null -ne $script:UpdateToken) { [string]$script:UpdateToken } else { [string]$Config.ApiToken }
+    $token = [uri]::EscapeDataString($raw)
+    return "$($base)?action=$Action&token=$token"
+}
+
+# v1.10.0：更新の問い合わせ。URLの候補を順に、トークンを断られたらトークンなしでも聞く。
+#   画面を止めないよう裏のスレッドでも動かすので、ほかの関数を呼ばない1つの処理にしてある。
+#   戻り値：@{ Info; Url; Token }（PC管理に届いた）／$null（どこにも届かない）
+$script:UpdateQueryScript = {
+    param([string[]]$Urls, [string]$Token)
+    foreach ($u in $Urls) {
+        $toks = if ($Token) { @($Token, '') } else { @('') }
+        foreach ($t in $toks) {
+            $info = $null
+            try {
+                $info = Invoke-RestMethod -Uri ($u + '?action=version&token=' + [uri]::EscapeDataString($t)) -Method Get -TimeoutSec 20
+            } catch { break }                                    # 届かない → 次のURL
+            if ($null -eq $info -or $info -is [string]) { break } # PC管理ではない（旧受信GASなど）→ 次のURL
+            if ($info.version) { return @{ Info = $info; Url = $u; Token = $t } }
+            if ($t -and [string]$info.error -eq 'unauthorized') { continue }   # 古いトークン → なしで聞き直す
+            return @{ Info = $null; Url = $u; Token = $t }        # 混雑など。PC管理には届いた
+        }
+    }
+    return $null
+}
+
+# 問い合わせの結果から、新しいバージョンの情報を返す（無ければ $null）
+function Resolve-UpdateResult {
+    param($Result)
+    if (-not $Result) { return $null }
+    $script:UpdateBaseUrl = [string]$Result.Url
+    $script:UpdateToken   = [string]$Result.Token
+    $info = $Result.Info
+    if (-not $info -or [string]::IsNullOrWhiteSpace([string]$info.version)) { return $null }
+    try { if ([version]$info.version -gt [version]$script:AppVersion) { return $info } } catch {}
+    return $null
 }
 
 # 新しいバージョンがあればその情報を返す。無い・取得失敗なら $null
@@ -1041,13 +1129,12 @@ function Get-AvailableUpdate {
     param([hashtable]$Config)
     # v1.9.1：APIトークンが空でも問い合わせる（PC管理パッケージ v0.109.0 以降はトークンなしでも答える）。
     #   古いサーバーや混雑で断られたときは version が空で返るので、「更新なし」として扱う
-    if ([string]::IsNullOrWhiteSpace([string]$Config.GasUrl)) { return $null }
-    try {
-        $info = Invoke-RestMethod -Uri (Get-UpdateUrl $Config "version") -Method Get -TimeoutSec 20
-        if (-not $info -or [string]::IsNullOrWhiteSpace([string]$info.version)) { return $null }
-        if ([version]$info.version -gt [version]$script:AppVersion) { return $info }
-    } catch {}
-    return $null
+    $urls = [string[]]@(Get-ServerUrls $Config)
+    if ($urls.Count -eq 0) { return $null }
+    $tok = if ($script:SkipToken) { "" } else { [string]$Config.ApiToken }
+    $r = $null
+    try { $r = & $script:UpdateQueryScript $urls $tok } catch {}
+    return (Resolve-UpdateResult -Result $r)
 }
 
 # ダウンロード・SHA-256検証のうえ、差し替えスクリプトを起動する。
@@ -1901,7 +1988,8 @@ function Invoke-WithTimeout {
         [string]$Name = ""
     )
     # 実行ポリシーの影響を受けないランスペースで動かす（モジュールの自動読み込みが止められないように）
-    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    # v1.10.0：CreateDefault2（最小限のコマンドだけ読み込み、ほかは使うときに自動で読む）で、1回あたりの準備を軽くする
+    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     try { $iss.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch {}
     $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
     try { $rs.Open() } catch {
@@ -2545,9 +2633,9 @@ function Get-WindowsUpdateStatus {
 # ----- システムドライブの空き容量取得（クリーンアップ系機能の前後比較レポート用） -----
 function Get-FreeSpaceGB {
     try {
-        $driveLetter = $env:SystemDrive.TrimEnd(':')
-        $vol = Get-Volume -DriveLetter $driveLetter -ErrorAction Stop
-        return [math]::Round($vol.SizeRemaining / 1GB, 2)
+        # v1.10.0：Get-Volume（ストレージのモジュール読み込みで数秒かかることがある）をやめて、.NET で直接読む
+        $drive = New-Object System.IO.DriveInfo ($env:SystemDrive)
+        return [math]::Round($drive.TotalFreeSpace / 1GB, 2)
     } catch {
         return $null
     }
@@ -3163,6 +3251,8 @@ $script:PendingPath = Join-Path $script:ConfigDir "pending_send.json"
 # 1回送る。戻り値：'ok'（届いた）／'retry'（通信の失敗・混雑。あとで送り直す価値がある）／'rejected'（設定の誤りなど。送り直しても無駄）
 function Send-PayloadOnce {
     param([string]$Url, [byte[]]$Body, [int]$TimeoutSec = 60, [ref]$Message)
+    $script:LastServerReply = $null
+    $script:LastServerError = ""
     try {
         $r = Invoke-RestMethod -Uri $Url -Method Post -Body $Body -ContentType "application/json" -TimeoutSec $TimeoutSec
         $script:LastServerReply = $r      # v1.8.1：返事をログに出すために覚えておく
@@ -3174,6 +3264,7 @@ function Send-PayloadOnce {
             return 'rejected'
         }
         if ($r -and $r.ok -eq $true) { return 'ok' }
+        if ($r) { $script:LastServerError = [string]$r.error }
         $Message.Value = if ($r -and $r.message) { [string]$r.message } else { [string]$r.error }
         if ($r -and ($r.error -eq 'busy' -or $r.error -eq 'server')) { return 'retry' }
         return 'rejected'
@@ -3181,6 +3272,89 @@ function Send-PayloadOnce {
         $Message.Value = $_.Exception.Message
         return 'retry'
     }
+}
+
+# v1.10.0：返事が PC管理パッケージのもの（{ok:…} のJSON）か。文字や空なら、旧受信GAS・別のページ・届いていない
+function Test-PmpReply {
+    param($Reply)
+    return ($null -ne $Reply -and $Reply -isnot [string] -and $null -ne $Reply.PSObject.Properties['ok'])
+}
+
+function Test-BodyHasToken {
+    param([byte[]]$Body)
+    $s = [System.Text.Encoding]::UTF8.GetString($Body)
+    return [regex]::IsMatch($s, '"token"\s*:\s*"[^"]+"')
+}
+
+# 送る中身から APIトークンを抜く（トークンなし＝仮受付で送るため）
+function Remove-TokenFromBody {
+    param([byte[]]$Body)
+    $s = [System.Text.Encoding]::UTF8.GetString($Body)
+    $s = [regex]::Replace($s, '"token"\s*:\s*"[^"]*"', '"token":  ""')
+    return ,([System.Text.Encoding]::UTF8.GetBytes($s))
+}
+
+# 設定を書き換えて保存する（$Config は呼び出し元と別の入れ物のことがあるので、両方に書く）
+function Set-ConfigValues {
+    param([hashtable]$Config, [hashtable]$Values)
+    foreach ($k in $Values.Keys) {
+        if ($Config) { $Config[$k] = $Values[$k] }
+        if ($script:config) { $script:config[$k] = $Values[$k] }
+    }
+    try { Save-EngrowConfig -Config $(if ($script:config) { $script:config } else { $Config }) } catch {}
+}
+
+# v1.10.0：送信の窓口。古いまま残った送信先・トークンで届かないのを、その場で直して送る
+#   ・APIトークンを断られた（unauthorized）→ トークンなし（仮受付）で送り直す。届いたらこのPCのトークンを消す
+#     （登録済みのPCは、サーバーがシリアルで元の顧客の機器を見つけて更新する）
+#   ・設定で上書きしたURLが届かない・PC管理ではない → exe に入っているURLで送り直す。届いたら上書きを消す
+#   戻り値は Send-PayloadOnce と同じ（'ok'／'retry'／'rejected'）
+$script:SkipToken = $false
+function Send-ToServer {
+    param([hashtable]$Config, [byte[]]$Body, [int]$TimeoutSec = 60, [ref]$Message, [scriptblock]$Status)
+    $urls = @(Get-ServerUrls $Config)
+    if ($urls.Count -eq 0) {
+        $Message.Value = "送信先URLが入っていません（exe を作り直すか、設定画面の「送信先URL（上書き）」に入れてください）"
+        return 'rejected'
+    }
+    if ($script:SkipToken -and (Test-BodyHasToken $Body)) { $Body = Remove-TokenFromBody $Body }
+    $result = 'retry'
+    for ($i = 0; $i -lt $urls.Count; $i++) {
+        $url = $urls[$i]
+        $isLast = ($i -eq $urls.Count - 1)
+        $msg = ""
+        $result = Send-PayloadOnce -Url $url -Body $Body -TimeoutSec $TimeoutSec -Message ([ref]$msg)
+        if ($result -eq 'rejected' -and $script:LastServerError -eq 'unauthorized' -and (Test-BodyHasToken $Body)) {
+            if ($Status) { & $Status "APIトークンが断られたので、トークンなし（仮受付）で送り直します" "Warn" }
+            $noTok = Remove-TokenFromBody $Body
+            $msg2 = ""
+            $r2 = Send-PayloadOnce -Url $url -Body $noTok -TimeoutSec $TimeoutSec -Message ([ref]$msg2)
+            if ($r2 -eq 'ok') {
+                $script:SkipToken = $true
+                $Body = $noTok
+                $result = 'ok'; $msg = ""
+                if ([string]$Config.ApiToken -and [string]$Config.ApiToken -ne [string]$script:BuiltInApiToken) {
+                    Set-ConfigValues -Config $Config -Values @{ ApiToken = "" }
+                    if ($Status) { & $Status "古いAPIトークンをこのPCの設定から消しました（これからはトークンなしで送ります）" "Info" }
+                }
+            } else {
+                $result = $r2
+                $msg = if ($script:LastServerError -eq 'unauthorized') { "APIトークンが正しくなく、PC管理の「トークンなしの仮受付」も閉じています" } else { $msg2 }
+            }
+        }
+        if (-not $isLast -and -not (Test-PmpReply $script:LastServerReply)) {
+            if ($Status) { & $Status ("送信先URL（上書き）に届かないか、PC管理ではありません。exe に入っているURLで送り直します（" + $msg + "）") "Warn" }
+            continue
+        }
+        if ($result -eq 'ok' -and $url -ne [string]$Config.GasUrl) {
+            Set-ConfigValues -Config $Config -Values @{ GasUrlOverride = ""; GasUrl = $url }
+            if ($Status) { & $Status "exe に入っているURLで届いたので、古い送信先URL（上書き）を設定から消しました" "Info" }
+        }
+        $Message.Value = $msg
+        return $result
+    }
+    $Message.Value = $msg
+    return $result
 }
 
 # サーバーの返事を、1行のログ文にする（v1.8.1）。送信先が正しいか、どの機器に入ったかを見分けるため
@@ -3206,7 +3380,7 @@ function Send-PayloadWithRetry {
     $total = $waits.Count + 1
     for ($i = 1; $i -le $total; $i++) {
         $msg = ""
-        $result = Send-PayloadOnce -Url $Config.GasUrl -Body $Body -Message ([ref]$msg)
+        $result = Send-ToServer -Config $Config -Body $Body -Message ([ref]$msg) -Status $Status
         if ($result -eq 'ok') {
             & $Status (T "log_send_ok") "OK"
             $rt = Get-ServerReplyText -Reply $script:LastServerReply
@@ -3248,7 +3422,7 @@ function Send-PendingData {
         & $Status (T "log_pending_sending") "Info"
         $body = [System.IO.File]::ReadAllBytes($script:PendingPath)
         $msg = ""
-        $result = Send-PayloadOnce -Url $Config.GasUrl -Body $body -TimeoutSec 20 -Message ([ref]$msg)
+        $result = Send-ToServer -Config $Config -Body $body -TimeoutSec 20 -Message ([ref]$msg) -Status $Status
         if ($result -eq 'ok') {
             Remove-Item $script:PendingPath -Force -ErrorAction SilentlyContinue
             & $Status (T "log_pending_ok") "OK"
@@ -3274,7 +3448,7 @@ function ConvertTo-HtmlText {
 function Send-ReportToServer {
     param([hashtable]$Config, [string]$Path, [string]$Serial, [string]$ComputerName, [scriptblock]$Status)
     try {
-        if (-not $Config.GasUrl -or -not $Path -or -not (Test-Path $Path)) { return }
+        if (-not $Path -or -not (Test-Path $Path)) { return }
         $bytes = [System.IO.File]::ReadAllBytes($Path)
         if ($bytes.Length -gt 1400000) { & $Status "レポートが大きいため、PC管理には送りませんでした" "Warn"; return }
         $body = @{
@@ -3282,7 +3456,7 @@ function Send-ReportToServer {
             name = [System.IO.Path]::GetFileName($Path); base64 = [Convert]::ToBase64String($bytes); toolVersion = $script:AppVersion
         } | ConvertTo-Json -Depth 3
         $msg = ""
-        $result = Send-PayloadOnce -Url $Config.GasUrl -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 60 -Message ([ref]$msg)
+        $result = Send-ToServer -Config $Config -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 60 -Message ([ref]$msg) -Status $Status
         if ($result -eq 'ok') { & $Status "レポートをPC管理の機器に貼り付けました" "OK" }
         else { & $Status ("レポートはPC管理に貼り付けられませんでした（" + $msg + "）") "Warn" }
     } catch {
@@ -3803,7 +3977,12 @@ $header.Controls.Add($lblAppTitle)
 
 # このPCの要約（起動時に軽く取れるものだけ）
 $pcOs = ""
-try { $pcOs = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 10 -ErrorAction Stop).Caption } catch {}
+# v1.10.0：WMI は最初の問い合わせが遅いので、レジストリから読む（Windows 11 もレジストリ上は「Windows 10」と書かれているため直す）
+try {
+    $cv = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $pcOs = [string]$cv.ProductName
+    if ([int]$cv.CurrentBuildNumber -ge 22000) { $pcOs = $pcOs -replace 'Windows 10', 'Windows 11' }
+} catch {}
 $pcFree = Get-FreeSpaceGB
 $pcFreeText = if ($null -ne $pcFree) { "$pcFree GB" } else { "-" }
 $lblPcSummary = New-Object System.Windows.Forms.Label
@@ -4309,29 +4488,101 @@ $btnGo.Add_Click({
     }
 })
 
-# ----- 前回送れなかったデータがあれば送る（v1.5.0） -----
-if (Test-Path $script:PendingPath) {
-    Set-ToolbarEnabled $false
-    try { Send-PendingData -Config $config -Status $statusCb } finally { Set-ToolbarEnabled $true }
-}
+# =====================================================
+# 起動後の裏仕事（v1.10.0）
+#   前は「前回送れなかったデータの送信」と「更新の確認」が終わるまで画面が出なかった。
+#   画面を先に出し、更新の確認は裏のスレッドで行う（そのあいだも Go！を押せる）
+# =====================================================
 
-# ----- 自動更新の確認（表示モード：起動直後、Go！を押す前に確認する） -----
-if ($config.AutoUpdateEnabled) {
-    Update-Status (T "log_update_check") "Info"
-    $upd = Get-AvailableUpdate -Config $config
-    if ($upd) {
-        Update-Status ((T "log_update_found") + " v$($upd.version)") "Info"
-        $msg = (T "update_available_msg") -f $script:AppVersion, $upd.version, $upd.notes
-        $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
-            if (Start-SelfUpdate -Config $config -Info $upd -Status $statusCb -Restart) {
-                $form.Close()
-                exit
-            }
+# 更新の確認が終わったら（画面のスレッドで）呼ぶ
+function Complete-StartupUpdateCheck {
+    param($Result)
+    $upd = Resolve-UpdateResult -Result $Result
+    if (-not $upd) {
+        if ($Result) { Update-Status (T "log_update_latest") "OK" }
+        else { Update-Status "更新の確認ができませんでした（サーバーに届きません）。次に起動したときにまた確かめます" "Warn" }
+        return
+    }
+    Update-Status ((T "log_update_found") + " v$($upd.version)") "Info"
+    # 実行中に確認の画面を出すと邪魔になるので、そのときは知らせるだけ（次に起動したときに更新できる）
+    if ($script:GoUsed -or $script:Busy) {
+        Update-Status "実行中のため、更新は次に起動したときに行います" "Info"
+        return
+    }
+    $msg = (T "update_available_msg") -f $script:AppVersion, $upd.version, $upd.notes
+    $ans = [System.Windows.Forms.MessageBox]::Show($form, $msg, (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
+    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) {
+        if (Start-SelfUpdate -Config $script:config -Info $upd -Status $statusCb -Restart) {
+            $form.Close()
         }
-    } else {
-        Update-Status (T "log_update_latest") "OK"
     }
 }
+
+# 更新の確認を裏のスレッドで始める
+function Start-BackgroundUpdateCheck {
+    $urls = [string[]]@(Get-ServerUrls $script:config)
+    if ($urls.Count -eq 0) { return }
+    Update-Status (T "log_update_check") "Info"
+    $tok = if ($script:SkipToken) { "" } else { [string]$script:config.ApiToken }
+    try {
+        $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+        try { $iss.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch {}
+        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
+        $rs.Open()
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        [void]$ps.AddScript($script:UpdateQueryScript.ToString())
+        [void]$ps.AddArgument($urls)
+        [void]$ps.AddArgument($tok)
+        $script:UpdJob = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); Start = (Get-Date) }
+    } catch {
+        # 裏のスレッドが使えない環境では、その場で確かめる
+        Complete-StartupUpdateCheck -Result $(try { & $script:UpdateQueryScript $urls $tok } catch { $null })
+        return
+    }
+    $script:UpdTimer = New-Object System.Windows.Forms.Timer
+    $script:UpdTimer.Interval = 300
+    $script:UpdTimer.Add_Tick({
+        $j = $script:UpdJob
+        if (-not $j.H.IsCompleted) {
+            if (((Get-Date) - $j.Start).TotalSeconds -gt 90) {
+                $script:UpdTimer.Stop()
+                try { [void]$j.PS.BeginStop($null, $null) } catch {}
+                Update-Status "更新の確認に時間がかかりすぎたので、やめました" "Warn"
+            }
+            return
+        }
+        $script:UpdTimer.Stop()
+        $res = $null
+        try { $out = $j.PS.EndInvoke($j.H); if ($out -and $out.Count -gt 0) { $res = [System.Management.Automation.PSObject]::AsPSObject($out[0]).BaseObject } } catch {}
+        try { $j.PS.Dispose(); $j.RS.Dispose() } catch {}
+        Complete-StartupUpdateCheck -Result $res
+    })
+    $script:UpdTimer.Start()
+}
+
+function Start-StartupTasks {
+    if (-not $script:config.GasUrl) {
+        Update-Status "送信先URLが入っていません。exe を build.ps1 で作り直すか、設定画面の「送信先URL（上書き）」に入れてください（このままだとPC管理に届きません）" "Error"
+        return
+    }
+    if ($script:config.AutoUpdateEnabled) { Start-BackgroundUpdateCheck }
+    # 前回送れなかったデータがあれば送る（v1.5.0）
+    if (Test-Path $script:PendingPath) {
+        Set-ToolbarEnabled $false
+        try { Send-PendingData -Config $script:config -Status $statusCb } finally { Set-ToolbarEnabled $true }
+    }
+}
+
+# 画面が描かれてから始める（Shown の直後はまだ描画が終わっていないことがあるので、少しだけ待つ）
+$form.Add_Shown({
+    $script:StartupTimer = New-Object System.Windows.Forms.Timer
+    $script:StartupTimer.Interval = 150
+    $script:StartupTimer.Add_Tick({
+        $script:StartupTimer.Stop()
+        Start-StartupTasks
+    })
+    $script:StartupTimer.Start()
+})
 
 [System.Windows.Forms.Application]::Run($form)
