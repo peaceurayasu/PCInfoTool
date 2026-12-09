@@ -40,3 +40,9 @@ USB で持ち歩く `config.json`（exe と同じフォルダー。このPCに�
 ## ファイルの保存形式
 
 `PCInfoTool.ps1` は BOM 付き UTF-8・改行 CRLF で保存する。BOM が無いと、Windows PowerShell 5.1 で直接実行したときに日本語が文字化けして動かないことがある。`.gitattributes` で、Git が改行を書き換えないようにしてある。
+
+## 古い版（v1.8.x）のPCを新しくする
+
+v1.8.x は、APIトークンが空だと更新の問い合わせ自体をしない（画面には「最新バージョンです」と出る）。そのため、トークンなし（仮受付）で動かしている v1.8.x のPCは、サーバーで新しい版を配っても自動では入れ替わらない。この仕様は古い exe の中に入っているので、サーバー側からは変えられない。
+
+1回だけ手で入れ替える。USB などに `update-pcinfotool.cmd` と新しい `PCInfoTool.exe` を同じフォルダーに入れ、そのPCで `update-pcinfotool.cmd` をダブルクリックする。スタートアップのタスク（`PCInfoTool_Startup`）から入っている場所を見つけて、古い exe を `.bak` に残してから入れ替える。設定（`C:\ProgramData\PCInfoTool`）はそのまま。v1.9.1 以降になれば、トークンなしでも自動で更新される。
