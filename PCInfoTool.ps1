@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.16.0
+# v1.17.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -139,9 +139,15 @@ param(
 #     自動。手動の「PC管理へ送る」ボタンも）。顧客は、このPCのシリアルからサーバーが決める。
 #     設定画面を開くとエラー（null 値の式ではメソッドを呼び出せません）になっていたのを直した
 #     （PowerShell は変数名の大文字・小文字を区別しないため、配置用の $L と部品用の $l がぶつかっていた）
+#   ・【v1.17.0】機器スキャンを強化・高速化。ping・ポート確認を同時にたくさん走らせ、1回のスキャンが
+#     だいたい 10〜20 秒で終わるようにした（前は数十秒〜）。PC名（NetBIOS）、NAS・プリンター・カメラの
+#     名前と機種（mDNS／UPnP／WSD／SNMP）、MAC アドレスからメーカーを調べ、種類の見分けを細かくした
+#     （ネットワークカメラを追加）。一覧は種類ごとの色分け・絞り込み・列の並べ替え・詳細表示つき。
+#     「ネットワーク図」タブを追加：インターネット → ルーター → スイッチ → 各機器 の幹線図を自動で描く
+#     （PNG 保存・コピー。配線そのものは分からないので種類ごとの推定）。台帳にメーカーも送る
 # =====================================================
 
-$script:AppVersion = "1.16.0"
+$script:AppVersion = "1.17.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1519,9 +1525,14 @@ function Show-HelpForm {
 　名前解決 → Web → PC管理 の順に届くかを調べ、どこで止まっているかを一言で出します。
 　電話サポートでは「このボタンを押してください」だけで切り分けできます。
 ・ping … 好きな相手へ。回数 0 で止めるまで連続（ときどき切れる調査に）。
-・機器スキャン … 同じネットワークのルーター・UTM・NAS・プリンター・
-　アクセスポイント・PC などを一覧にします。行のダブルクリックで管理画面を開けます。
-　CSV 保存・コピーもできます。
+・機器スキャン … 同じネットワークのルーター・UTM・NAS・プリンター・カメラ・
+　アクセスポイント・PC などを 10〜20 秒で一覧にします。PC名・機種・メーカーも出ます。
+　種類ごとに色分け。上の選択で「ネットワーク機器だけ」「PC・Mac だけ」に絞れます。
+　列の見出しをクリックで並べ替え、行を選ぶと下に詳しい情報が出ます。
+　行のダブルクリック（または「管理画面を開く」）で、その機器の設定画面を開けます。
+・ネットワーク図 … スキャンが終わると、インターネット → ルーター → スイッチ → 各機器
+　の幹線図を自動で描きます。PNG 保存・コピーで、見積もりや報告書に貼れます。
+　※ どの機器がどのスイッチにつながっているか（配線）までは分かりません。種類ごとの推定です。
 ・終わったら結果を PC管理の「ネットワーク機器台帳」へ自動で送ります（チェックで切り替え）。
 　台帳は、PC管理の顧客の画面「その他 → ネットワーク機器」で見られます。
 　※ どの顧客の台帳かは、このPCから決まります。先に「Go！」で一度送っておいてください。
@@ -1593,8 +1604,12 @@ function Show-HelpForm {
 ・네트워크 테스트 … 열면 바로 시작됩니다. 라우터 → DNS → 인터넷 →
 　이름 확인 → Web → PC 관리 순서로 닿는지 확인하고, 어디서 막혔는지 한 줄로 알려줍니다.
 ・ping … 원하는 대상으로. 횟수 0이면 멈출 때까지 계속（가끔 끊기는 문제 조사용）.
-・기기 스캔 … 같은 네트워크의 라우터・UTM・NAS・프린터・액세스 포인트・PC 등을
-　목록으로 보여줍니다. 행을 더블클릭하면 관리 화면이 열립니다. CSV 저장・복사도 가능.
+・기기 스캔 … 같은 네트워크의 라우터・UTM・NAS・프린터・카메라・액세스 포인트・PC 등을
+　10〜20초 만에 목록으로 보여줍니다. PC 이름・모델・제조사도 표시됩니다.
+　종류별로 색이 다르고, 위의 선택으로 「네트워크 기기만」「PC・Mac만」으로 좁힐 수 있습니다.
+　행을 더블클릭하면（또는 「관리 화면 열기」）그 기기의 설정 화면이 열립니다.
+・네트워크 그림 … 스캔이 끝나면 인터넷 → 라우터 → 스위치 → 각 기기의 간선도를
+　자동으로 그립니다. PNG 저장・복사 가능. ※ 실제 배선까지는 알 수 없습니다（종류별 추정）.
 ・끝나면 결과를 PC 관리의 「네트워크 기기 대장」으로 자동 전송합니다（체크로 전환）.
 　※ 어느 고객의 대장인지는 이 PC로 결정됩니다. 먼저 「Go！」로 한 번 보내 두세요.
 　※ 백신・UTM이 포트 확인에 반응할 수 있습니다. 고객에게 미리 알리고 사용하세요.
@@ -4410,32 +4425,276 @@ function Get-ScanTargets($Net) {
     return ,$out
 }
 
-# 種類の推定（名前・管理画面のタイトル・Server ヘッダーに含まれる言葉）
+# ----- 種類の推定（v1.17.0 で強化） -----
+#   集めた手がかり（名前・管理画面のタイトル・UPnP / mDNS / WS-Discovery / SNMP の答え・MAC のメーカー・開いているポート）を
+#   1つの文にして、機種名・メーカー名の言葉で決める。決まらなければ、ポートや仕組みの答えで決める。
+#   上から順に見るので、細かい機種名（例：YAMAHA の SWX はスイッチ）を、メーカー全体の言葉より先に置く。
 $script:NetKindRules = @(
-    @{ K = 'UTM';                R = 'FortiGate|Fortinet|Sophos|WatchGuard|SonicWall|Palo ?Alto|Check ?Point|Barracuda|Cyberoam|\bUTM\b' },
-    @{ K = 'NAS';                R = 'Synology|DiskStation|QNAP|TeraStation|LinkStation|LANDISK|ReadyNAS|TrueNAS|My ?Cloud|Asustor|\bNAS\b' },
-    @{ K = 'プリンター・複合機';   R = 'Brother|EPSON|Canon|RICOH|KYOCERA|SHARP|FUJIFILM|Fuji ?Xerox|DocuCentre|Apeos|Konica|bizhub|imageRUNNER|Xerox|Lexmark|\bOKI\b|LaserJet|OfficeJet|PIXUS|Printer|プリンタ' },
-    @{ K = 'アクセスポイント';     R = 'Aironet|UniFi|Meraki|Aruba|Instant ?On|WAPM|WLX\d|Access ?Point|アクセスポイント|\bEAP\d' },
-    @{ K = 'ルーター';            R = 'YAMAHA|RTX\d|NVR\d|AirStation|Aterm|Archer|MikroTik|EdgeRouter|Router|ルーター|\bIX\d{4}' },
-    @{ K = 'ネットワークカメラ';   R = 'Hikvision|Dahua|IP ?Camera|Network ?Camera|カメラ|\bAXIS\b' },
-    @{ K = 'スイッチ';            R = 'Switch|スイッチ|\bGS\d{3}' }
+    @{ K = 'UTM';                R = 'FortiGate|Fortinet|FortiWiFi|Sophos|WatchGuard|Firebox|SonicWall|Palo ?Alto|Check ?Point|Barracuda|Cyberoam|\bUTM\b|\bFWX\d' },
+    @{ K = 'ネットワークカメラ';   R = 'Hikvision|HIKVISION|Dahua|\bAXIS\b|i-PRO|\bWV-S|\bBB-S|Vivotek|Hanwha|Wisenet|Reolink|Amcrest|NetworkVideoTransmitter|ONVIF|IP ?Camera|Network ?Camera|ネットワークカメラ|防犯カメラ|DVR|\bNVR(?!\d{3})' },
+    @{ K = 'NAS';                R = 'Synology|DiskStation|RackStation|QNAP|TeraStation|LinkStation|LANDISK|\bHDL\d|ReadyNAS|TrueNAS|FreeNAS|My ?Cloud|Asustor|\bTS-\d{3}|\bDS\d{3}|\bNAS\b' },
+    @{ K = 'プリンター・複合機';   R = 'Brother|\bBRN[0-9A-F]|EPSON|Canon|RICOH|KYOCERA|ECOSYS|TASKalfa|SHARP MX|\bMX-\d|FUJIFILM|Fuji ?Xerox|DocuCentre|DocuPrint|Apeos|Konica|bizhub|imageRUNNER|imageCLASS|Xerox|Lexmark|\bOKI\b|MICROLINE|COREFIDO|LaserJet|OfficeJet|DeskJet|PIXUS|SATERA|PrintDeviceType|Printer|プリンタ|複合機' },
+    @{ K = 'アクセスポイント';     R = 'Aironet|UniFi|\bUAP\b|\bU6-|Meraki MR|\bMR\d{2}\b|Aruba ?AP|Instant ?On AP|\bAP-\d{3}|WAPM|WAPS|WLX\d|QX-W|Omada|\bEAP\d|WLANAccessPoint|Access ?Point|アクセスポイント|無線LAN' },
+    @{ K = 'スイッチ';            R = '\bSWX\d|\bGS\d{3}|ProSAFE|CentreCOM|\bAT-x\d|Catalyst|\bSG\d{3}|\bCBS\d{3}|BS-GS|BS-MS|TL-SG|JetStream|Aruba ?2[59]\d\d|Switch|スイッチ' },
+    @{ K = 'ルーター';            R = 'YAMAHA|\bRTX\d|\bNVR\d{3}|UNIVERGE|\bIX\d{4}|Aterm|AirStation|\bWXR-|\bWSR-|Archer|\bRT-AX|\bRT-AC|MikroTik|EdgeRouter|InternetGatewayDevice|Router|ルーター' },
+    @{ K = 'サーバー';            R = 'Windows Server|PowerEdge|ProLiant|PRIMERGY|Express5800|\bESXi\b|VMware|Hyper-V|Proxmox' },
+    @{ K = 'テレビ・家電（推定）';  R = '_googlecast|Chromecast|BRAVIA|AQUOS|REGZA|VIERA|MediaRenderer|Fire ?TV|Roku|\bnasne\b|PlayStation|Nintendo' }
 )
+
+# MAC アドレスの先頭（メーカーの番号）→ メーカー名。日本の事務所でよく見る機器のぶんだけ持つ（全部は持たない）
+$script:OuiVendors = @{
+    '00A0DE' = 'YAMAHA'; 'AC44F2' = 'YAMAHA'; '00A0B0' = 'I-O DATA'
+    '001D73' = 'BUFFALO'; '106F3F' = 'BUFFALO'; '4CE676' = 'BUFFALO'; '0024A5' = 'BUFFALO'
+    '001132' = 'Synology'; '00089B' = 'QNAP'; '245EBE' = 'QNAP'
+    '008077' = 'Brother'; '30055C' = 'Brother'; '001BA9' = 'Brother'
+    '000085' = 'Canon'; '001E8F' = 'Canon'; '000048' = 'EPSON'; '0026AB' = 'EPSON'; '64EB8C' = 'EPSON'
+    '000074' = 'RICOH'; '002673' = 'RICOH'; '0017C8' = 'KYOCERA'; '00C0EE' = 'KYOCERA'
+    '080037' = 'FUJIFILM（Fuji Xerox）'; '00206B' = 'Konica Minolta'; '008045' = 'Panasonic'
+    '4419B6' = 'Hikvision'; 'C056E3' = 'Hikvision'; 'BCAD28' = 'Hikvision'; '4CBD8F' = 'Hikvision'
+    '3CEF8C' = 'Dahua'; '9002A9' = 'Dahua'; 'E0508B' = 'Dahua'; '00408C' = 'AXIS'; 'ACCC8E' = 'AXIS'; 'B8A44F' = 'AXIS'
+    '24A43C' = 'Ubiquiti'; '0418D6' = 'Ubiquiti'; '802AA8' = 'Ubiquiti'; 'F09FC2' = 'Ubiquiti'; '788A20' = 'Ubiquiti'
+    'FCECDA' = 'Ubiquiti'; '7483C2' = 'Ubiquiti'; 'E063DA' = 'Ubiquiti'; '68D79A' = 'Ubiquiti'
+    '00090F' = 'Fortinet'; '704CA5' = 'Fortinet'; '906CAC' = 'Fortinet'; '085B0E' = 'Fortinet'
+    '00180A' = 'Cisco Meraki'; 'E0553D' = 'Cisco Meraki'; '881544' = 'Cisco Meraki'; '0C8DDB' = 'Cisco Meraki'
+    '000B86' = 'Aruba'; '24DEC6' = 'Aruba'; '94B40F' = 'Aruba'
+    '50C7BF' = 'TP-Link'; '14CC20' = 'TP-Link'; 'F4F26D' = 'TP-Link'; '98DAC4' = 'TP-Link'; '6032B1' = 'TP-Link'
+    'A040A0' = 'NETGEAR'; '9C3DCF' = 'NETGEAR'; '00146C' = 'NETGEAR'
+    '0000F4' = 'Allied Telesis'; '000941' = 'Allied Telesis'; '001AEB' = 'Allied Telesis'
+    '00907F' = 'WatchGuard'; '001A8C' = 'Sophos'; '7C5A1C' = 'Sophos'; '0017C5' = 'SonicWall'; 'C0EAE4' = 'SonicWall'
+    'B827EB' = 'Raspberry Pi'; 'DCA632' = 'Raspberry Pi'; 'E45F01' = 'Raspberry Pi'
+    '005056' = 'VMware（仮想）'; '000C29' = 'VMware（仮想）'; '00155D' = 'Hyper-V（仮想）'
+}
+function Get-OuiVendor([string]$Mac) {
+    $hex = ($Mac -replace '[^0-9A-Fa-f]', '').ToUpper()
+    if ($hex.Length -lt 6) { return '' }
+    $v = $script:OuiVendors[$hex.Substring(0, 6)]
+    if ($v) { return [string]$v }
+    return ''
+}
+
+# 種類の並び順（一覧の並べ替え・図の段）と色
+$script:NetKindOrder = @('ルーター', 'UTM', 'スイッチ', 'アクセスポイント', 'NAS', 'サーバー', 'プリンター', 'カメラ', 'PC', 'Mac', '管理画面', 'ネットワーク機器', 'テレビ', 'スマホ', 'その他', 'このPC')
+function Get-NetKindRank([string]$Kind) {
+    for ($i = 0; $i -lt $script:NetKindOrder.Count; $i++) { if ($Kind.Contains($script:NetKindOrder[$i])) { return $i } }
+    return $script:NetKindOrder.Count
+}
+
+# 機器1台の手がかりを、1つの文にする（種類の判定・画面の「判定のもと」に使う）
+function Get-NetDeviceText($D) {
+    return (@([string]$D.Title, [string]$D.Server, [string]$D.Host, [string]$D.NbName, [string]$D.Model, [string]$D.Vendor,
+        [string]$D.Snmp, [string]$D.UpnpType, [string]$D.Mdns, [string]$D.Wsd) | Where-Object { $_ }) -join ' '
+}
 function Get-NetDeviceKind($D, [string]$Gateway, [string]$MyIp) {
     if ($D.IP -eq $MyIp) { return 'このPC' }
-    $text = [string]$D.Title + ' ' + [string]$D.Server + ' ' + [string]$D.Host
+    $text = Get-NetDeviceText $D
     $k = ''
     foreach ($r in $script:NetKindRules) { if ($text -match $r.R) { $k = $r.K; break } }
-    if ($D.IP -eq $Gateway) { if ($k -eq 'UTM') { return 'UTM（ゲートウェイ）' } else { return 'ルーター（ゲートウェイ）' } }
+    if ($D.IP -eq $Gateway) {
+        if ($k -eq 'UTM') { return 'UTM（ゲートウェイ）' }
+        return 'ルーター（ゲートウェイ）'
+    }
     if ($k) { return $k }
     $p = $D.Ports
+    if ([string]$D.Wsd -match 'Computer' -or ($D.NbName -and ($p -contains 445 -or $p -contains 3389 -or $p -contains 135))) { return 'PC（Windows）' }
+    if ([string]$D.Mdns -match '_companion-link|_airplay|MacBook|iMac|Mac ?mini|Mac ?Pro' -or [string]$D.Vendor -eq 'Apple') { return 'Mac・Apple 製品' }
     if ($p -contains 9100 -or $p -contains 515 -or $p -contains 631) { return 'プリンター・複合機' }
+    if ($p -contains 554 -or $p -contains 37777) { return 'ネットワークカメラ' }
     if ($p -contains 5000 -or $p -contains 5001) { return 'NAS' }
     if ($p -contains 3389) { return 'PC（Windows）' }
+    if ($D.NbName) { return 'PC（Windows）' }
     if ($p -contains 445) { return 'PC・NAS（共有あり）' }
     if ($D.Mac -match '^.[26AE]') { return 'スマホ・タブレット（推定）' }   # ランダム（プライベート）MAC
-    if ($p -contains 80 -or $p -contains 443 -or $p -contains 8080) { return '管理画面のある機器' }
+    if ($p -contains 80 -or $p -contains 443 -or $p -contains 8080 -or $p -contains 8443) { return '管理画面のある機器' }
     if ($p -contains 22 -or $p -contains 23) { return 'ネットワーク機器（推定）' }
     return 'その他'
+}
+# 一覧に出す名前（PC名・ホスト名を優先）と、メーカー・機種
+function Get-NetDeviceName($D) {
+    foreach ($v in @([string]$D.NbName, [string]$D.MdnsName, [string]$D.Host, [string]$D.UpnpName, [string]$D.SnmpName)) {
+        if ($v) { return ($v -replace '\.(local|lan|home|localdomain)\.?$', '') }
+    }
+    return ''
+}
+function Get-NetDeviceModel($D) {
+    $parts = New-Object System.Collections.ArrayList
+    $vendor = [string]$D.Vendor
+    $model = [string]$D.Model
+    if ($vendor -and -not ($model -and $model.ToLower().Contains($vendor.Split(' （')[0].ToLower()))) { [void]$parts.Add($vendor) }
+    if ($model) { [void]$parts.Add($model) }
+    elseif ($D.Snmp) { [void]$parts.Add(([string]$D.Snmp -split "[\r\n]")[0]) }
+    elseif ($D.Title) { [void]$parts.Add([string]$D.Title) }
+    $s = ($parts -join ' ').Trim()
+    if ($s.Length -gt 80) { $s = $s.Substring(0, 80) }
+    return $s
+}
+
+# ----- 機器を見分けるための問い合わせ（v1.17.0）。どれも同じネットワークの中だけに送る -----
+# NetBIOS の名前の一覧を問い合わせる（UDP 137。Windows の PC 名・ワークグループが分かる）
+function New-NbStatPacket {
+    $b = New-Object System.Collections.Generic.List[byte]
+    $b.AddRange([byte[]](0x50, 0x43, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20))
+    $b.AddRange([System.Text.Encoding]::ASCII.GetBytes('CK' + ('A' * 30)))
+    $b.AddRange([byte[]](0x00, 0x00, 0x21, 0x00, 0x01))
+    return ,$b.ToArray()
+}
+# 答えから PC 名・ワークグループ・MAC を取り出す。だめなら $null
+function Read-NbStatReply([byte[]]$Buf) {
+    try {
+        if ($Buf.Length -lt 57) { return $null }
+        $pos = 12
+        # 名前（ふつうは 0x20 + 32文字 + 0x00 の34バイト）を飛ばす
+        while ($pos -lt $Buf.Length -and $Buf[$pos] -ne 0) { $pos += $Buf[$pos] + 1 }
+        $pos += 1 + 2 + 2 + 4 + 2
+        $count = $Buf[$pos]; $pos++
+        $name = ''; $group = ''
+        for ($i = 0; $i -lt $count -and ($pos + 18) -le $Buf.Length; $i++) {
+            $n = [System.Text.Encoding]::Default.GetString($Buf, $pos, 15).Trim()   # 日本語の PC 名は Shift_JIS
+            $suffix = $Buf[$pos + 15]
+            $isGroup = ($Buf[$pos + 16] -band 0x80) -ne 0
+            if ($suffix -eq 0) { if ($isGroup) { if (-not $group) { $group = $n } } elseif (-not $name) { $name = $n } }
+            $pos += 18
+        }
+        $mac = ''
+        if (($pos + 6) -le $Buf.Length) { $mac = (@($Buf[$pos..($pos + 5)] | ForEach-Object { $_.ToString('X2') }) -join '-') }
+        if ($mac -eq '00-00-00-00-00-00') { $mac = '' }
+        if (-not $name) { return $null }
+        return @{ Name = $name; Group = $group; Mac = $mac }
+    } catch { return $null }
+}
+
+# SNMP v1（コミュニティ public）で sysDescr.0 と sysName.0 を読む（UDP 161。複合機・NAS・スイッチ・ルーターの機種が分かる）
+function New-SnmpPacket {
+    return ,[byte[]](0x30, 0x37, 0x02, 0x01, 0x00, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63,
+        0xA0, 0x2A, 0x02, 0x04, 0x50, 0x43, 0x49, 0x54, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00,
+        0x30, 0x1C,
+        0x30, 0x0C, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00, 0x05, 0x00,
+        0x30, 0x0C, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00, 0x05, 0x00)
+}
+function Read-SnmpString([byte[]]$Buf, [byte]$Last) {
+    # OID 1.3.6.1.2.1.1.<Last>.0 の後ろの OCTET STRING を読む
+    $oid = [byte[]](0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, $Last, 0x00)
+    for ($i = 0; $i -le $Buf.Length - $oid.Length - 2; $i++) {
+        $hit = $true
+        for ($k = 0; $k -lt $oid.Length; $k++) { if ($Buf[$i + $k] -ne $oid[$k]) { $hit = $false; break } }
+        if (-not $hit) { continue }
+        $p = $i + $oid.Length
+        if ($Buf[$p] -ne 0x04) { return '' }
+        $len = [int]$Buf[$p + 1]; $p += 2
+        if ($len -eq 0x81) { $len = [int]$Buf[$p]; $p++ }
+        elseif ($len -eq 0x82) { $len = [int]$Buf[$p] * 256 + [int]$Buf[$p + 1]; $p += 2 }
+        if ($len -le 0 -or ($p + $len) -gt $Buf.Length) { return '' }
+        $s = [System.Text.Encoding]::UTF8.GetString($Buf, $p, $len) -replace '[\x00-\x09\x0B-\x1F]', ' '
+        return ($s -replace '\s+', ' ').Trim()
+    }
+    return ''
+}
+
+# mDNS（UDP 5353。Mac・プリンター・NAS・カメラなどが名前と機種を答える）
+$script:MdnsServices = @('_services._dns-sd._udp', '_http._tcp', '_ipp._tcp', '_printer._tcp', '_pdl-datastream._tcp', '_smb._tcp', '_afpovertcp._tcp',
+    '_device-info._tcp', '_workstation._tcp', '_rtsp._tcp', '_airplay._tcp', '_companion-link._tcp', '_googlecast._tcp', '_scanner._tcp', '_uscan._tcp')
+function New-MdnsQuery {
+    $b = New-Object System.Collections.Generic.List[byte]
+    $b.AddRange([byte[]](0x00, 0x00, 0x00, 0x00, 0x00, [byte]$script:MdnsServices.Count, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+    foreach ($svc in $script:MdnsServices) {
+        foreach ($label in (($svc + '.local') -split '\.')) {
+            $bytes = [System.Text.Encoding]::ASCII.GetBytes($label)
+            $b.Add([byte]$bytes.Length); $b.AddRange($bytes)
+        }
+        $b.AddRange([byte[]](0x00, 0x00, 0x0C, 0x80, 0x01))   # PTR・ユニキャストで答えてほしい印（QU）
+    }
+    return ,$b.ToArray()
+}
+function Read-DnsName([byte[]]$Buf, [int]$Pos) {
+    # @{ Name; Next }。圧縮（ポインター）にも対応。壊れていたら $null
+    $labels = New-Object System.Collections.ArrayList
+    $next = -1; $jumps = 0
+    while ($Pos -lt $Buf.Length) {
+        $len = [int]$Buf[$Pos]
+        if ($len -eq 0) { $Pos++; break }
+        if (($len -band 0xC0) -eq 0xC0) {
+            if ($Pos + 1 -ge $Buf.Length -or ++$jumps -gt 20) { return $null }
+            if ($next -lt 0) { $next = $Pos + 2 }
+            $Pos = (($len -band 0x3F) * 256) + [int]$Buf[$Pos + 1]
+            continue
+        }
+        if ($Pos + 1 + $len -gt $Buf.Length) { return $null }
+        [void]$labels.Add([System.Text.Encoding]::UTF8.GetString($Buf, $Pos + 1, $len))
+        $Pos += 1 + $len
+    }
+    if ($next -lt 0) { $next = $Pos }
+    return @{ Name = ($labels -join '.'); Next = $next }
+}
+# mDNS の答えから、名前（.local のホスト名）・サービス・機種（TXT の ty / model / product など）を取り出す
+function Read-MdnsReply([byte[]]$Buf) {
+    $out = @{ Host = ''; Services = New-Object System.Collections.ArrayList; Model = ''; Instance = '' }
+    try {
+        if ($Buf.Length -lt 12) { return $out }
+        $qd = [int]$Buf[4] * 256 + $Buf[5]
+        $rr = ([int]$Buf[6] * 256 + $Buf[7]) + ([int]$Buf[8] * 256 + $Buf[9]) + ([int]$Buf[10] * 256 + $Buf[11])
+        $pos = 12
+        for ($i = 0; $i -lt $qd; $i++) { $n = Read-DnsName $Buf $pos; if (-not $n) { return $out }; $pos = $n.Next + 4 }
+        for ($i = 0; $i -lt $rr -and $pos -lt $Buf.Length; $i++) {
+            $n = Read-DnsName $Buf $pos; if (-not $n) { break }
+            $pos = $n.Next
+            if ($pos + 10 -gt $Buf.Length) { break }
+            $type = [int]$Buf[$pos] * 256 + $Buf[$pos + 1]
+            $rdlen = [int]$Buf[$pos + 8] * 256 + $Buf[$pos + 9]
+            $rd = $pos + 10
+            if ($rd + $rdlen -gt $Buf.Length) { break }
+            $owner = [string]$n.Name
+            if ($type -eq 1 -and $owner -match '\.local$' -and -not $out.Host) { $out.Host = $owner }               # A
+            elseif ($type -eq 12) {                                                                                   # PTR
+                $t = Read-DnsName $Buf $rd
+                if ($t) {
+                    if ($owner -match '^(_[^.]+\._(tcp|udp))\.local$' -and $owner -ne '_services._dns-sd._udp.local') {
+                        if ($out.Services -notcontains $Matches[1]) { [void]$out.Services.Add($Matches[1]) }
+                        if (-not $out.Instance) { $out.Instance = ([string]$t.Name -replace '\._[^.]+\._(tcp|udp)\.local$', '') }
+                    }
+                }
+            }
+            elseif ($type -eq 33) {                                                                                   # SRV
+                $t = Read-DnsName $Buf ($rd + 6)
+                if ($t -and -not $out.Host) { $out.Host = [string]$t.Name }
+                if ($owner -match '\.(_[^.]+\._(tcp|udp))\.local$' -and $out.Services -notcontains $Matches[1]) { [void]$out.Services.Add($Matches[1]) }
+            }
+            elseif ($type -eq 16) {                                                                                   # TXT
+                $q = $rd
+                while ($q -lt $rd + $rdlen) {
+                    $l = [int]$Buf[$q]
+                    if ($l -gt 0 -and $q + 1 + $l -le $rd + $rdlen) {
+                        $kv = [System.Text.Encoding]::UTF8.GetString($Buf, $q + 1, $l)
+                        if (-not $out.Model -and $kv -match '^(ty|model|product|usb_MDL|md)=(.+)$') { $out.Model = ($Matches[2] -replace '^\(|\)$', '').Trim() }
+                    }
+                    $q += 1 + $l
+                }
+            }
+            $pos = $rd + $rdlen
+        }
+    } catch {}
+    return $out
+}
+
+# SSDP（UPnP。UDP 1900）。ルーター・NAS・AP・カメラ・テレビが、機器の説明（XML）の場所を答える
+function New-SsdpSearch {
+    return ,[System.Text.Encoding]::ASCII.GetBytes("M-SEARCH * HTTP/1.1`r`nHOST: 239.255.255.250:1900`r`nMAN: `"ssdp:discover`"`r`nMX: 2`r`nST: upnp:rootdevice`r`n`r`n")
+}
+# WS-Discovery（UDP 3702）。ネットワークカメラ（ONVIF）・プリンター・Windows の PC が答える
+function New-WsdProbe {
+    $xml = '<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery">' +
+        '<soap:Header><wsa:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To><wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>' +
+        '<wsa:MessageID>urn:uuid:' + [guid]::NewGuid().ToString() + '</wsa:MessageID></soap:Header><soap:Body><wsd:Probe/></soap:Body></soap:Envelope>'
+    return ,[System.Text.Encoding]::UTF8.GetBytes($xml)
+}
+function Read-WsdReply([string]$Text) {
+    $types = ''; $name = ''; $hw = ''
+    if ($Text -match '(?s)<[^>]*:?Types>(.*?)</[^>]*:?Types>') { $types = ($Matches[1] -replace '\s+', ' ').Trim() }
+    if ($Text -match '(?s)<[^>]*:?Scopes[^>]*>(.*?)</[^>]*:?Scopes>') {
+        $sc = $Matches[1]
+        if ($sc -match 'onvif://www\.onvif\.org/name/(\S+)') { $name = [System.Uri]::UnescapeDataString($Matches[1]) }
+        if ($sc -match 'onvif://www\.onvif\.org/hardware/(\S+)') { $hw = [System.Uri]::UnescapeDataString($Matches[1]) }
+    }
+    $kind = if ($types -match 'NetworkVideoTransmitter') { 'NetworkVideoTransmitter（ONVIF カメラ）' } elseif ($types -match 'Print') { 'PrintDeviceType' } elseif ($types -match 'Computer') { 'Computer' } elseif ($types -match 'Scan') { 'ScanDeviceType' } else { '' }
+    return @{ Types = $types; Kind = $kind; Name = $name; Model = $hw }
 }
 
 # 管理画面の HTML を文字にする（日本の機器は Shift_JIS / EUC-JP も多い）
@@ -4452,6 +4711,142 @@ function ConvertFrom-HtmlBytes([byte[]]$Bytes, [string]$ContentType) {
     return $enc.GetString($Bytes)
 }
 
+# ----- ネットワーク図（v1.17.0）：見つかった機器から、幹線図の形（インターネット → ゲートウェイ → スイッチ → 各機器）を作る -----
+#   配線（どの機器がどのスイッチの何番につながっているか）はネットワークからは分からないので、種類ごとの推定の形。
+#   PC管理の「台帳から幹線図を作る」も、同じ考え方で作る（記号の種類の名前もそろえている）
+$script:NetMapKinds = [ordered]@{
+    onu = @('ONU', [System.Drawing.Color]::FromArgb(23, 80, 143)); router = @('RT', [System.Drawing.Color]::FromArgb(45, 106, 79))
+    fw = @('FW', [System.Drawing.Color]::FromArgb(179, 38, 30)); hub = @('SW', [System.Drawing.Color]::FromArgb(15, 118, 110))
+    ap = @('AP', [System.Drawing.Color]::FromArgb(179, 107, 0)); nas = @('NAS', [System.Drawing.Color]::FromArgb(107, 78, 155))
+    server = @('SV', [System.Drawing.Color]::FromArgb(61, 72, 84)); mfp = @('複合', [System.Drawing.Color]::FromArgb(122, 92, 46))
+    cam = @('CAM', [System.Drawing.Color]::FromArgb(138, 59, 111)); pc = @('PC', [System.Drawing.Color]::FromArgb(69, 90, 100))
+}
+function Get-NetMapCode([string]$Kind) {
+    switch -Regex ($Kind) {
+        'UTM' { return 'fw' }
+        'ルーター' { return 'router' }
+        'スイッチ' { return 'hub' }
+        'アクセスポイント' { return 'ap' }
+        'NAS' { return 'nas' }
+        'サーバー' { return 'server' }
+        'プリンター' { return 'mfp' }
+        'カメラ' { return 'cam' }
+    }
+    return ''
+}
+function Get-NetMapModel($Devs, $Net) {
+    $nodes = New-Object System.Collections.ArrayList
+    $links = New-Object System.Collections.ArrayList
+    $add = { param($code, $label, $sub, $row) $id = 'n' + ($nodes.Count + 1); [void]$nodes.Add(@{ Id = $id; Code = $code; Label = $label; Sub = $sub; Row = $row }); return $id }
+    $label = {
+        param($d)
+        $n = Get-NetDeviceName $d
+        $m = Get-NetDeviceModel $d
+        if ($n) { return $n } elseif ($m) { return $m }
+        return ([string]$d.Kind -replace '（.*?）', '')
+    }
+    $onu = & $add 'onu' 'インターネット' '（ONU・回線）' 0
+    $gw = @($Devs | Where-Object { [string]$_.Kind -match 'ゲートウェイ' })[0]
+    if ($gw) { $gwId = & $add $(if ($gw.Kind -match 'UTM') { 'fw' } else { 'router' }) (& $label $gw) $gw.IP 1 }
+    else { $gwId = & $add 'router' 'ルーター（見つからず）' $(if ($Net) { [string]$Net.Gateway } else { '' }) 1 }
+    [void]$links.Add(@{ A = $onu; B = $gwId; Type = 'wan' })
+    $core = & $add 'hub' 'スイッチ（推定）' '' 2
+    [void]$links.Add(@{ A = $gwId; B = $core; Type = 'trunk' })
+    # 種類ごとに並べる。多い種類（9台以上）と PC・その他は、まとめて1つの記号にする
+    $order = @('router', 'fw', 'hub', 'ap', 'nas', 'server', 'mfp', 'cam')
+    $groups = @{}
+    $pcs = 0; $others = 0
+    foreach ($d in $Devs) {
+        if ($gw -and $d.IP -eq $gw.IP) { continue }
+        if ([string]$d.Kind -eq 'このPC' -or [string]$d.Kind -match 'PC|Mac') { $pcs++; continue }
+        $c = Get-NetMapCode ([string]$d.Kind)
+        if (-not $c) { $others++; continue }
+        if (-not $groups[$c]) { $groups[$c] = New-Object System.Collections.ArrayList }
+        [void]$groups[$c].Add($d)
+    }
+    $ends = New-Object System.Collections.ArrayList
+    foreach ($c in $order) {
+        $list = @($groups[$c] | Where-Object { $_ } | Sort-Object { $_.Num })
+        if ($list.Count -eq 0) { continue }
+        if ($list.Count -gt 8) { [void]$ends.Add(@{ Code = $c; Label = ("{0} {1}台" -f ([string]$list[0].Kind -replace '（.*?）', ''), $list.Count); Sub = ''; Type = $(if ($c -eq 'hub') { 'trunk' } else { 'lan' }) }); continue }
+        foreach ($d in $list) { [void]$ends.Add(@{ Code = $c; Label = (& $label $d); Sub = $d.IP; Type = $(if ($c -eq 'hub') { 'trunk' } else { 'lan' }) }) }
+    }
+    if ($pcs) { [void]$ends.Add(@{ Code = 'pc'; Label = "PC・Mac {0}台" -f $pcs; Sub = 'このPCを含む'; Type = 'lan' }) }
+    if ($others) { [void]$ends.Add(@{ Code = 'pc'; Label = "その他の機器 {0}台" -f $others; Sub = 'スマホ・家電など'; Type = 'lan' }) }
+    $per = 7
+    for ($i = 0; $i -lt $ends.Count; $i++) {
+        $e = $ends[$i]
+        $id = & $add $e.Code $e.Label $e.Sub (3 + [math]::Floor($i / $per))
+        [void]$links.Add(@{ A = $core; B = $id; Type = $e.Type })
+    }
+    return @{ Nodes = $nodes; Links = $links }
+}
+function Draw-NetMapImage($Model) {
+    $bw = 150; $bh = 56; $gx = 22; $gy = 46; $top = 24
+    $rows = @{}
+    foreach ($n in $Model.Nodes) { if (-not $rows[[int]$n.Row]) { $rows[[int]$n.Row] = New-Object System.Collections.ArrayList }; [void]$rows[[int]$n.Row].Add($n) }
+    $maxCols = 1; foreach ($k in $rows.Keys) { if ($rows[$k].Count -gt $maxCols) { $maxCols = $rows[$k].Count } }
+    $rowCount = 0; foreach ($k in $rows.Keys) { if ($k + 1 -gt $rowCount) { $rowCount = $k + 1 } }
+    $W = [math]::Max(830, $maxCols * ($bw + $gx) + 40)
+    $H = $top * 2 + $rowCount * $bh + ($rowCount - 1) * $gy + 30
+    $pos = @{}
+    foreach ($k in $rows.Keys) {
+        $list = $rows[$k]
+        $span = $list.Count * $bw + ($list.Count - 1) * $gx
+        $x0 = [math]::Floor(($W - $span) / 2)
+        for ($i = 0; $i -lt $list.Count; $i++) { $pos[$list[$i].Id] = @{ X = $x0 + $i * ($bw + $gx); Y = $top + $k * ($bh + $gy) } }
+    }
+    $bmp = New-Object System.Drawing.Bitmap ([int]$W), ([int]$H)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try {
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+        $g.Clear([System.Drawing.Color]::White)
+        $penOf = @{
+            wan = (New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(23, 80, 143)), 3)
+            trunk = (New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(179, 38, 30)), 4)
+            lan = (New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(45, 106, 79)), 2)
+        }
+        foreach ($l in $Model.Links) {
+            $a = $pos[$l.A]; $b = $pos[$l.B]
+            if (-not $a -or -not $b) { continue }
+            $x1 = $a.X + $bw / 2; $y1 = $a.Y + $bh; $x2 = $b.X + $bw / 2; $y2 = $b.Y
+            $mid = $y1 + ($y2 - $y1) / 2
+            if ($b.Y - $a.Y -gt ($bh + $gy + 1)) { $mid = $y2 - $gy / 2 }     # 2段目より下は、その段のすぐ上で横に分ける
+            $pen = $penOf[[string]$l.Type]; if (-not $pen) { $pen = $penOf.lan }
+            $g.DrawLines($pen, [System.Drawing.PointF[]]@(
+                (New-Object System.Drawing.PointF ([float]$x1), ([float]$y1)), (New-Object System.Drawing.PointF ([float]$x1), ([float]$mid)),
+                (New-Object System.Drawing.PointF ([float]$x2), ([float]$mid)), (New-Object System.Drawing.PointF ([float]$x2), ([float]$y2))))
+        }
+        $fBadge = New-Object System.Drawing.Font("Yu Gothic UI", 8.5, [System.Drawing.FontStyle]::Bold)
+        $fName = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
+        $fSub = New-Object System.Drawing.Font("Yu Gothic UI", 8)
+        $sf = New-Object System.Drawing.StringFormat
+        $sf.Alignment = [System.Drawing.StringAlignment]::Center; $sf.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
+        $sf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
+        $border = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(195, 204, 214)), 1
+        $sfC = New-Object System.Drawing.StringFormat
+        $sfC.Alignment = [System.Drawing.StringAlignment]::Center; $sfC.LineAlignment = [System.Drawing.StringAlignment]::Center
+        foreach ($n in $Model.Nodes) {
+            $p = $pos[$n.Id]
+            $k = $script:NetMapKinds[[string]$n.Code]; if (-not $k) { $k = $script:NetMapKinds.pc }
+            $rect = New-Object System.Drawing.Rectangle ([int]$p.X), ([int]$p.Y), $bw, $bh
+            $g.FillRectangle([System.Drawing.Brushes]::White, $rect)
+            $g.DrawRectangle($border, $rect)
+            $badge = New-Object System.Drawing.Rectangle ([int]$p.X), ([int]$p.Y), 40, $bh
+            $br = New-Object System.Drawing.SolidBrush ($k[1])
+            $g.FillRectangle($br, $badge); $br.Dispose()
+            $g.DrawString([string]$k[0], $fBadge, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF ([float]$p.X), ([float]$p.Y), 40, ([float]$bh)), $sfC)
+            $g.DrawString([string]$n.Label, $fName, [System.Drawing.Brushes]::Black, (New-Object System.Drawing.RectangleF ([float]($p.X + 42)), ([float]($p.Y + 9)), ([float]($bw - 46)), 18), $sf)
+            if ($n.Sub) { $g.DrawString([string]$n.Sub, $fSub, [System.Drawing.Brushes]::DimGray, (New-Object System.Drawing.RectangleF ([float]($p.X + 42)), ([float]($p.Y + 30)), ([float]($bw - 46)), 16), $sf) }
+        }
+        $g.DrawString(("ネットワーク図（自動・推定）　{0}　{1}" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy/MM/dd HH:mm')), $fSub, [System.Drawing.Brushes]::Gray, 8, ([float]($H - 20)))
+        foreach ($pen in $penOf.Values) { $pen.Dispose() }
+        $border.Dispose(); $sf.Dispose(); $sfC.Dispose(); $fBadge.Dispose(); $fName.Dispose(); $fSub.Dispose()
+    } finally { $g.Dispose() }
+    return $bmp
+}
+
 function Show-NetworkToolForm {
     $nets = @(Get-LocalNetworks)
     $clrOk = [System.Drawing.Color]::FromArgb(46, 125, 50)
@@ -4463,8 +4858,10 @@ function Show-NetworkToolForm {
     # ----- 非同期の仕事を回す仕組み（キュー → 実行中 → 終わったら Done） -----
     $NS = @{
         Queue = New-Object System.Collections.Queue; Running = New-Object System.Collections.ArrayList
-        Max = 100; AfterIdle = $null; Stop = $false; Devices = @{}; Busy = ''; Done = 0; Total = 0
+        Max = 250; AfterIdle = $null; Stop = $false; Devices = @{}; Busy = ''; Done = 0; Total = 0
         Tests = @{}; P = $null; Net = $null; SendSoon = $false; Sent = $false
+        Timers = New-Object System.Collections.ArrayList; Udp = @{}; Lo = 0; Hi = 0; PingLeft = 0; PhaseText = ''; StartedAt = (Get-Date)
+        SortCol = 0; SortDesc = $false; MapBmp = $null; NbPacket = (New-NbStatPacket); SnmpPacket = (New-SnmpPacket)
     }
     function Get-TaskResult($j) {
         if ($j.TimedOut -or $j.Failed -or -not $j.Task) { return $null }
@@ -4552,7 +4949,8 @@ function Show-NetworkToolForm {
     $f.Controls.Add($tabs)
     $pgTest = New-Object System.Windows.Forms.TabPage; $pgTest.Text = "ネットワークテスト"; $pgTest.UseVisualStyleBackColor = $true
     $pgScan = New-Object System.Windows.Forms.TabPage; $pgScan.Text = "機器スキャン"; $pgScan.UseVisualStyleBackColor = $true
-    [void]$tabs.TabPages.Add($pgTest); [void]$tabs.TabPages.Add($pgScan)
+    $pgMap = New-Object System.Windows.Forms.TabPage; $pgMap.Text = "ネットワーク図"; $pgMap.UseVisualStyleBackColor = $true
+    [void]$tabs.TabPages.Add($pgTest); [void]$tabs.TabPages.Add($pgScan); [void]$tabs.TabPages.Add($pgMap)
 
     function New-Btn([string]$Text, [int]$X, [int]$Y, [int]$W = 120) {
         $b = New-FlatButton $Text $W 30
@@ -4611,44 +5009,93 @@ function Show-NetworkToolForm {
     $pgTest.Controls.Add($txtPingOut)
     $btnCopyTest = New-Btn "結果をコピー" 12 460 120; $pgTest.Controls.Add($btnCopyTest)
 
-    # ===== タブ2：機器スキャン =====
+    # ===== タブ2：機器スキャン（v1.17.0 で並びを見直し） =====
     $btnScan = New-Btn "スキャン開始" 12 12 120
     $btnScan.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnScan.ForeColor = [System.Drawing.Color]::White
     $pgScan.Controls.Add($btnScan)
-    $btnScanStop = New-Btn "止める" 138 12 90; $btnScanStop.Enabled = $false; $pgScan.Controls.Add($btnScanStop)
-    $btnCsv = New-Btn "CSVで保存" 234 12 110; $btnCsv.Enabled = $false; $pgScan.Controls.Add($btnCsv)
-    $btnCopyScan = New-Btn "一覧をコピー" 350 12 110; $btnCopyScan.Enabled = $false; $pgScan.Controls.Add($btnCopyScan)
-    $btnPingSel = New-Btn "選んだ機器へ ping" 466 12 140; $pgScan.Controls.Add($btnPingSel)
+    $btnScanStop = New-Btn "止める" 138 12 80; $btnScanStop.Enabled = $false; $pgScan.Controls.Add($btnScanStop)
+    $lblFilter = New-Object System.Windows.Forms.Label
+    $lblFilter.Text = "表示"
+    $lblFilter.Location = New-Object System.Drawing.Point(232, 18)
+    $lblFilter.Size = New-Object System.Drawing.Size(36, 20)
+    $pgScan.Controls.Add($lblFilter)
+    $cmbFilter = New-Object System.Windows.Forms.ComboBox
+    $cmbFilter.DropDownStyle = "DropDownList"
+    $cmbFilter.Location = New-Object System.Drawing.Point(268, 15)
+    $cmbFilter.Size = New-Object System.Drawing.Size(250, 24)
+    foreach ($x in @("すべての機器", "ネットワーク機器だけ（PC・スマホを隠す）", "PC・Mac だけ")) { [void]$cmbFilter.Items.Add($x) }
+    $cmbFilter.SelectedIndex = 0
+    $pgScan.Controls.Add($cmbFilter)
     $lblScan = New-Object System.Windows.Forms.Label
-    $lblScan.Location = New-Object System.Drawing.Point(616, 18)
-    $lblScan.Size = New-Object System.Drawing.Size(250, 20)
+    $lblScan.Location = New-Object System.Drawing.Point(530, 18)
+    $lblScan.Size = New-Object System.Drawing.Size(334, 20)
     $lblScan.ForeColor = $clrNote
+    $lblScan.Text = "「スキャン開始」で、このネットワークの機器を探します（10秒ほど）"
     $pgScan.Controls.Add($lblScan)
     $pbScan = New-Object System.Windows.Forms.ProgressBar
     $pbScan.Location = New-Object System.Drawing.Point(12, 48)
     $pbScan.Size = New-Object System.Drawing.Size(852, 8)
     $pgScan.Controls.Add($pbScan)
-    $lvScan = New-ListView 12 62 852 340 @(@('種類', 150), @('IPアドレス', 105), @('名前', 140), @('機器の情報（管理画面）', 205), @('MACアドレス', 125), @('開いているポート', 125), @('応答', 52))
+    $lvScan = New-ListView 12 62 852 252 @(@('種類', 150), @('IPアドレス', 100), @('名前（PC名など）', 150), @('メーカー・機種', 230), @('MACアドレス', 118), @('ポート', 64), @('応答', 38))
     $pgScan.Controls.Add($lvScan)
-    $lblScanNote = New-Object System.Windows.Forms.Label
-    $lblScanNote.Text = "行をダブルクリックすると、その機器の管理画面（Web）を開きます。種類は、名前・管理画面のタイトル・開いているポートからの推定です。pingに答えない機器も、通信の記録（ARP）に残っていれば載せます。"
-    $lblScanNote.ForeColor = $clrNote
-    $lblScanNote.Location = New-Object System.Drawing.Point(12, 444)
-    $lblScanNote.Size = New-Object System.Drawing.Size(852, 44)
-    $pgScan.Controls.Add($lblScanNote)
+    $txtDetail = New-Object System.Windows.Forms.TextBox
+    $txtDetail.Multiline = $true; $txtDetail.ReadOnly = $true; $txtDetail.ScrollBars = "Vertical"
+    $txtDetail.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
+    $txtDetail.Location = New-Object System.Drawing.Point(12, 320)
+    $txtDetail.Size = New-Object System.Drawing.Size(852, 82)
+    $txtDetail.Text = "行を選ぶと、ここにその機器の詳しい情報と「なぜその種類と判定したか」が出ます。ダブルクリックで管理画面（Web）を開きます。"
+    $pgScan.Controls.Add($txtDetail)
     # v1.16.0：PC管理の「ネットワーク機器台帳」へ送る
     $chkAutoSend = New-Object System.Windows.Forms.CheckBox
-    $chkAutoSend.Text = "スキャンが終わったら PC管理の台帳へ送る"
+    $chkAutoSend.Text = "終わったら PC管理の台帳へ送る"
     $chkAutoSend.Checked = [bool]$script:config.NetScanAutoSend
-    $chkAutoSend.Location = New-Object System.Drawing.Point(12, 410)
-    $chkAutoSend.Size = New-Object System.Drawing.Size(290, 24)
+    $chkAutoSend.Location = New-Object System.Drawing.Point(12, 412)
+    $chkAutoSend.Size = New-Object System.Drawing.Size(220, 24)
     $pgScan.Controls.Add($chkAutoSend)
-    $btnSendScan = New-Btn "PC管理へ送る" 304 407 120; $btnSendScan.Enabled = $false; $pgScan.Controls.Add($btnSendScan)
+    $btnSendScan = New-Btn "PC管理へ送る" 236 409 116; $btnSendScan.Enabled = $false; $pgScan.Controls.Add($btnSendScan)
+    $btnCsv = New-Btn "CSVで保存" 358 409 100; $btnCsv.Enabled = $false; $pgScan.Controls.Add($btnCsv)
+    $btnCopyScan = New-Btn "一覧をコピー" 464 409 110; $btnCopyScan.Enabled = $false; $pgScan.Controls.Add($btnCopyScan)
+    $btnPingSel = New-Btn "選んだ機器へ ping" 580 409 140; $btnPingSel.Enabled = $false; $pgScan.Controls.Add($btnPingSel)
+    $btnWebSel = New-Btn "管理画面を開く" 726 409 138; $btnWebSel.Enabled = $false; $pgScan.Controls.Add($btnWebSel)
     $lblSend = New-Object System.Windows.Forms.Label
     $lblSend.ForeColor = $clrNote
-    $lblSend.Location = New-Object System.Drawing.Point(432, 413)
-    $lblSend.Size = New-Object System.Drawing.Size(432, 24)
+    $lblSend.Location = New-Object System.Drawing.Point(12, 446)
+    $lblSend.Size = New-Object System.Drawing.Size(852, 20)
     $pgScan.Controls.Add($lblSend)
+    $lblScanNote = New-Object System.Windows.Forms.Label
+    $lblScanNote.Text = "種類は、名前・機種名・開いているポートなどからの推定です。PC名は NetBIOS、機種は UPnP・mDNS・SNMP（public）・WS-Discovery の答えも使って調べます。"
+    $lblScanNote.ForeColor = $clrNote
+    $lblScanNote.Location = New-Object System.Drawing.Point(12, 466)
+    $lblScanNote.Size = New-Object System.Drawing.Size(852, 30)
+    $pgScan.Controls.Add($lblScanNote)
+
+    # ===== タブ3：ネットワーク図（v1.17.0） =====
+    $btnMapDraw = New-Btn "図を作り直す" 12 12 130; $btnMapDraw.Enabled = $false; $pgMap.Controls.Add($btnMapDraw)
+    $btnMapSave = New-Btn "画像で保存" 148 12 120; $btnMapSave.Enabled = $false; $pgMap.Controls.Add($btnMapSave)
+    $btnMapCopy = New-Btn "画像をコピー" 274 12 120; $btnMapCopy.Enabled = $false; $pgMap.Controls.Add($btnMapCopy)
+    $lblMap = New-Object System.Windows.Forms.Label
+    $lblMap.ForeColor = $clrNote
+    $lblMap.Location = New-Object System.Drawing.Point(404, 12)
+    $lblMap.Size = New-Object System.Drawing.Size(460, 34)
+    $lblMap.Text = "「機器スキャン」が終わると、見つかった機器から幹線図（インターネット → ルーター → スイッチ → 各機器）を自動で描きます。"
+    $pgMap.Controls.Add($lblMap)
+    $pnlMap = New-Object System.Windows.Forms.Panel
+    $pnlMap.Location = New-Object System.Drawing.Point(12, 50)
+    $pnlMap.Size = New-Object System.Drawing.Size(852, 410)
+    $pnlMap.AutoScroll = $true
+    $pnlMap.BorderStyle = "FixedSingle"
+    $pnlMap.BackColor = [System.Drawing.Color]::White
+    $pgMap.Controls.Add($pnlMap)
+    $picMap = New-Object System.Windows.Forms.PictureBox
+    $picMap.Location = New-Object System.Drawing.Point(0, 0)
+    $picMap.SizeMode = "AutoSize"
+    $pnlMap.Controls.Add($picMap)
+    $lblMapNote = New-Object System.Windows.Forms.Label
+    $lblMapNote.ForeColor = $clrNote
+    $lblMapNote.Location = New-Object System.Drawing.Point(12, 466)
+    $lblMapNote.Size = New-Object System.Drawing.Size(852, 30)
+    $lblMapNote.Text = "どの機器がどのスイッチにつながっているか（配線）は、ネットワークからは分かりません。図は種類ごとの推定の形です。PC管理の台帳から作る幹線図は、レイアウト図の上で手直しできます。"
+    $pgMap.Controls.Add($lblMapNote)
 
     $btnCloseNet = New-Btn "閉じる" 792 602 100
     $f.Controls.Add($btnCloseNet)
@@ -4847,184 +5294,435 @@ function Show-NetworkToolForm {
     $btnPingStop.Add_Click({ Stop-PingRun })
     $txtPing.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Enter' -and $btnPing.Enabled) { $e.SuppressKeyPress = $true; Start-PingRun $txtPing.Text } })
 
-    # ===== 機器スキャンの中身 =====
-    $script:NetScanPorts = @(80, 443, 8080, 445, 3389, 9100, 515, 631, 5000, 5001, 22, 23)
+    # ===== 機器スキャンの中身（v1.17.0：見つけた機器からすぐ次を調べる流れ作業にして速くした） =====
+    #   ping・mDNS・UPnP・WS-Discovery を同時に始め、見つかった機器ごとに、名前（DNS・NetBIOS）・SNMP・ポート・
+    #   管理画面のタイトルを、待たずに続けて調べる。全部が終わったら一覧を並べ直して、図を描く
+    $script:NetScanPorts = @(80, 443, 8080, 8443, 445, 3389, 9100, 515, 631, 5000, 5001, 548, 554, 37777, 22, 23)
+    function Add-NetTimer([int]$Ms, [scriptblock]$Do) { [void]$NS.Timers.Add(@{ At = (Get-Date).AddMilliseconds($Ms); Do = $Do }) }
+    function Test-ShowDevice($D) {
+        switch ($cmbFilter.SelectedIndex) {
+            1 { return -not ([string]$D.Kind -match 'PC|Mac|スマホ|テレビ') }
+            2 { return ([string]$D.Kind -match 'PC|Mac') }
+        }
+        return $true
+    }
+    function Get-KindColor([string]$Kind) {
+        switch -Regex ($Kind) {
+            'UTM' { return [System.Drawing.Color]::FromArgb(179, 38, 30) }
+            'ルーター' { return [System.Drawing.Color]::FromArgb(30, 110, 200) }
+            'スイッチ' { return [System.Drawing.Color]::FromArgb(15, 118, 110) }
+            'アクセスポイント' { return [System.Drawing.Color]::FromArgb(200, 110, 0) }
+            'NAS' { return [System.Drawing.Color]::FromArgb(107, 78, 155) }
+            'サーバー' { return [System.Drawing.Color]::FromArgb(61, 72, 84) }
+            'プリンター' { return [System.Drawing.Color]::FromArgb(0, 120, 110) }
+            'カメラ' { return [System.Drawing.Color]::FromArgb(138, 59, 111) }
+            'このPC|確認中' { return $clrNote }
+        }
+        return [System.Drawing.Color]::Black
+    }
     function Update-ScanRow($D) {
+        if ($NS.Net) { $D.Kind = Get-NetDeviceKind $D $NS.Net.Gateway $NS.Net.IP }
         $it = $D.Item
         $it.SubItems[0].Text = [string]$D.Kind
-        $it.SubItems[2].Text = [string]$D.Host
-        $info = @(@([string]$D.Title, [string]$D.Server) | Where-Object { $_ }) -join ' / '
-        $it.SubItems[3].Text = $info
+        $it.SubItems[2].Text = Get-NetDeviceName $D
+        $it.SubItems[3].Text = Get-NetDeviceModel $D
         $it.SubItems[4].Text = [string]$D.Mac
         $it.SubItems[5].Text = (@($D.Ports | Sort-Object) -join ',')
         $it.SubItems[6].Text = if ($null -ne $D.Ms) { "$($D.Ms)ms" } else { "-" }
+        $it.ForeColor = Get-KindColor ([string]$D.Kind)
+    }
+    function Get-SortedDevices {
+        $col = [int]$NS.SortCol
+        $list = @($NS.Devices.Values)
+        $sorted = switch ($col) {
+            0 { $list | Sort-Object @{ Expression = { Get-NetKindRank ([string]$_.Kind) } }, @{ Expression = { $_.Num } } }
+            1 { $list | Sort-Object { $_.Num } }
+            default { $list | Sort-Object @{ Expression = { $_.Item.SubItems[$col].Text } }, @{ Expression = { $_.Num } } }
+        }
+        $sorted = @($sorted)
+        if ($NS.SortDesc) { [array]::Reverse($sorted) }
+        return $sorted
+    }
+    function Update-ScanList {
+        $sel = if ($lvScan.SelectedItems.Count) { $lvScan.SelectedItems[0].SubItems[1].Text } else { '' }
+        $lvScan.BeginUpdate()
+        $lvScan.Items.Clear()
+        foreach ($d in (Get-SortedDevices)) {
+            Update-ScanRow $d
+            if (Test-ShowDevice $d) { [void]$lvScan.Items.Add($d.Item); if ($sel -and $d.IP -eq $sel) { $d.Item.Selected = $true } }
+        }
+        $lvScan.EndUpdate()
     }
     function Add-ScanDevice([string]$Ip, $Ms, [string]$Mac) {
         if ($NS.Devices.ContainsKey($Ip)) {
             $d = $NS.Devices[$Ip]
-            if ($Mac -and -not $d.Mac) { $d.Mac = $Mac }
+            if ($Mac -and -not $d.Mac) { $d.Mac = $Mac; if (-not $d.Vendor) { $d.Vendor = Get-OuiVendor $Mac } }
             if ($null -ne $Ms -and $null -eq $d.Ms) { $d.Ms = $Ms }
             Update-ScanRow $d
             return $d
         }
+        $num = ConvertTo-IpNumber $Ip
+        if (($num -lt $NS.Lo -or $num -gt $NS.Hi) -and $Ip -ne $NS.Net.Gateway) { return $null }   # よそのネットワークの答えは載せない
         $it = New-Object System.Windows.Forms.ListViewItem("確認中…")
         for ($i = 1; $i -le 6; $i++) { [void]$it.SubItems.Add("") }
         $it.SubItems[1].Text = $Ip
-        [void]$lvScan.Items.Add($it)
-        $d = @{ IP = $Ip; Num = (ConvertTo-IpNumber $Ip); Ms = $Ms; Mac = $Mac; Host = ''; Title = ''; Server = ''; Ports = New-Object System.Collections.ArrayList; Kind = '確認中…'; Item = $it }
+        $d = @{
+            IP = $Ip; Num = $num; Ms = $Ms; Mac = $Mac; Vendor = (Get-OuiVendor $Mac); Host = ''; Title = ''; Server = ''; Model = ''
+            NbName = ''; NbGroup = ''; MdnsName = ''; Mdns = ''; Snmp = ''; SnmpName = ''; UpnpName = ''; UpnpType = ''; Wsd = ''
+            Ports = New-Object System.Collections.ArrayList; Kind = '確認中…'; Item = $it; Probed = $false; Http = $false; Upnp = $false
+        }
+        $it.Tag = $Ip
         $NS.Devices[$Ip] = $d
         Update-ScanRow $d
-        $lblScan.Text = "見つかった機器：{0} 台" -f $NS.Devices.Count
+        [void]$lvScan.Items.Add($it)
+        Set-ScanProgress
+        Start-DeviceProbe $d
         return $d
     }
-    function Set-ScanProgress([string]$Text) {
-        $lblScan.Text = $Text
-        if ($NS.Total -gt 0) { $pbScan.Value = [int][math]::Min(100, [math]::Floor($NS.Done * 100 / $NS.Total)) }
+    function Set-ScanProgress([string]$Phase = '') {
+        if ($Phase) { $NS.PhaseText = $Phase }
+        $lblScan.Text = "{0}（見つかった機器 {1} 台）" -f $NS.PhaseText, $NS.Devices.Count
     }
-    function Add-ProgressJob($J) {
-        $inner = $J.Done
-        $J.Inner = $inner
-        $J.Done = { param($j) $NS.Done = $NS.Done + 1; & $j.Inner $j; if ($NS.Total -gt 0) { $pbScan.Value = [int][math]::Min(100, [math]::Floor($NS.Done * 100 / $NS.Total)) } }
-        Add-NetJob $J
-    }
-    function Finish-Scan([bool]$Stopped) {
-        $n = $NS.Net
-        $devs = @($NS.Devices.Values | Sort-Object { $_.Num })
-        foreach ($d in $devs) { $d.Kind = Get-NetDeviceKind $d $n.Gateway $n.IP }
-        $lvScan.BeginUpdate()
-        $lvScan.Items.Clear()
-        foreach ($d in $devs) {
-            [void]$lvScan.Items.Add($d.Item)
-            Update-ScanRow $d
-            $d.Item.ForeColor = switch -Regex ($d.Kind) {
-                'ルーター|UTM' { [System.Drawing.Color]::FromArgb(30, 110, 200) }
-                'NAS' { [System.Drawing.Color]::FromArgb(120, 60, 170) }
-                'プリンター' { [System.Drawing.Color]::FromArgb(0, 120, 110) }
-                'アクセスポイント' { [System.Drawing.Color]::FromArgb(200, 110, 0) }
-                'このPC' { $clrNote }
-                default { [System.Drawing.Color]::Black }
+    # 1台ぶんの調べもの（名前・ポート・NetBIOS・SNMP）を、見つけたらすぐ始める
+    function Start-DeviceProbe($D) {
+        if ($D.Probed -or $NS.Stop) { return }
+        $D.Probed = $true
+        Add-NetJob @{
+            Timeout = 3000; Dev = $D
+            Start = { param($j) [System.Net.Dns]::GetHostEntryAsync([string]$j.Dev.IP) }
+            Done = {
+                param($j)
+                $r = Get-TaskResult $j
+                if ($r -and $r.HostName -and $r.HostName -ne $j.Dev.IP) { $j.Dev.Host = [string]$r.HostName; Update-ScanRow $j.Dev }
             }
         }
-        $lvScan.EndUpdate()
-        $groups = @($devs | Group-Object Kind | Sort-Object Count -Descending | ForEach-Object { "{0} {1}" -f $_.Name, $_.Count })
-        $lblScan.Text = ("{0}：{1} 台" -f $(if ($Stopped) { "途中まで" } else { "完了" }), $devs.Count)
-        $pbScan.Value = 100
-        if ($groups.Count) { $lblScanNote.Text = "見つかった機器（" + ($groups -join "・") + "）。行をダブルクリックすると、その機器の管理画面（Web）を開きます。種類は推定です。" }
+        if ($D.IP -eq $NS.Net.IP) { return }
+        $ep = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse($D.IP)), 137
+        try { if ($NS.Udp.nb) { [void]$NS.Udp.nb.Send($NS.NbPacket, $NS.NbPacket.Length, $ep) } } catch {}
+        $ep = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse($D.IP)), 161
+        try { if ($NS.Udp.snmp) { [void]$NS.Udp.snmp.Send($NS.SnmpPacket, $NS.SnmpPacket.Length, $ep) } } catch {}
+        foreach ($port in $script:NetScanPorts) {
+            $pj = New-PortJob $D.IP $port {
+                param($j)
+                $ok = (-not $j.TimedOut) -and $j.Task -and ([string]$j.Task.Status -eq 'RanToCompletion')
+                if (-not $ok) { return }
+                [void]$j.Dev.Ports.Add([int]$j.Port)
+                if (($j.Port -eq 80 -or $j.Port -eq 8080) -and -not $j.Dev.Http) {
+                    $j.Dev.Http = $true
+                    Start-HttpTitle $j.Dev ("http://{0}{1}/" -f $j.Dev.IP, $(if ($j.Port -eq 8080) { ':8080' } else { '' }))
+                }
+                Update-ScanRow $j.Dev
+            }
+            $pj.Timeout = 800
+            $pj.Dev = $D
+            Add-NetJob $pj
+        }
+    }
+    # 管理画面（Web）のタイトルと Server ヘッダーを読む（認証が要る機器は realm を読む。機種名が入っていることが多い）
+    function Start-HttpTitle($D, [string]$Url) {
+        $hj = New-HttpJob $Url 3500 {
+            param($j)
+            $d = $j.Dev
+            $b = Get-TaskResult $j
+            try {
+                if ($b) {
+                    try { if (-not $d.Server) { $d.Server = [string]$j.Obj.ResponseHeaders['Server'] } } catch {}
+                    $ct = ''; try { $ct = [string]$j.Obj.ResponseHeaders['Content-Type'] } catch {}
+                    $html = ConvertFrom-HtmlBytes $b $ct
+                    if ($html -match '(?is)<title[^>]*>(.*?)</title>') { $d.Title = ([System.Net.WebUtility]::HtmlDecode($Matches[1]) -replace '\s+', ' ').Trim() }
+                } elseif ($j.Task -and $j.Task.Exception) {
+                    $ex = $j.Task.Exception.GetBaseException()
+                    if ($ex -is [System.Net.WebException] -and $ex.Response) {
+                        if (-not $d.Server) { $d.Server = [string]$ex.Response.Headers['Server'] }
+                        $wa = [string]$ex.Response.Headers['WWW-Authenticate']
+                        if ($wa -match 'realm="([^"]+)"') { $d.Title = $Matches[1] }
+                    }
+                }
+                if ($d.Title.Length -gt 80) { $d.Title = $d.Title.Substring(0, 80) }
+            } catch {}
+            Update-ScanRow $d
+        }
+        $hj.Dev = $D
+        Add-NetJob $hj
+    }
+    # UPnP の機器の説明（XML）から、名前・メーカー・機種・種類を読む
+    function Start-UpnpDescription($D, [string]$Url) {
+        $hj = New-HttpJob $Url 3500 {
+            param($j)
+            $b = Get-TaskResult $j
+            if (-not $b) { return }
+            $d = $j.Dev
+            try {
+                $x = [System.Text.Encoding]::UTF8.GetString($b)
+                $get = { param($tag) if ($x -match "(?s)<$tag>(.*?)</$tag>") { ([System.Net.WebUtility]::HtmlDecode($Matches[1]) -replace '\s+', ' ').Trim() } else { '' } }
+                $fn = & $get 'friendlyName'; $mf = & $get 'manufacturer'; $mn = & $get 'modelName'; $mnum = & $get 'modelNumber'; $dt = & $get 'deviceType'
+                if ($fn) { $d.UpnpName = $fn }
+                if ($mf -and -not $d.Vendor) { $d.Vendor = $mf }
+                $m = (@($mn, $mnum) | Where-Object { $_ } | Select-Object -Unique) -join ' '
+                if ($m -and -not $d.Model) { $d.Model = $m }
+                if ($dt -match 'device:([^:]+)') { $d.UpnpType = $Matches[1] }
+            } catch {}
+            Update-ScanRow $d
+        }
+        $hj.Dev = $D
+        Add-NetJob $hj
+    }
+    # ----- UDP の問い合わせ（答えを待つ受け口） -----
+    function Open-ScanUdp([bool]$Multicast) {
+        try {
+            $u = New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse($NS.Net.IP)), 0)
+            if ($Multicast) {
+                # 選んだネットワークの口から送る（有線と Wi-Fi の両方があるPCで、違う口に出ないように）
+                $ipb = [System.Net.IPAddress]::Parse($NS.Net.IP).GetAddressBytes()
+                $u.Client.SetSocketOption([System.Net.Sockets.SocketOptionLevel]::IP, [System.Net.Sockets.SocketOptionName]::MulticastInterface, [System.BitConverter]::ToInt32($ipb, 0))
+                $u.Client.SetSocketOption([System.Net.Sockets.SocketOptionLevel]::IP, [System.Net.Sockets.SocketOptionName]::MulticastTimeToLive, 1)
+            }
+            return $u
+        } catch { return $null }
+    }
+    function Start-UdpListener($Udp, [scriptblock]$OnPacket) {
+        if (-not $Udp) { return }
+        Add-NetJob @{
+            Udp = $Udp; OnPacket = $OnPacket; Timeout = 120000
+            Start = { param($j) $j.Udp.ReceiveAsync() }
+            Abort = { param($j) try { $j.Udp.Close() } catch {} }
+            Done = {
+                param($j)
+                $r = Get-TaskResult $j
+                if (-not $r) { return }      # 閉じた（時間切れ・止めた）
+                try { & $j.OnPacket ($r.RemoteEndPoint.Address.ToString()) $r.Buffer } catch {}
+                # 届いている残りの答えは、ここでまとめて読む（1つずつ待つと遅い）
+                try {
+                    $n = 0
+                    while ($j.Udp.Available -gt 0 -and $n -lt 200) {
+                        $from = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
+                        $buf = $j.Udp.Receive([ref]$from)
+                        try { & $j.OnPacket ($from.Address.ToString()) $buf } catch {}
+                        $n++
+                    }
+                } catch { return }
+                Start-UdpListener $j.Udp $j.OnPacket
+            }
+        }
+    }
+    function Close-ScanSockets {
+        foreach ($k in @($NS.Udp.Keys)) { try { $NS.Udp[$k].Close() } catch {} }
+        $NS.Udp = @{}
+    }
+    $onNb = {
+        param($ip, $buf)
+        $r = Read-NbStatReply $buf
+        if (-not $r) { return }
+        $d = Add-ScanDevice $ip $null $r.Mac
+        if (-not $d) { return }
+        $d.NbName = $r.Name; $d.NbGroup = $r.Group
+        Update-ScanRow $d
+    }
+    $onSnmp = {
+        param($ip, $buf)
+        $d = $NS.Devices[$ip]
+        if (-not $d) { return }
+        $descr = Read-SnmpString $buf 1
+        $name = Read-SnmpString $buf 5
+        if ($descr) { if ($descr.Length -gt 160) { $descr = $descr.Substring(0, 160) }; $d.Snmp = $descr }
+        if ($name) { $d.SnmpName = $name }
+        Update-ScanRow $d
+    }
+    $onMdns = {
+        param($ip, $buf)
+        $r = Read-MdnsReply $buf
+        if (-not $r.Host -and -not $r.Services.Count -and -not $r.Model) { return }
+        $d = Add-ScanDevice $ip $null ''
+        if (-not $d) { return }
+        $nm = ([string]$r.Host -replace '\.local\.?$', '')
+        if ($nm -and -not $d.MdnsName) { $d.MdnsName = $nm }
+        elseif ($r.Instance -and -not $d.MdnsName) { $d.MdnsName = [string]$r.Instance }
+        $svc = @(@(([string]$d.Mdns) -split ' ') + @($r.Services) | Where-Object { $_ } | Select-Object -Unique)
+        $d.Mdns = $svc -join ' '
+        if ($r.Model -and -not $d.Model) { $d.Model = [string]$r.Model }
+        Update-ScanRow $d
+    }
+    $onSsdp = {
+        param($ip, $buf)
+        $t = [System.Text.Encoding]::ASCII.GetString($buf)
+        $d = Add-ScanDevice $ip $null ''
+        if (-not $d) { return }
+        if ($t -match '(?im)^SERVER:\s*(.+?)\s*$' -and -not $d.Server) { $d.Server = $Matches[1] }
+        if ($t -match '(?im)^LOCATION:\s*(http://[^\s]+)\s*$' -and -not $d.Upnp) {
+            $loc = $Matches[1]
+            try { $u = [uri]$loc; if ($u.Host -eq $ip) { $d.Upnp = $true; Start-UpnpDescription $d $loc } } catch {}
+        }
+        Update-ScanRow $d
+    }
+    $onWsd = {
+        param($ip, $buf)
+        $r = Read-WsdReply ([System.Text.Encoding]::UTF8.GetString($buf))
+        if (-not $r.Types) { return }
+        $d = Add-ScanDevice $ip $null ''
+        if (-not $d) { return }
+        $d.Wsd = if ($r.Kind) { $r.Kind } else { $r.Types }
+        if ($r.Name -and -not $d.UpnpName) { $d.UpnpName = $r.Name }
+        if ($r.Model -and -not $d.Model) { $d.Model = $r.Model }
+        Update-ScanRow $d
+    }
+
+    function Finish-Scan([bool]$Stopped) {
+        $NS.Timers.Clear()
+        Close-ScanSockets
+        Update-ScanList
+        $devs = @($NS.Devices.Values)
+        $groups = @($devs | Where-Object { $_.Kind -ne 'このPC' } | Group-Object { ([string]$_.Kind -replace '（.*?）', '') } |
+            Sort-Object @{ Expression = { Get-NetKindRank $_.Name } } | ForEach-Object { "{0} {1}" -f $_.Name, $_.Count })
+        $sec = [math]::Round(((Get-Date) - $NS.StartedAt).TotalSeconds)
+        $lblScan.Text = ("{0}：{1} 台（{2}秒）" -f $(if ($Stopped) { "途中まで" } else { "完了" }), $devs.Count, $sec)
+        $pbScan.Style = "Continuous"; $pbScan.Value = 100
+        if ($groups.Count) { $lblScanNote.Text = "見つかった機器：" + ($groups -join "・") + "。列の見出しを押すと並べ替えます。種類は推定です。" }
         $btnScan.Enabled = $true; $btnScanStop.Enabled = $false
-        $btnCsv.Enabled = ($devs.Count -gt 0); $btnCopyScan.Enabled = ($devs.Count -gt 0)
-        $btnSendScan.Enabled = ($devs.Count -gt 0)
+        $has = ($devs.Count -gt 0)
+        $btnCsv.Enabled = $has; $btnCopyScan.Enabled = $has; $btnSendScan.Enabled = $has; $btnMapDraw.Enabled = $has
         $NS.Busy = ''
         $NS.Sent = $false
+        if ($has) { Update-NetMap }
         # 途中で止めたときは送らない（足りない一覧で「前回見つからない」が増えないように）
-        if (-not $Stopped -and $chkAutoSend.Checked -and $devs.Count -gt 0) { $NS.SendSoon = $true }
+        if (-not $Stopped -and $chkAutoSend.Checked -and $has) { $NS.SendSoon = $true }
     }
-    function Start-ScanStep3 {
-        # 管理画面（Web）のタイトルと Server ヘッダーを読む
-        $NS.Done = 0; $NS.Total = 0
-        foreach ($d in @($NS.Devices.Values)) {
-            $url = $null
-            if ($d.Ports -contains 80) { $url = "http://$($d.IP)/" } elseif ($d.Ports -contains 8080) { $url = "http://$($d.IP):8080/" }
-            if (-not $url) { continue }
-            $NS.Total = $NS.Total + 1
-            $hj = New-HttpJob $url 5000 {
-                param($j)
-                $d = $j.Dev
-                $b = Get-TaskResult $j
-                try {
-                    if ($b) {
-                        try { $d.Server = [string]$j.Obj.ResponseHeaders['Server'] } catch {}
-                        $ct = ''; try { $ct = [string]$j.Obj.ResponseHeaders['Content-Type'] } catch {}
-                        $html = ConvertFrom-HtmlBytes $b $ct
-                        if ($html -match '(?is)<title[^>]*>(.*?)</title>') { $d.Title = ([System.Net.WebUtility]::HtmlDecode($Matches[1]) -replace '\s+', ' ').Trim() }
-                    } elseif ($j.Task -and $j.Task.Exception) {
-                        # 認証が要る機器（401）は、realm（機種名が入ることが多い）と Server を読む
-                        $ex = $j.Task.Exception.GetBaseException()
-                        if ($ex -is [System.Net.WebException] -and $ex.Response) {
-                            $d.Server = [string]$ex.Response.Headers['Server']
-                            $wa = [string]$ex.Response.Headers['WWW-Authenticate']
-                            if ($wa -match 'realm="([^"]+)"') { $d.Title = $Matches[1] }
-                        }
-                    }
-                    if ($d.Title.Length -gt 80) { $d.Title = $d.Title.Substring(0, 80) }
-                } catch {}
-                Update-ScanRow $d
-            }
-            $hj.Dev = $d
-            Add-ProgressJob $hj
-        }
-        Set-ScanProgress "管理画面を確認しています…"
-        $NS.AfterIdle = { Finish-Scan $false }
-    }
-    function Start-ScanStep2 {
+    # ping が全部終わったら：通信の記録（ARP）から、ping に答えない機器も拾う
+    function Start-ScanArp {
         $n = $NS.Net
-        # pingに答えない機器（Windows のファイアウォールなど）も、通信の記録（ARP）から拾う
         Set-ScanProgress "通信の記録（ARP）を確認しています…"
-        [System.Windows.Forms.Application]::DoEvents()
-        $lo = 0; $hi = 0
-        $targets = Get-ScanTargets $n
-        if ($targets.Count) { $lo = ConvertTo-IpNumber $targets[0]; $hi = ConvertTo-IpNumber $targets[$targets.Count - 1] }
         try {
             $nb = Get-NetNeighbor -AddressFamily IPv4 -ErrorAction Stop | Where-Object {
                 $_.LinkLayerAddress -and $_.LinkLayerAddress -notmatch '^(00-00-00-00-00-00|FF-FF-FF-FF-FF-FF|01-00-5E)' -and [string]$_.State -ne 'Unreachable'
             }
-            foreach ($e in $nb) {
-                $num = ConvertTo-IpNumber ([string]$e.IPAddress)
-                if ($num -lt $lo -or $num -gt $hi) { continue }
-                [void](Add-ScanDevice ([string]$e.IPAddress) $null ([string]$e.LinkLayerAddress))
-            }
+            foreach ($e in $nb) { [void](Add-ScanDevice ([string]$e.IPAddress) $null ([string]$e.LinkLayerAddress)) }
         } catch {}
         if ($n.Gateway -and -not $NS.Devices.ContainsKey($n.Gateway)) { [void](Add-ScanDevice $n.Gateway $null '') }
-        if (-not $NS.Devices.ContainsKey($n.IP)) { [void](Add-ScanDevice $n.IP 0 $n.Mac) }
-
-        # 名前（逆引き）と、開いているポート
-        $NS.Done = 0; $NS.Total = 0
-        foreach ($d in @($NS.Devices.Values)) {
-            $NS.Total = $NS.Total + 1
-            $dj = @{
-                Timeout = 4000; Dev = $d
-                Start = { param($j) [System.Net.Dns]::GetHostEntryAsync([string]$j.Dev.IP) }
-                Done = {
-                    param($j)
-                    $r = Get-TaskResult $j
-                    if ($r -and $r.HostName -and $r.HostName -ne $j.Dev.IP) { $j.Dev.Host = [string]$r.HostName; Update-ScanRow $j.Dev }
-                }
-            }
-            Add-ProgressJob $dj
-            if ($d.IP -eq $n.IP) { continue }
-            foreach ($port in $script:NetScanPorts) {
-                $NS.Total = $NS.Total + 1
-                $pj = New-PortJob $d.IP $port {
-                    param($j)
-                    $ok = (-not $j.TimedOut) -and $j.Task -and ([string]$j.Task.Status -eq 'RanToCompletion')
-                    if ($ok) { [void]$j.Dev.Ports.Add([int]$j.Port); Update-ScanRow $j.Dev }
-                }
-                $pj.Dev = $d
-                Add-ProgressJob $pj
-            }
-        }
-        Set-ScanProgress "名前と開いているポートを確認しています…"
-        $NS.AfterIdle = { Start-ScanStep3 }
+        Set-ScanProgress "名前・機種・ポートを確認しています…"
+        # 遅れて届く答え（NetBIOS・SNMP・mDNS など）を少し待ってから受け口を閉じ、残りの仕事が終わったら完了
+        Add-NetTimer 2500 { Close-ScanSockets; $NS.AfterIdle = { Finish-Scan $false } }
     }
     function Start-NetScan {
         if ($NS.Busy -or -not $NS.Net) { return }
-        $NS.Busy = 'scan'; $NS.Stop = $false
-        $btnScan.Enabled = $false; $btnScanStop.Enabled = $true; $btnCsv.Enabled = $false; $btnCopyScan.Enabled = $false; $btnSendScan.Enabled = $false
+        $n = $NS.Net
+        $NS.Busy = 'scan'; $NS.Stop = $false; $NS.StartedAt = Get-Date; $NS.Timers.Clear(); $NS.AfterIdle = $null
+        $btnScan.Enabled = $false; $btnScanStop.Enabled = $true
+        foreach ($b in @($btnCsv, $btnCopyScan, $btnSendScan, $btnPingSel, $btnWebSel, $btnMapDraw)) { $b.Enabled = $false }
         $lblSend.Text = ""; $lblSend.ForeColor = $clrNote
         $lvScan.Items.Clear(); $NS.Devices = @{}
-        $targets = Get-ScanTargets $NS.Net
-        $NS.Done = 0; $NS.Total = $targets.Count; $pbScan.Value = 0
-        Set-ScanProgress ("{0} 台ぶんの住所に ping を送っています…" -f $targets.Count)
+        $pbScan.Style = "Marquee"; $pbScan.MarqueeAnimationSpeed = 30
+        $targets = Get-ScanTargets $n
+        if ($targets.Count -eq 0) { $NS.Busy = ''; $btnScan.Enabled = $true; $btnScanStop.Enabled = $false; $pbScan.Style = "Continuous"; $lblScan.Text = "このネットワークは小さすぎて調べられません"; return }
+        $NS.Lo = ConvertTo-IpNumber $targets[0]; $NS.Hi = ConvertTo-IpNumber $targets[$targets.Count - 1]
+        $me = ConvertTo-IpNumber $n.IP
+        if ($me -lt $NS.Lo) { $NS.Lo = $me }; if ($me -gt $NS.Hi) { $NS.Hi = $me }
+        Set-ScanProgress "機器を探しています…"
+        [void](Add-ScanDevice $n.IP 0 $n.Mac)
+
+        # 問い合わせの受け口を開き、mDNS・UPnP・WS-Discovery はネットワーク全体へ一度に聞く
+        $NS.Udp = @{ nb = (Open-ScanUdp $false); snmp = (Open-ScanUdp $false); mdns = (Open-ScanUdp $true); ssdp = (Open-ScanUdp $true); wsd = (Open-ScanUdp $true) }
+        Start-UdpListener $NS.Udp.nb $onNb
+        Start-UdpListener $NS.Udp.snmp $onSnmp
+        Start-UdpListener $NS.Udp.mdns $onMdns
+        Start-UdpListener $NS.Udp.ssdp $onSsdp
+        Start-UdpListener $NS.Udp.wsd $onWsd
+        $sendMulti = {
+            $q = New-MdnsQuery
+            try { [void]$NS.Udp.mdns.Send($q, $q.Length, (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse('224.0.0.251')), 5353)) } catch {}
+            $q = New-SsdpSearch
+            try { [void]$NS.Udp.ssdp.Send($q, $q.Length, (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse('239.255.255.250')), 1900)) } catch {}
+        }
+        & $sendMulti
+        $q = New-WsdProbe
+        try { [void]$NS.Udp.wsd.Send($q, $q.Length, (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Parse('239.255.255.250')), 3702)) } catch {}
+        Add-NetTimer 1200 $sendMulti      # UDP は落ちることがあるので、もう一度だけ聞く
+
+        # ping（見つかった機器から、すぐ名前・ポートを調べ始める）
+        $NS.PingLeft = $targets.Count
         foreach ($ip in $targets) {
-            Add-ProgressJob (New-PingJob $ip 1000 {
+            Add-NetJob (New-PingJob $ip 900 {
                 param($j)
                 $r = Get-TaskResult $j
                 if ($r -and [string]$r.Status -eq 'Success') { [void](Add-ScanDevice $j.Ip ([int]$r.RoundtripTime) '') }
+                $NS.PingLeft = $NS.PingLeft - 1
+                if ($NS.PingLeft -eq 0 -and -not $NS.Stop) { Add-NetTimer 0 { Start-ScanArp } }
             })
         }
-        $NS.AfterIdle = { Start-ScanStep2 }
+    }
+    function Stop-NetScan {
+        $NS.Stop = $true
+        $NS.Timers.Clear()
+        Stop-NetJobs
+        Close-ScanSockets
+        $NS.AfterIdle = $null
+        Finish-Scan $true
+    }
+    # 選んだ機器の詳しい情報（なぜその種類と判定したかも出す）
+    function Show-ScanDetail {
+        if ($lvScan.SelectedItems.Count -eq 0) { $btnPingSel.Enabled = $false; $btnWebSel.Enabled = $false; return }
+        $d = $NS.Devices[[string]$lvScan.SelectedItems[0].Tag]
+        if (-not $d) { return }
+        $btnPingSel.Enabled = $true
+        $btnWebSel.Enabled = [bool](Get-DeviceWebUrl $d)
+        $lines = New-Object System.Collections.ArrayList
+        [void]$lines.Add(("{0}　{1}　MAC {2}{3}" -f $d.Kind, $d.IP, $(if ($d.Mac) { $d.Mac } else { '不明' }), $(if ($d.Vendor) { "（$($d.Vendor)）" } else { '' })))
+        $names = @()
+        if ($d.NbName) { $names += ("PC名 {0}{1}" -f $d.NbName, $(if ($d.NbGroup) { "（ワークグループ $($d.NbGroup)）" } else { '' })) }
+        if ($d.Host) { $names += "DNS $($d.Host)" }
+        if ($d.MdnsName) { $names += "mDNS $($d.MdnsName)" }
+        if ($d.UpnpName) { $names += "機器の名前 $($d.UpnpName)" }
+        if ($d.SnmpName) { $names += "SNMP名 $($d.SnmpName)" }
+        if ($names.Count) { [void]$lines.Add("名前：" + ($names -join ' / ')) }
+        $info = @()
+        if ($d.Model) { $info += "機種 $($d.Model)" }
+        if ($d.Snmp) { $info += "SNMP「$($d.Snmp)」" }
+        if ($d.Title) { $info += "管理画面「$($d.Title)」" }
+        if ($d.Server) { $info += "Server $($d.Server)" }
+        if ($d.UpnpType) { $info += "UPnP $($d.UpnpType)" }
+        if ($d.Mdns) { $info += "mDNS $($d.Mdns)" }
+        if ($d.Wsd) { $info += "WS-Discovery $($d.Wsd)" }
+        if ($info.Count) { [void]$lines.Add("手がかり：" + ($info -join ' / ')) }
+        [void]$lines.Add(("ポート：{0}　応答：{1}" -f $(if ($d.Ports.Count) { (@($d.Ports | Sort-Object) -join ',') } else { 'なし' }), $(if ($null -ne $d.Ms) { "$($d.Ms)ms" } else { 'ping に答えない' })))
+        $txtDetail.Text = $lines -join "`r`n"
+    }
+    function Get-DeviceWebUrl($D) {
+        if ($D.Ports -contains 80) { return "http://$($D.IP)/" }
+        if ($D.Ports -contains 443) { return "https://$($D.IP)/" }
+        if ($D.Ports -contains 8080) { return "http://$($D.IP):8080/" }
+        if ($D.Ports -contains 8443) { return "https://$($D.IP):8443/" }
+        if ($D.Ports -contains 5000) { return "http://$($D.IP):5000/" }
+        return ''
+    }
+
+    # ===== ネットワーク図を描く =====
+    function Update-NetMap {
+        $model = Get-NetMapModel @($NS.Devices.Values) $NS.Net
+        if ($NS.MapBmp) { try { $picMap.Image = $null; $NS.MapBmp.Dispose() } catch {} }
+        $NS.MapBmp = Draw-NetMapImage $model
+        $picMap.Image = $NS.MapBmp
+        $btnMapSave.Enabled = $true; $btnMapCopy.Enabled = $true; $btnMapDraw.Enabled = $true
+        $lblMap.Text = "見つかった機器 {0} 台から描きました（{1}）。" -f ($NS.Devices.Count - 1), (Get-Date -Format 'HH:mm')
     }
     $btnScan.Add_Click({ Start-NetScan })
-    $btnScanStop.Add_Click({ Stop-NetJobs; Finish-Scan $true })
+    $btnScanStop.Add_Click({ Stop-NetScan })
+    $cmbFilter.Add_SelectedIndexChanged({ if (-not $NS.Busy) { Update-ScanList } })
+    $lvScan.Add_ColumnClick({
+        param($sender, $e)
+        if ($NS.Busy) { return }
+        if ($NS.SortCol -eq $e.Column) { $NS.SortDesc = -not $NS.SortDesc } else { $NS.SortCol = $e.Column; $NS.SortDesc = $false }
+        Update-ScanList
+    })
+    $lvScan.Add_SelectedIndexChanged({ Show-ScanDetail })
+    $btnMapDraw.Add_Click({ Update-NetMap })
+    $btnMapSave.Add_Click({
+        if (-not $NS.MapBmp) { return }
+        $dlg = New-Object System.Windows.Forms.SaveFileDialog
+        $dlg.Filter = "PNG 画像 (*.png)|*.png"
+        $dlg.FileName = "network_map_{0}_{1}.png" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmm')
+        try { $dlg.InitialDirectory = $script:LogDir } catch {}
+        if ($dlg.ShowDialog($f) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+        try { $NS.MapBmp.Save($dlg.FileName, [System.Drawing.Imaging.ImageFormat]::Png) } catch { [System.Windows.Forms.MessageBox]::Show($f, "保存できませんでした：" + $_.Exception.Message) | Out-Null }
+    })
+    $btnMapCopy.Add_Click({ if ($NS.MapBmp) { try { [System.Windows.Forms.Clipboard]::SetImage($NS.MapBmp) } catch {} } })
     $btnTest.Add_Click({ Start-NetTest })
 
     # ----- PC管理の「ネットワーク機器台帳」へ送る（v1.16.0。PC管理 v0.163.0〜） -----
@@ -5039,8 +5737,9 @@ function Show-NetworkToolForm {
         $list = New-Object System.Collections.ArrayList
         foreach ($d in @($NS.Devices.Values | Sort-Object { $_.Num })) {
             [void]$list.Add([ordered]@{
-                ip = [string]$d.IP; mac = [string]$d.Mac; host = [string]$d.Host; kind = [string]$d.Kind
-                title = [string]$d.Title; server = [string]$d.Server; ports = (@($d.Ports | Sort-Object) -join ',')
+                ip = [string]$d.IP; mac = [string]$d.Mac; host = (Get-NetDeviceName $d); kind = [string]$d.Kind; vendor = [string]$d.Vendor
+                title = $(if ($d.Model) { [string]$d.Model } elseif ($d.Snmp) { ([string]$d.Snmp).Split("`n")[0] } else { [string]$d.Title })
+                server = [string]$d.Server; ports = (@($d.Ports | Sort-Object) -join ',')
             })
         }
         $serial = ""; try { $serial = [string](Get-SerialNumberSafe) } catch {}
@@ -5078,9 +5777,10 @@ function Show-NetworkToolForm {
     $chkAutoSend.Add_CheckedChanged({ try { Set-ConfigValues -Config $script:config -Values @{ NetScanAutoSend = $chkAutoSend.Checked } } catch {} })
 
     function Get-ScanTable {
-        $rows = @("種類`tIPアドレス`t名前`t機器の情報`tMACアドレス`t開いているポート`t応答")
-        foreach ($d in @($NS.Devices.Values | Sort-Object { $_.Num })) {
-            $rows += (@($d.Kind, $d.IP, $d.Host, (@(@([string]$d.Title, [string]$d.Server) | Where-Object { $_ }) -join ' / '), $d.Mac, (@($d.Ports | Sort-Object) -join ','), $(if ($null -ne $d.Ms) { "$($d.Ms)ms" } else { "-" })) -join "`t")
+        $rows = @("種類`tIPアドレス`t名前`tメーカー・機種`tMACアドレス`t開いているポート`t応答`tワークグループ`tSNMP`t管理画面のタイトル")
+        foreach ($d in (Get-SortedDevices)) {
+            $rows += (@($d.Kind, $d.IP, (Get-NetDeviceName $d), (Get-NetDeviceModel $d), $d.Mac, (@($d.Ports | Sort-Object) -join ','),
+                $(if ($null -ne $d.Ms) { "$($d.Ms)ms" } else { "-" }), $d.NbGroup, $d.Snmp, $d.Title) | ForEach-Object { ([string]$_) -replace "[`t`r`n]", ' ' }) -join "`t"
         }
         return $rows
     }
@@ -5104,28 +5804,37 @@ function Show-NetworkToolForm {
         if ($txtPingOut.Text) { $lines += ""; $lines += $txtPingOut.Text.TrimEnd() }
         try { [System.Windows.Forms.Clipboard]::SetText(($lines -join "`r`n")) } catch {}
     })
-    $lvScan.Add_DoubleClick({
+    $openWeb = {
         if ($lvScan.SelectedItems.Count -eq 0) { return }
-        $ip = $lvScan.SelectedItems[0].SubItems[1].Text
-        $d = $NS.Devices[$ip]
-        $url = if ($d -and $d.Ports -contains 80) { "http://$ip/" } elseif ($d -and $d.Ports -contains 443) { "https://$ip/" } elseif ($d -and $d.Ports -contains 8080) { "http://$ip`:8080/" } else { "http://$ip/" }
+        $d = $NS.Devices[[string]$lvScan.SelectedItems[0].Tag]
+        $url = if ($d) { Get-DeviceWebUrl $d } else { '' }
+        if (-not $url) { $url = "http://$([string]$lvScan.SelectedItems[0].Tag)/" }
         try { Start-Process $url } catch {}
-    })
+    }
+    $lvScan.Add_DoubleClick($openWeb)
+    $btnWebSel.Add_Click($openWeb)
     $btnPingSel.Add_Click({
         if ($lvScan.SelectedItems.Count -eq 0) { return }
         $tabs.SelectedTab = $pgTest
-        Start-PingRun $lvScan.SelectedItems[0].SubItems[1].Text
+        Start-PingRun ([string]$lvScan.SelectedItems[0].Tag)
     })
     $btnCloseNet.Add_Click({ $f.Close() })
 
     # ----- 仕事を回すタイマー（0.1秒ごと） -----
     $engine = New-Object System.Windows.Forms.Timer
-    $engine.Interval = 100
+    $engine.Interval = 50
     $engine.Add_Tick({
+        # 時間を決めた仕事（受け口を閉じる・もう一度聞く など）
+        $now = Get-Date
+        if ($NS.Timers.Count) {
+            foreach ($t in @($NS.Timers)) {
+                if ($t.At -le $now) { $NS.Timers.Remove($t); try { & $t.Do } catch {} }
+            }
+        }
         for ($i = $NS.Running.Count - 1; $i -ge 0; $i--) {
             $j = $NS.Running[$i]
             if ($j.Task.IsCompleted) { $NS.Running.RemoveAt($i); Complete-NetJob $j }
-            elseif (((Get-Date) - $j.Started).TotalMilliseconds -gt $j.Timeout) {
+            elseif (($now - $j.Started).TotalMilliseconds -gt $j.Timeout) {
                 $j.TimedOut = $true
                 $NS.Running.RemoveAt($i)
                 try { if ($j.Abort) { & $j.Abort $j } } catch {}
@@ -5133,7 +5842,7 @@ function Show-NetworkToolForm {
             }
         }
         $started = 0
-        while ($NS.Running.Count -lt $NS.Max -and $NS.Queue.Count -gt 0 -and $started -lt 60) {
+        while ($NS.Running.Count -lt $NS.Max -and $NS.Queue.Count -gt 0 -and $started -lt 150) {
             $j = $NS.Queue.Dequeue()
             $started++
             try { $j.Task = & $j.Start $j; $j.Started = Get-Date; [void]$NS.Running.Add($j) }
@@ -5150,7 +5859,10 @@ function Show-NetworkToolForm {
     $f.Add_FormClosing({
         $engine.Stop()
         if ($NS.P) { try { $NS.P.Timer.Stop() } catch {} }
+        $NS.Stop = $true
         Stop-NetJobs
+        Close-ScanSockets
+        if ($NS.MapBmp) { try { $NS.MapBmp.Dispose() } catch {} }
     })
     $f.Add_Shown({ if ($nets.Count -gt 0) { Start-NetTest } })   # 開いたらすぐネットワークテストを始める
 
