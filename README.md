@@ -15,6 +15,8 @@ Install-Module ps2exe -Scope CurrentUser
 .\build.ps1 -GasUrl "https://script.google.com/macros/s/（デプロイID）/exec"
 ```
 
+「デジタル署名されていません」で止まるとき（ネットから落としたファイルは実行を止められる）は、`build.cmd` をダブルクリックするか、コマンドプロンプトで `build.cmd -GasUrl "…"` と打つ。実行ポリシーを変えずに動き、ps1 のブロックも外す。
+
 毎回URLを打たないなら、同じフォルダーに `build.local.json`（コミットしない・`.gitignore` 済み）を置いて `.\build.ps1` だけで作れる。
 
 ```json
