@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.15.0
+# v1.16.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -135,9 +135,13 @@ param(
 #   ・【v1.15.0】「ネットワーク診断」を追加。ネットワークテスト（ルーター・DNS・インターネット・名前解決・
 #     Web・PC管理まで届くかを調べ、どこで止まっているかを一言で示す）、機器スキャン（ルーター／UTM・NAS・
 #     プリンター・アクセスポイント・PC などを一覧にし、管理画面を開ける。CSV 保存・コピー）、ping（回数指定・連続）
+#   ・【v1.16.0】機器スキャンの結果を PC管理（v0.163.0〜）の「ネットワーク機器台帳」へ送る（スキャンが終わったら
+#     自動。手動の「PC管理へ送る」ボタンも）。顧客は、このPCのシリアルからサーバーが決める。
+#     設定画面を開くとエラー（null 値の式ではメソッドを呼び出せません）になっていたのを直した
+#     （PowerShell は変数名の大文字・小文字を区別しないため、配置用の $L と部品用の $l がぶつかっていた）
 # =====================================================
 
-$script:AppVersion = "1.15.0"
+$script:AppVersion = "1.16.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -345,6 +349,7 @@ function Get-EngrowConfig {
         CreateRestorePoint = $true
         Language = "ja"
         ShortcutHotkey = "Ctrl+Alt+P"   # v1.13.0：スタートメニューのショートカットに割り当てるキー（空ならキーなし）
+        NetScanAutoSend = $true         # v1.16.0：機器スキャンが終わったら、結果を PC管理の「ネットワーク機器台帳」へ送る
     }
 
     # v1.8.2：このPCに設定がまだ無いときは、exe と同じフォルダーの config.json（USBで持ち歩く設定の見本）を読む
@@ -1478,150 +1483,155 @@ endlocal
 function Show-HelpForm {
 
     $helpText_ja = @'
-■ このツールでできること
-PCの状態を調べて送信し、そのあと簡単なメンテナンスを行います。
-「Go！」を1回押すだけで、下の順番で自動で進みます。
+■ まずはここだけ
+「Go！」を1回押すだけです。
+　PCの状態を調べる → PC管理へ送る → メンテナンス → レポート
+の順に自動で進み、終わったら画面は自動で閉じます。
+（エラーで止まったときは、閉じずにログを残します。自動で閉じるかは設定で変えられます）
 
-────────────────
-① PCの状態を調べる（毎回）
-────────────────
-・基本情報（メーカー・機種・CPU・メモリ・IPアドレスなど）
-・イベントログ（Windowsが記録したエラー）
-・ディスクの状態（使用率・健康状態・消耗度）
-・ディスクの異常（不良ブロック・読み書きエラーなど）
-・BitLocker（暗号化）の状態
-・Windows Updateの状態（設定でON/OFF）
-・プリンター、ウイルス対策ソフト、バッテリーの劣化
-・連続稼働日数、ブルースクリーンの記録、前回のメンテナンス日時
-・スタートアップアプリ（Windowsの起動時に自動で動くアプリ）の一覧
-・前回との比較（空き容量が大きく減った、エラーが増えた、
-　スタートアップにアプリが増えた、などを知らせます）
+■ 「Go！」で進む順番
+1. PCの状態を調べる（毎回）
+　　基本情報（メーカー・機種・CPU・メモリ・IP）、イベントログのエラー、
+　　ディスクの使用率と健康状態（S.M.A.R.T.）、ディスクの異常、BitLocker、
+　　Windows Update、プリンター、ウイルス対策、バッテリーの劣化、連続稼働日数、
+　　ブルースクリーンの記録、スタートアップアプリ、前回との比較
+2. PC管理へ送る
+　　メンテナンスより先に送るので、途中で止まってもデータは届きます。
+　　届かないときは3回まで送り直し、だめなら保存して次の起動で送ります。
+3. メンテナンス（設定でオンにしたものだけ）
+　　① 復元ポイントを作る（何かあっても、この時点に戻せます）
+　　② ディスククリーンアップ　③ メモリの最適化　④ デフラグ
+　　⑤ OneDrive の確認（下で説明）
+　　⑥ システム修復（DISM → SFC）… 確認なしで、いちばん最後に自動で行います。
+　　　 24時間以内に済ませていれば飛ばします。
+　　※ ディスクに異常があると、先にバックアップをすすめる確認が出ます。
+　　※ 画面を出さない自動実行では、ディスクに負担のかかる処理は飛ばします。
+4. 結果レポート（HTML）
+　　お客様にそのまま見せられる形です。「レポートを開く」で表示・印刷・PDF保存。
+　　PC管理にも送られ、機器の画面から見られます。
 
-────────────────
-② サーバーへ送る
-────────────────
-・調べた結果を、設定した送信先へ送ります。
-・メンテナンスより先に送るので、途中で止まってもデータは届きます。
-・送れなかったときは3回まで送り直します。それでもだめなときは保存しておき、
-　次に起動したときに自動で送ります。
+■ OneDrive の確認
+・だれもサインインしていない → その場で無効にします（確認は出ません）。
+・サインインして使っている → 止めずに、メッセージで知らせるだけです。
 
-────────────────
-③ メンテナンス（設定でON/OFF）
-────────────────
-・最初にシステムの復元ポイントを作ります（何かあっても、この時点に戻せます）
-　「システムの保護」が無効なPCでは、そのことを表示して作らずに進みます。
-・システム修復（SFC / DISM）
-・ディスククリーンアップ（ごみ箱・一時ファイル・更新の残りなど）
-・メモリの最適化
-・デフラグ（SSDはWindowsが自動でTrimに切り替えます）
-・OneDriveの確認
-※ディスクに異常が見つかったときは、先にバックアップをおすすめする確認が出ます。
-　バックグラウンド実行では、ディスクに負担のかかる処理は自動でスキップします。
+■ ネットワーク診断（青い「ネットワーク診断」ボタン）
+・ネットワークテスト … 開くとすぐ始まります。ルーター → DNS → インターネット →
+　名前解決 → Web → PC管理 の順に届くかを調べ、どこで止まっているかを一言で出します。
+　電話サポートでは「このボタンを押してください」だけで切り分けできます。
+・ping … 好きな相手へ。回数 0 で止めるまで連続（ときどき切れる調査に）。
+・機器スキャン … 同じネットワークのルーター・UTM・NAS・プリンター・
+　アクセスポイント・PC などを一覧にします。行のダブルクリックで管理画面を開けます。
+　CSV 保存・コピーもできます。
+・終わったら結果を PC管理の「ネットワーク機器台帳」へ自動で送ります（チェックで切り替え）。
+　台帳は、PC管理の顧客の画面「その他 → ネットワーク機器」で見られます。
+　※ どの顧客の台帳かは、このPCから決まります。先に「Go！」で一度送っておいてください。
+　※ ウイルス対策・UTM がポートの確認に反応することがあります。お客様に一言伝えてから使ってください。
 
-────────────────
-④ 結果レポート
-────────────────
-・終わると、お客様にそのまま見せられる結果レポート（HTML）を作ります。
-・「レポートを開く」ボタンで表示できます。印刷やPDF保存もできます。
-・保存先は、このツールと同じ場所の「Logs」フォルダーです。
-・レポートに載せる項目は、設定で選べます（お客様に見せない項目を外せます）。
+■ 起動のしかた
+・USBメモリから起動すると、C:\PCInfoTool にコピーしてそちらで動きます
+　（USB を抜いても、自動実行・自動更新はそのまま動きます）。
+・キーボードの Ctrl + Alt + P で起動できます（キーは 設定 →「基本」で変更）。
+・Shift キーを押したまま起動すると、設定画面が開きます。
 
-────────────────
-画面の使い方
-────────────────
-・Go！ ………… 全部の処理を順番に実行します
-・進行状況 …… 終わった項目に ✓、実行中の項目に ▶ が付きます
-・個別に手動実行 … 1つの処理だけをすぐに実行します
-・ログフォルダー … ログとレポートの保存場所を開きます
-・結果をコピー …… 画面のログをコピーします（チャットやメールに貼れます）
-・設定 ………… 各機能のON/OFF、送信先などを変えます
-　（起動時にShiftキーを押したままでも開けます）
+■ 画面のボタン
+・Go！ …………… 全部を順番に実行
+・進行状況 ……… 終わった項目に ✓、実行中の項目に ▶
+・個別に手動実行 … 1つの処理だけをすぐ実行（修復は24時間以内でも実行できます）
+・ログフォルダー … ログとレポートの保存場所を開く
+・結果をコピー …… 画面のログをコピー（チャットやメールに貼れます）
+・設定 …………… 下のタブで分かれています
 
-────────────────
-そのほか
-────────────────
-・自動更新：起動のたびに新しい版を確認し、あれば入れ替えます。
-・自動実行：Windowsにログオンしたとき、画面を出さずに実行できます。
-・ログは30日たつと自動で消えます（設定で変更できます）。
-・時間のかかる処理（SFC・DISM・デフラグ）は、コマンド画面で進み具合を表示します。
-　この画面は閉じないでください。
-・表示言語：日本語／韓国語（設定で切り替え。次回起動から反映）
+■ 設定画面のタブ
+・基本 ……… 表示言語、ショートカットキー、終わったら閉じる、自動更新、ログの保存日数
+・送信先 …… 送信先URL（ふつうは空のまま。exe に入っています）、APIトークン（ふつうは空）
+・情報収集 … イベントログの日数・除外ID、ディスクの警告ライン、連続稼働の警告日数
+・メンテナンス … 復元ポイント、クリーンアップ・デフラグ（と間隔）、メモリ、DISM・SFC
+・レポート … レポートを作るか、載せる項目
+・自動実行 … ログオン時に画面を出さずに実行するか、終わったときの通知
+・一時対処 … Windows Update・OneDrive を止める（お客様に確認してから）
+
+■ そのほか
+・自動更新：起動のたびに新しい版を確かめ、あれば入れ替えます。
+・ログは30日たつと自動で消えます（設定で変更）。
+・SFC・DISM・デフラグは、黒いコマンド画面に進み具合が出ます。閉じないでください。
+・表示言語：日本語／韓国語（設定で切り替え。次の起動から）
 '@
 
     $helpText_ko = @'
-■ 이 도구로 할 수 있는 일
-PC 상태를 확인하여 전송하고, 그 후 간단한 유지보수를 합니다.
-「Go！」를 한 번 누르면 아래 순서대로 자동으로 진행됩니다.
+■ 먼저 이것만
+「Go！」를 한 번 누르면 됩니다.
+　PC 상태 확인 → PC 관리로 전송 → 유지보수 → 리포트
+순서로 자동 진행되고, 끝나면 화면이 자동으로 닫힙니다.
+（오류로 멈추면 닫지 않고 로그를 남깁니다. 자동으로 닫을지는 설정에서 바꿀 수 있습니다）
 
-────────────────
-① PC 상태 확인（매번）
-────────────────
-・기본 정보（제조사・모델・CPU・메모리・IP 주소 등）
-・이벤트 로그（Windows가 기록한 오류）
-・디스크 상태（사용률・건강 상태・마모도）
-・디스크 이상（불량 블록・읽기/쓰기 오류 등）
-・BitLocker（암호화）상태
-・Windows Update 상태（설정에서 ON/OFF）
-・프린터, 백신 프로그램, 배터리 열화
-・연속 가동 일수, 블루스크린 기록, 최근 유지보수 일시
-・시작프로그램（Windows 시작 시 자동으로 실행되는 앱）목록
-・이전과의 비교（여유 공간이 크게 줄었다, 오류가 늘었다,
-　시작프로그램에 앱이 늘었다 등을 알려줍니다）
+■ 「Go！」 진행 순서
+1. PC 상태 확인（매번）
+　　기본 정보（제조사・모델・CPU・메모리・IP）, 이벤트 로그 오류,
+　　디스크 사용률과 건강 상태（S.M.A.R.T.）, 디스크 이상, BitLocker,
+　　Windows Update, 프린터, 백신, 배터리 열화, 연속 가동 일수,
+　　블루스크린 기록, 시작프로그램, 이전과의 비교
+2. PC 관리로 전송
+　　유지보수보다 먼저 보내므로, 도중에 멈춰도 데이터는 전달됩니다.
+　　실패하면 3번까지 다시 보내고, 그래도 안 되면 저장해 두었다가 다음 실행 시 보냅니다.
+3. 유지보수（설정에서 켠 것만）
+　　① 복원 지점 만들기（문제가 생겨도 이 시점으로 되돌릴 수 있습니다）
+　　② 디스크 정리　③ 메모리 최적화　④ 디스크 조각 모음
+　　⑤ OneDrive 확인（아래 설명）
+　　⑥ 시스템 복구（DISM → SFC）… 확인 없이 맨 마지막에 자동으로 실행합니다.
+　　　 24시간 이내에 실행했다면 건너뜁니다.
+　　※ 디스크 이상이 있으면 먼저 백업을 권장하는 확인이 나옵니다.
+　　※ 화면 없이 자동 실행할 때는 디스크에 부담이 큰 작업을 건너뜁니다.
+4. 결과 리포트（HTML）
+　　고객에게 그대로 보여줄 수 있는 형태입니다. 「리포트 열기」로 표시・인쇄・PDF 저장.
+　　PC 관리에도 전송되어 기기 화면에서 볼 수 있습니다.
 
-────────────────
-② 서버로 전송
-────────────────
-・확인한 결과를 설정한 전송 대상으로 보냅니다.
-・유지보수보다 먼저 보내므로, 도중에 멈춰도 데이터는 전달됩니다.
-・전송에 실패하면 3번까지 다시 보냅니다. 그래도 안 되면 저장해 두고,
-　다음 실행 시 자동으로 보냅니다.
+■ OneDrive 확인
+・아무도 로그인하지 않음 → 바로 비활성화합니다（확인 창 없음）.
+・로그인해서 사용 중 → 멈추지 않고 메시지로 알리기만 합니다.
 
-────────────────
-③ 유지보수（설정에서 ON/OFF）
-────────────────
-・먼저 시스템 복원 지점을 만듭니다（문제가 생겨도 이 시점으로 되돌릴 수 있습니다）
-　「시스템 보호」가 꺼져 있는 PC에서는 그 사실을 표시하고 만들지 않고 진행합니다.
-・시스템 복구（SFC / DISM）
-・디스크 정리（휴지통・임시 파일・업데이트 찌꺼기 등）
-・메모리 최적화
-・디스크 조각 모음（SSD는 Windows가 자동으로 Trim으로 전환）
-・OneDrive 확인
-※디스크 이상이 발견되면, 먼저 백업을 권장하는 확인이 나옵니다.
-　백그라운드 실행에서는 디스크에 부담이 큰 작업을 자동으로 건너뜁니다.
+■ 네트워크 진단（파란 「네트워크 진단」 버튼）
+・네트워크 테스트 … 열면 바로 시작됩니다. 라우터 → DNS → 인터넷 →
+　이름 확인 → Web → PC 관리 순서로 닿는지 확인하고, 어디서 막혔는지 한 줄로 알려줍니다.
+・ping … 원하는 대상으로. 횟수 0이면 멈출 때까지 계속（가끔 끊기는 문제 조사용）.
+・기기 스캔 … 같은 네트워크의 라우터・UTM・NAS・프린터・액세스 포인트・PC 등을
+　목록으로 보여줍니다. 행을 더블클릭하면 관리 화면이 열립니다. CSV 저장・복사도 가능.
+・끝나면 결과를 PC 관리의 「네트워크 기기 대장」으로 자동 전송합니다（체크로 전환）.
+　※ 어느 고객의 대장인지는 이 PC로 결정됩니다. 먼저 「Go！」로 한 번 보내 두세요.
+　※ 백신・UTM이 포트 확인에 반응할 수 있습니다. 고객에게 미리 알리고 사용하세요.
+　※ 이 화면은 일본어로만 표시됩니다.
 
-────────────────
-④ 결과 리포트
-────────────────
-・끝나면 고객에게 그대로 보여줄 수 있는 결과 리포트（HTML）를 만듭니다.
-・「리포트 열기」 버튼으로 볼 수 있습니다. 인쇄나 PDF 저장도 가능합니다.
-・저장 위치는 이 도구와 같은 위치의 「Logs」 폴더입니다.
-・리포트에 넣을 항목은 설정에서 고를 수 있습니다（고객에게 보여주지 않을 항목을 뺄 수 있습니다）.
+■ 실행 방법
+・USB 메모리에서 실행하면 C:\PCInfoTool 로 복사해서 그쪽에서 실행됩니다.
+・키보드 Ctrl + Alt + P 로 실행할 수 있습니다（키는 설정 →「기본」에서 변경）.
+・Shift 키를 누른 채로 실행하면 설정 화면이 열립니다.
 
-────────────────
-화면 사용법
-────────────────
-・Go！ ………… 모든 처리를 순서대로 실행합니다
-・진행 상황 …… 끝난 항목에 ✓, 실행 중인 항목에 ▶ 가 표시됩니다
-・개별 수동 실행 … 하나의 처리만 바로 실행합니다
+■ 화면 버튼
+・Go！ …………… 모든 처리를 순서대로 실행
+・진행 상황 ……… 끝난 항목에 ✓, 실행 중인 항목에 ▶
+・개별 수동 실행 … 하나의 처리만 바로 실행（복구는 24시간 이내라도 실행 가능）
 ・로그 폴더 …… 로그와 리포트 저장 위치를 엽니다
-・결과 복사 …… 화면의 로그를 복사합니다（채팅이나 메일에 붙여넣기 가능）
-・설정 ………… 각 기능의 ON/OFF, 전송 대상 등을 변경합니다
-　（시작 시 Shift 키를 누르고 있어도 열 수 있습니다）
+・결과 복사 …… 화면의 로그를 복사（채팅이나 메일에 붙여넣기 가능）
+・설정 …………… 아래 탭으로 나뉘어 있습니다
 
-────────────────
-기타
-────────────────
-・자동 업데이트：시작할 때마다 새 버전을 확인하고, 있으면 교체합니다.
-・자동 실행：Windows 로그온 시 화면 없이 실행할 수 있습니다.
-・로그는 30일이 지나면 자동으로 삭제됩니다（설정에서 변경 가능）.
-・시간이 걸리는 작업（SFC・DISM・조각 모음）은 명령 창에 진행 상황을 표시합니다.
-　이 창은 닫지 마세요.
-・표시 언어：일본어／한국어（설정에서 전환. 다음 실행부터 적용）
+■ 설정 화면의 탭
+・기본 ……… 표시 언어, 단축키, 끝나면 닫기, 자동 업데이트, 로그 보관 일수
+・전송 대상 … 전송 URL（보통은 비워 둠. exe에 들어 있음）, API 토큰（보통은 비워 둠）
+・정보 수집 … 이벤트 로그 일수・제외 ID, 디스크 경고 기준, 연속 가동 경고 일수
+・유지보수 … 복원 지점, 정리・조각 모음（와 간격）, 메모리, DISM・SFC
+・리포트 … 리포트를 만들지, 넣을 항목
+・자동 실행 … 로그온 시 화면 없이 실행할지, 끝났을 때 알림
+・임시 조치 … Windows Update・OneDrive 중지（고객에게 확인 후）
+
+■ 기타
+・자동 업데이트：실행할 때마다 새 버전을 확인하고, 있으면 교체합니다.
+・로그는 30일이 지나면 자동으로 삭제됩니다（설정에서 변경）.
+・SFC・DISM・조각 모음은 검은 명령 창에 진행 상황이 표시됩니다. 닫지 마세요.
+・표시 언어：일본어／한국어（설정에서 전환. 다음 실행부터）
 '@
 
     $f = New-Object System.Windows.Forms.Form
     $f.Text = T "help_title"
-    $f.Size = New-Object System.Drawing.Size(640, 620)
+    $f.Size = New-Object System.Drawing.Size(720, 680)
     $f.StartPosition = "CenterScreen"
     $f.FormBorderStyle = "Sizable"
     $f.MinimizeBox = $false
@@ -1632,17 +1642,29 @@ PC 상태를 확인하여 전송하고, 그 후 간단한 유지보수를 합니
 
     $textBox = New-Object System.Windows.Forms.RichTextBox
     $textBox.Location = New-Object System.Drawing.Point(15, 15)
-    $textBox.Size = New-Object System.Drawing.Size(595, 500)
+    $textBox.Size = New-Object System.Drawing.Size(675, 560)
     $textBox.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor `
                        [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
     $textBox.ReadOnly = $true
     $textBox.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10)
     $textBox.Text = if ($script:CurrentLang -eq "ko") { $helpText_ko } else { $helpText_ja }
+    # v1.16.0：「■」の見出しを太字・青にして、見たいところを探しやすくする
+    try {
+        $headFont = New-Object System.Drawing.Font("Yu Gothic UI", 11, [System.Drawing.FontStyle]::Bold)
+        $headColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
+        for ($li = 0; $li -lt $textBox.Lines.Count; $li++) {
+            if (-not $textBox.Lines[$li].StartsWith([string][char]0x25A0)) { continue }
+            $textBox.Select($textBox.GetFirstCharIndexFromLine($li), $textBox.Lines[$li].Length)
+            $textBox.SelectionFont = $headFont
+            $textBox.SelectionColor = $headColor
+        }
+        $textBox.Select(0, 0)
+    } catch {}
     $f.Controls.Add($textBox)
 
     $btnCloseHelp = New-Object System.Windows.Forms.Button
     $btnCloseHelp.Text = T "btn_close"
-    $btnCloseHelp.Location = New-Object System.Drawing.Point(520, 530)
+    $btnCloseHelp.Location = New-Object System.Drawing.Point(600, 590)
     $btnCloseHelp.Size = New-Object System.Drawing.Size(90, 30)
     $btnCloseHelp.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Right
     $btnCloseHelp.Add_Click({ $f.Close() })
@@ -1677,7 +1699,7 @@ function Show-SettingsForm {
     $f.Controls.Add($tabs)
 
     # ----- 部品を置くための小さな関数（いまのタブと、縦の位置 Y を覚えておく） -----
-    $L = @{ P = $null; Y = 0 }
+    $Lay = @{ P = $null; Y = 0 }
     $W = 488   # タブの中で使える幅
 
     function New-Page([string]$Title) {
@@ -1686,48 +1708,48 @@ function Show-SettingsForm {
         $p.AutoScroll = $true
         $p.UseVisualStyleBackColor = $true
         [void]$tabs.TabPages.Add($p)
-        $L.P = $p; $L.Y = 12
+        $Lay.P = $p; $Lay.Y = 12
     }
     function Add-Section([string]$Text) {
-        if ($L.Y -gt 12) { $L.Y += 8 }
+        if ($Lay.Y -gt 12) { $Lay.Y += 8 }
         $l = New-Object System.Windows.Forms.Label
         $l.Text = $Text
         $l.Font = $fontSection
         $l.ForeColor = $clrSection
-        $l.Location = New-Object System.Drawing.Point(12, $L.Y)
+        $l.Location = New-Object System.Drawing.Point(12, $Lay.Y)
         $l.Size = New-Object System.Drawing.Size($W, 20)
-        $L.P.Controls.Add($l)
-        $L.Y += 26
+        $Lay.P.Controls.Add($l)
+        $Lay.Y += 26
     }
     function Add-Note([string]$Text, [int]$Height = 18, [int]$Indent = 0, $Color = $null) {
         $l = New-Object System.Windows.Forms.Label
         $l.Text = $Text
         $l.ForeColor = if ($Color) { $Color } else { $clrNote }
-        $l.Location = New-Object System.Drawing.Point((14 + $Indent), $L.Y)
+        $l.Location = New-Object System.Drawing.Point((14 + $Indent), $Lay.Y)
         $l.Size = New-Object System.Drawing.Size(($W - $Indent), $Height)
-        $L.P.Controls.Add($l)
-        $L.Y += $Height + 6
+        $Lay.P.Controls.Add($l)
+        $Lay.Y += $Height + 6
         return $l
     }
     function Add-Check([string]$Text, [bool]$Checked, [int]$Indent = 0, [int]$Height = 22) {
         $c = New-Object System.Windows.Forms.CheckBox
         $c.Text = $Text
         $c.Checked = $Checked
-        $c.Location = New-Object System.Drawing.Point((14 + $Indent), $L.Y)
+        $c.Location = New-Object System.Drawing.Point((14 + $Indent), $Lay.Y)
         $c.Size = New-Object System.Drawing.Size(($W - $Indent), $Height)
-        $L.P.Controls.Add($c)
-        $L.Y += $Height + 4
+        $Lay.P.Controls.Add($c)
+        $Lay.Y += $Height + 4
         return $c
     }
     # 左に説明、右に数字の欄（同じ行）
     function Add-Num([string]$Text, $Value, [int]$Min, [int]$Max, [int]$Indent = 0) {
         $l = New-Object System.Windows.Forms.Label
         $l.Text = $Text
-        $l.Location = New-Object System.Drawing.Point((14 + $Indent), ($L.Y + 3))
+        $l.Location = New-Object System.Drawing.Point((14 + $Indent), ($Lay.Y + 3))
         $l.Size = New-Object System.Drawing.Size((390 - $Indent), 34)
-        $L.P.Controls.Add($l)
+        $Lay.P.Controls.Add($l)
         $n = New-Object System.Windows.Forms.NumericUpDown
-        $n.Location = New-Object System.Drawing.Point(414, $L.Y)
+        $n.Location = New-Object System.Drawing.Point(414, $Lay.Y)
         $n.Size = New-Object System.Drawing.Size(72, 22)
         $n.Minimum = $Min
         $n.Maximum = $Max
@@ -1736,24 +1758,24 @@ function Show-SettingsForm {
         if ($v -lt $Min) { $v = [decimal]$Min }
         if ($v -gt $Max) { $v = [decimal]$Max }
         $n.Value = $v
-        $L.P.Controls.Add($n)
-        $L.Y += 38
+        $Lay.P.Controls.Add($n)
+        $Lay.Y += 38
         return $n
     }
     # 上に説明、下に入力欄
     function Add-Text([string]$Label, [string]$Value, [int]$Width = 0) {
         $l = New-Object System.Windows.Forms.Label
         $l.Text = $Label
-        $l.Location = New-Object System.Drawing.Point(14, $L.Y)
+        $l.Location = New-Object System.Drawing.Point(14, $Lay.Y)
         $l.Size = New-Object System.Drawing.Size($W, 18)
-        $L.P.Controls.Add($l)
-        $L.Y += 20
+        $Lay.P.Controls.Add($l)
+        $Lay.Y += 20
         $t = New-Object System.Windows.Forms.TextBox
         $t.Text = $Value
-        $t.Location = New-Object System.Drawing.Point(14, $L.Y)
+        $t.Location = New-Object System.Drawing.Point(14, $Lay.Y)
         $t.Size = New-Object System.Drawing.Size($(if ($Width -gt 0) { $Width } else { $W }), 22)
-        $L.P.Controls.Add($t)
-        $L.Y += 28
+        $Lay.P.Controls.Add($t)
+        $Lay.Y += 28
         return $t
     }
 
@@ -1762,30 +1784,30 @@ function Show-SettingsForm {
     Add-Section (T "sec_display")
     $lblLang = New-Object System.Windows.Forms.Label
     $lblLang.Text = T "settings_language"
-    $lblLang.Location = New-Object System.Drawing.Point(14, ($L.Y + 3))
+    $lblLang.Location = New-Object System.Drawing.Point(14, ($Lay.Y + 3))
     $lblLang.Size = New-Object System.Drawing.Size(120, 20)
-    $L.P.Controls.Add($lblLang)
+    $Lay.P.Controls.Add($lblLang)
     $cmbLanguage = New-Object System.Windows.Forms.ComboBox
-    $cmbLanguage.Location = New-Object System.Drawing.Point(140, $L.Y)
+    $cmbLanguage.Location = New-Object System.Drawing.Point(140, $Lay.Y)
     $cmbLanguage.Size = New-Object System.Drawing.Size(160, 22)
     $cmbLanguage.DropDownStyle = "DropDownList"
     [void]$cmbLanguage.Items.Add("日本語")
     [void]$cmbLanguage.Items.Add("한국어")
     $cmbLanguage.SelectedIndex = if ($cfg.Language -eq "ko") { 1 } else { 0 }
-    $L.P.Controls.Add($cmbLanguage)
-    $L.Y += 28
+    $Lay.P.Controls.Add($cmbLanguage)
+    $Lay.Y += 28
     [void](Add-Note (T "settings_lang_note"))
 
     Add-Section (T "sec_launch")
     $txtHotkey = Add-Text (T "settings_hotkey") ([string]$cfg.ShortcutHotkey) 180
-    $L.Y -= 28
+    $Lay.Y -= 28
     $lblHk = New-Object System.Windows.Forms.Label
     $lblHk.Text = T "settings_hotkey_note"
     $lblHk.ForeColor = $clrNote
-    $lblHk.Location = New-Object System.Drawing.Point(204, ($L.Y + 3))
+    $lblHk.Location = New-Object System.Drawing.Point(204, ($Lay.Y + 3))
     $lblHk.Size = New-Object System.Drawing.Size(296, 20)
-    $L.P.Controls.Add($lblHk)
-    $L.Y += 28
+    $Lay.P.Controls.Add($lblHk)
+    $Lay.Y += 28
     $chkAutoClose = Add-Check (T "settings_autoclose") ([bool]$cfg.AutoCloseAfterRun)
     $chkShowConsole = Add-Check (T "settings_showconsole") ([bool]$cfg.ShowCommandWindow)
 
@@ -1849,7 +1871,7 @@ function Show-SettingsForm {
     $chkReport = Add-Check (T "settings_report") ([bool]$cfg.ReportEnabled)
     [void](Add-Note (T "settings_report_items"))
     $lstReportItems = New-Object System.Windows.Forms.CheckedListBox
-    $lstReportItems.Location = New-Object System.Drawing.Point(14, $L.Y)
+    $lstReportItems.Location = New-Object System.Drawing.Point(14, $Lay.Y)
     $lstReportItems.Size = New-Object System.Drawing.Size($W, 300)
     $lstReportItems.CheckOnClick = $true
     $lstReportItems.MultiColumn = $true
@@ -1860,8 +1882,8 @@ function Show-SettingsForm {
     }
     $lstReportItems.Enabled = $chkReport.Checked
     $chkReport.Add_CheckedChanged({ $lstReportItems.Enabled = $chkReport.Checked })
-    $L.P.Controls.Add($lstReportItems)
-    $L.Y += 306
+    $Lay.P.Controls.Add($lstReportItems)
+    $Lay.Y += 306
 
     # ===== 6. 自動実行 =====
     New-Page (T "tab_background")
@@ -1944,6 +1966,7 @@ function Show-SettingsForm {
             AutoUpdateEnabled     = $chkAutoUpdate.Checked
             ShowCommandWindow     = $chkShowConsole.Checked
             AutoCloseAfterRun     = $chkAutoClose.Checked
+            NetScanAutoSend       = [bool]$cfg.NetScanAutoSend
             ShortcutHotkey        = $(if ($hotkeyOk) { ConvertTo-HotkeyText $txtHotkey.Text } else { [string]$cfg.ShortcutHotkey })
             ReportEnabled         = $chkReport.Checked
             ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
@@ -4441,7 +4464,7 @@ function Show-NetworkToolForm {
     $NS = @{
         Queue = New-Object System.Collections.Queue; Running = New-Object System.Collections.ArrayList
         Max = 100; AfterIdle = $null; Stop = $false; Devices = @{}; Busy = ''; Done = 0; Total = 0
-        Tests = @{}; P = $null; Net = $null
+        Tests = @{}; P = $null; Net = $null; SendSoon = $false; Sent = $false
     }
     function Get-TaskResult($j) {
         if ($j.TimedOut -or $j.Failed -or -not $j.Task) { return $null }
@@ -4605,14 +4628,27 @@ function Show-NetworkToolForm {
     $pbScan.Location = New-Object System.Drawing.Point(12, 48)
     $pbScan.Size = New-Object System.Drawing.Size(852, 8)
     $pgScan.Controls.Add($pbScan)
-    $lvScan = New-ListView 12 62 852 368 @(@('種類', 150), @('IPアドレス', 105), @('名前', 140), @('機器の情報（管理画面）', 205), @('MACアドレス', 125), @('開いているポート', 125), @('応答', 52))
+    $lvScan = New-ListView 12 62 852 340 @(@('種類', 150), @('IPアドレス', 105), @('名前', 140), @('機器の情報（管理画面）', 205), @('MACアドレス', 125), @('開いているポート', 125), @('応答', 52))
     $pgScan.Controls.Add($lvScan)
     $lblScanNote = New-Object System.Windows.Forms.Label
     $lblScanNote.Text = "行をダブルクリックすると、その機器の管理画面（Web）を開きます。種類は、名前・管理画面のタイトル・開いているポートからの推定です。pingに答えない機器も、通信の記録（ARP）に残っていれば載せます。"
     $lblScanNote.ForeColor = $clrNote
-    $lblScanNote.Location = New-Object System.Drawing.Point(12, 436)
-    $lblScanNote.Size = New-Object System.Drawing.Size(852, 52)
+    $lblScanNote.Location = New-Object System.Drawing.Point(12, 444)
+    $lblScanNote.Size = New-Object System.Drawing.Size(852, 44)
     $pgScan.Controls.Add($lblScanNote)
+    # v1.16.0：PC管理の「ネットワーク機器台帳」へ送る
+    $chkAutoSend = New-Object System.Windows.Forms.CheckBox
+    $chkAutoSend.Text = "スキャンが終わったら PC管理の台帳へ送る"
+    $chkAutoSend.Checked = [bool]$script:config.NetScanAutoSend
+    $chkAutoSend.Location = New-Object System.Drawing.Point(12, 410)
+    $chkAutoSend.Size = New-Object System.Drawing.Size(290, 24)
+    $pgScan.Controls.Add($chkAutoSend)
+    $btnSendScan = New-Btn "PC管理へ送る" 304 407 120; $btnSendScan.Enabled = $false; $pgScan.Controls.Add($btnSendScan)
+    $lblSend = New-Object System.Windows.Forms.Label
+    $lblSend.ForeColor = $clrNote
+    $lblSend.Location = New-Object System.Drawing.Point(432, 413)
+    $lblSend.Size = New-Object System.Drawing.Size(432, 24)
+    $pgScan.Controls.Add($lblSend)
 
     $btnCloseNet = New-Btn "閉じる" 792 602 100
     $f.Controls.Add($btnCloseNet)
@@ -4876,7 +4912,11 @@ function Show-NetworkToolForm {
         if ($groups.Count) { $lblScanNote.Text = "見つかった機器（" + ($groups -join "・") + "）。行をダブルクリックすると、その機器の管理画面（Web）を開きます。種類は推定です。" }
         $btnScan.Enabled = $true; $btnScanStop.Enabled = $false
         $btnCsv.Enabled = ($devs.Count -gt 0); $btnCopyScan.Enabled = ($devs.Count -gt 0)
+        $btnSendScan.Enabled = ($devs.Count -gt 0)
         $NS.Busy = ''
+        $NS.Sent = $false
+        # 途中で止めたときは送らない（足りない一覧で「前回見つからない」が増えないように）
+        if (-not $Stopped -and $chkAutoSend.Checked -and $devs.Count -gt 0) { $NS.SendSoon = $true }
     }
     function Start-ScanStep3 {
         # 管理画面（Web）のタイトルと Server ヘッダーを読む
@@ -4968,7 +5008,8 @@ function Show-NetworkToolForm {
     function Start-NetScan {
         if ($NS.Busy -or -not $NS.Net) { return }
         $NS.Busy = 'scan'; $NS.Stop = $false
-        $btnScan.Enabled = $false; $btnScanStop.Enabled = $true; $btnCsv.Enabled = $false; $btnCopyScan.Enabled = $false
+        $btnScan.Enabled = $false; $btnScanStop.Enabled = $true; $btnCsv.Enabled = $false; $btnCopyScan.Enabled = $false; $btnSendScan.Enabled = $false
+        $lblSend.Text = ""; $lblSend.ForeColor = $clrNote
         $lvScan.Items.Clear(); $NS.Devices = @{}
         $targets = Get-ScanTargets $NS.Net
         $NS.Done = 0; $NS.Total = $targets.Count; $pbScan.Value = 0
@@ -4985,6 +5026,56 @@ function Show-NetworkToolForm {
     $btnScan.Add_Click({ Start-NetScan })
     $btnScanStop.Add_Click({ Stop-NetJobs; Finish-Scan $true })
     $btnTest.Add_Click({ Start-NetTest })
+
+    # ----- PC管理の「ネットワーク機器台帳」へ送る（v1.16.0。PC管理 v0.163.0〜） -----
+    #   どの顧客の台帳に入れるかは、サーバーがこのPCのシリアル（取れない時はコンピューター名）で決める。
+    #   なので、このPCの情報を一度も送っていないと入らない（先に「Go！」で送る）。
+    function Send-ScanToPmp {
+        $n = $NS.Net
+        if (-not $n -or $NS.Devices.Count -eq 0) { return }
+        if (-not [string]$script:config.GasUrl) {
+            $lblSend.ForeColor = $clrNg; $lblSend.Text = "送信先URLが入っていないので送れません"; return
+        }
+        $list = New-Object System.Collections.ArrayList
+        foreach ($d in @($NS.Devices.Values | Sort-Object { $_.Num })) {
+            [void]$list.Add([ordered]@{
+                ip = [string]$d.IP; mac = [string]$d.Mac; host = [string]$d.Host; kind = [string]$d.Kind
+                title = [string]$d.Title; server = [string]$d.Server; ports = (@($d.Ports | Sort-Object) -join ',')
+            })
+        }
+        $serial = ""; try { $serial = [string](Get-SerialNumberSafe) } catch {}
+        $body = [ordered]@{
+            kind = 'netscan'; token = [string]$script:config.ApiToken; serial = $serial; computerName = $env:COMPUTERNAME; toolVersion = $script:AppVersion
+            network = [ordered]@{ ip = [string]$n.IP; prefix = [int]$n.Prefix; gateway = [string]$n.Gateway; name = [string]$n.Name; wireless = [bool]$n.Wireless }
+            devices = $list.ToArray()
+        } | ConvertTo-Json -Depth 5 -Compress
+        if ($NS.Busy) { return }
+        $NS.Busy = 'send'
+        $btnSendScan.Enabled = $false; $btnScan.Enabled = $false
+        $lblSend.ForeColor = $clrNote; $lblSend.Text = "PC管理へ送っています…（数秒かかります）"
+        $f.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        [System.Windows.Forms.Application]::DoEvents()
+        $msg = ""
+        $result = 'rejected'
+        try {
+            $result = Send-ToServer -Config $script:config -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 60 -Message ([ref]$msg)
+        } catch { $msg = $_.Exception.Message }
+        $f.Cursor = [System.Windows.Forms.Cursors]::Default
+        $NS.Busy = ''
+        $btnSendScan.Enabled = $true; $btnScan.Enabled = $true
+        $r = $script:LastServerReply
+        if ($result -eq 'ok' -and $r -and $null -ne $r.PSObject.Properties['added']) {
+            $NS.Sent = $true
+            $lblSend.ForeColor = $clrOk
+            $lblSend.Text = "台帳に送りました（{0}{1}：新しく {2} 台・更新 {3} 台）" -f $(if ($r.customerName) { [string]$r.customerName } else { "" }), $(if ($r.customerName) { " の台帳" } else { "台帳" }), $r.added, $r.updated
+        } elseif ($result -eq 'ok') {
+            $lblSend.ForeColor = $clrWarnC; $lblSend.Text = "送信先の PC管理が古く、台帳に入りませんでした（PC管理を v0.163.0 以上に）"
+        } else {
+            $lblSend.ForeColor = $clrNg; $lblSend.Text = "送れませんでした：" + $msg
+        }
+    }
+    $btnSendScan.Add_Click({ Send-ScanToPmp })
+    $chkAutoSend.Add_CheckedChanged({ try { Set-ConfigValues -Config $script:config -Values @{ NetScanAutoSend = $chkAutoSend.Checked } } catch {} })
 
     function Get-ScanTable {
         $rows = @("種類`tIPアドレス`t名前`t機器の情報`tMACアドレス`t開いているポート`t応答")
@@ -5052,6 +5143,8 @@ function Show-NetworkToolForm {
             $cb = $NS.AfterIdle; $NS.AfterIdle = $null
             try { & $cb } catch { $NS.Busy = ''; $btnScan.Enabled = $true; $btnTest.Enabled = $true; $btnScanStop.Enabled = $false }
         }
+        # スキャンが終わって一覧を出したあと、次の刻みで送る（一覧が先に見えるように）
+        if ($NS.SendSoon -and -not $NS.Busy) { $NS.SendSoon = $false; try { Send-ScanToPmp } catch {} }
     })
     $engine.Start()
     $f.Add_FormClosing({
