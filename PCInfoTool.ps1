@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.11.3
+# v1.12.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -123,9 +123,12 @@ param(
 #     画面側でもう一度確かめる（理由はログに必ず出す）
 #   ・【v1.11.3】更新の確認から裏のスレッド（ランスペース）をやめ、.NET の非同期ダウンロード（WebClient）を
 #     画面のタイマーで見守る形にした。環境によって裏のスレッドの結果が返らず「確認できませんでした」になっていた
+#   ・【v1.12.0】USBメモリ（USB接続のSSD/HDDも）から起動したら、C:\PCInfoTool にコピーして、そちらで
+#     起動し直す。C の exe が同じか新しい版なら上書きしない。設定の見本（config.json）も一緒にコピーし、
+#     自動起動のタスクが USB などを指していたら C の exe に向け直す
 # =====================================================
 
-$script:AppVersion = "1.11.3"
+$script:AppVersion = "1.12.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -224,6 +227,66 @@ if (-not $isAdmin) {
 }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+# -----------------------------------------------------
+# USBメモリから起動したときは C:\PCInfoTool にコピーして、そちらで起動し直す（v1.12.0）
+# -----------------------------------------------------
+# USB のまま動かすと、ログ・自動起動のタスク・自動更新がUSBの場所を指してしまい、
+# USB を抜くと次から動かなくなる。C ドライブに置いた exe で動かせば、その後は自動で更新される。
+#   ・C:\PCInfoTool の exe が同じか新しい版なら、上書きせずにそれを起動する（古い版に戻さない）
+#   ・USB に config.json（設定の見本）があれば一緒にコピーする
+#   ・自動起動のタスクが別の場所（USBなど）を指していたら、C の exe に向け直す
+$script:InstallDir = Join-Path $env:SystemDrive 'PCInfoTool'
+function Test-RunningFromUsb {
+    try {
+        if ($script:AppExePath -notmatch '\.exe$' -or $script:AppExePath -match '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') { return $false }
+        $root = [System.IO.Path]::GetPathRoot($script:AppExePath)
+        if (-not $root -or $root -like '\\*') { return $false }                       # ネットワークの場所は対象外
+        if ($root.TrimEnd('\') -ieq $env:SystemDrive) { return $false }               # もう C ドライブ
+        $drive = New-Object System.IO.DriveInfo ($root)
+        if ($drive.DriveType -eq [System.IO.DriveType]::Removable) { return $true }  # USBメモリ・SDカード
+        if ($drive.DriveType -eq [System.IO.DriveType]::Fixed) {
+            # USB接続のSSD/HDD は「固定ドライブ」と見えるので、つながり方で見分ける（内蔵の D: などはコピーしない）
+            try {
+                $bus = (Get-Partition -DriveLetter $root.Substring(0, 1) -ErrorAction Stop | Get-Disk -ErrorAction Stop).BusType
+                return ([string]$bus -eq 'USB')
+            } catch { return $false }
+        }
+    } catch {}
+    return $false
+}
+
+if (Test-RunningFromUsb) {
+    try {
+        $destExe = Join-Path $script:InstallDir 'PCInfoTool.exe'
+        if (-not (Test-Path $script:InstallDir)) { New-Item -ItemType Directory -Path $script:InstallDir -Force | Out-Null }
+        $destVer = [version]'0.0'
+        if (Test-Path -LiteralPath $destExe) {
+            try { $destVer = [version](Get-Item -LiteralPath $destExe).VersionInfo.FileVersion } catch {}
+        }
+        if ($destVer -lt [version]$script:AppVersion) {
+            # 古い版が動いていたら止めてから上書きする
+            Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $destExe } | ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch {} }
+            Copy-Item -LiteralPath $script:AppExePath -Destination $destExe -Force
+        }
+        $seed = Join-Path $script:AppDir 'config.json'
+        if (Test-Path -LiteralPath $seed) { Copy-Item -LiteralPath $seed -Destination (Join-Path $script:InstallDir 'config.json') -Force }
+        try {
+            $task = Get-ScheduledTask -TaskName 'PCInfoTool_Startup' -ErrorAction SilentlyContinue
+            if ($task -and $task.Actions -and ([string]$task.Actions[0].Execute).Trim('"') -ne $destExe) {
+                Set-ScheduledTask -TaskName 'PCInfoTool_Startup' -Action (New-ScheduledTaskAction -Execute $destExe -Argument '-Silent') | Out-Null
+            }
+        } catch {}
+        $relaunch = @()
+        if ($Settings -or $script:OverrideKeyHeld) { $relaunch += '-Settings' }
+        if ($Silent) { $relaunch += '-Silent' }
+        if ($relaunch.Count) { Start-Process -FilePath $destExe -ArgumentList ($relaunch -join ' ') -WorkingDirectory $script:InstallDir }
+        else { Start-Process -FilePath $destExe -WorkingDirectory $script:InstallDir }
+        exit
+    } catch {
+        # コピーできなかったときは、そのまま USB で動かす（使えなくなるよりよい）
+    }
+}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
