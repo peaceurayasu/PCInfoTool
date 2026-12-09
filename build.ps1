@@ -1,82 +1,95 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 # =====================================================
-# PCInfoTool の exe を作る（v1.10.0）
+# PCInfoTool build script (v1.10.1)
 #
-#   使い方（Windows の PowerShell で、このフォルダーにて）：
-#     .\build.ps1                       … build.local.json の GasUrl を入れて作る
-#     .\build.ps1 -GasUrl "https://script.google.com/macros/s/…/exec"
+# This file is ASCII only on purpose: it works even if the file loses its
+# UTF-8 BOM when downloaded/copied (PowerShell 5.1 would read it as Shift-JIS).
 #
-#   build.local.json（コミットしない。.gitignore 済み）の例：
-#     { "GasUrl": "https://script.google.com/macros/s/…/exec", "ApiToken": "" }
+# Usage (in this folder):
+#   build.cmd                                   (easiest; no execution policy change)
+#   .\build.ps1 -GasUrl "https://script.google.com/macros/s/.../exec"
+#   .\build.ps1                                 (reads GasUrl from build.local.json)
 #
-#   ・送信先URLが入っていない（ダミーのまま）なら、作らずに止まる
-#   ・リポジトリの PCInfoTool.ps1 は書き換えない（一時ファイルに入れてから exe にする）
-#   ・管理者で動く exe にする（-requireAdmin）。起動し直し（昇格のための2回起動）が要らなくなり、起動が速い
-#   ・ps2exe が無ければ：Install-Module ps2exe -Scope CurrentUser
+# build.local.json (do not commit; in .gitignore):
+#   { "GasUrl": "https://script.google.com/macros/s/.../exec", "ApiToken": "" }
+#
+# - Stops if no real URL is given.
+# - Does not modify PCInfoTool.ps1 (writes a temp copy with the URL, then runs ps2exe).
+# - Builds with -requireAdmin (no second launch for elevation = faster start).
+# - Needs ps2exe:  Install-Module ps2exe -Scope CurrentUser
 # =====================================================
 param(
     [string]$GasUrl,
     [string]$ApiToken,
     [string]$OutFile,
     [string]$IconFile,
-    [switch]$Console      # 黒い画面つきで作りたいときだけ（ふだんは付けない）
+    [switch]$Console
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src  = Join-Path $here 'PCInfoTool.ps1'
+if (-not (Test-Path $src)) { throw "PCInfoTool.ps1 not found next to build.ps1: $src" }
 
 $local = Join-Path $here 'build.local.json'
 if (Test-Path $local) {
     $j = Get-Content $local -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $GasUrl -and $j.GasUrl) { $GasUrl = [string]$j.GasUrl }
-    if ($null -eq $ApiToken -or $ApiToken -eq '') { if ($j.ApiToken) { $ApiToken = [string]$j.ApiToken } }
+    if (-not $ApiToken -and $j.ApiToken) { $ApiToken = [string]$j.ApiToken }
 }
 $GasUrl = ([string]$GasUrl).Trim()
 $ApiToken = ([string]$ApiToken).Trim()
 
 if ($GasUrl -notmatch '^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$') {
-    throw "送信先URLが正しくありません。PC管理パッケージのウェブアプリURL（https://script.google.com/macros/s/…/exec）を -GasUrl か build.local.json に入れてください。いま：「$GasUrl」"
+    throw "GasUrl is missing or wrong. Pass the PC-kanri web app URL (https://script.google.com/macros/s/.../exec) with -GasUrl or in build.local.json. Now: '$GasUrl'"
 }
 if ($ApiToken -and $ApiToken -notmatch '^[0-9a-f]{64}$') {
-    throw "APIトークンの形が違います（64文字の英数字）。仮受付で使うなら空にしてください。"
+    throw "ApiToken must be 64 hex characters (leave it empty for token-less provisional receiving)."
 }
 
-$text = [System.IO.File]::ReadAllText($src, [System.Text.Encoding]::UTF8)
+# Read the tool as UTF-8 (with or without BOM)
+$text = [System.IO.File]::ReadAllText($src, (New-Object System.Text.UTF8Encoding $false))
+if ($text.IndexOf([char]0xFFFD) -ge 0) {
+    throw "PCInfoTool.ps1 is not UTF-8 (it was probably re-saved in another encoding). Download it again from GitHub (Download raw file)."
+}
 $ver = [regex]::Match($text, '\$script:AppVersion\s*=\s*"([\d.]+)"').Groups[1].Value
-if (-not $ver) { throw "PCInfoTool.ps1 からバージョンが読めません" }
+if (-not $ver) { throw "Cannot read AppVersion from PCInfoTool.ps1" }
 
 $urlPattern = '(?m)^\$script:BuiltInGasUrl\s*=\s*"[^"]*"'
 $tokPattern = '(?m)^\$script:BuiltInApiToken\s*=\s*"[^"]*"'
-if (-not [regex]::IsMatch($text, $urlPattern)) { throw "PCInfoTool.ps1 に `$script:BuiltInGasUrl の行が見つかりません" }
+if (-not [regex]::IsMatch($text, $urlPattern)) { throw "Line `$script:BuiltInGasUrl not found in PCInfoTool.ps1" }
 $text = [regex]::Replace($text, $urlPattern, { param($m) '$script:BuiltInGasUrl   = "' + $GasUrl + '"' }, 'None')
 $text = [regex]::Replace($text, $tokPattern, { param($m) '$script:BuiltInApiToken = "' + $ApiToken + '"' }, 'None')
-if ($text -match 'ここにデプロイIDを入れる/exec"') { throw "送信先URLを入れられませんでした" }
+if ($text.IndexOf('$script:BuiltInGasUrl   = "' + $GasUrl + '"') -lt 0) { throw "Failed to put the URL into the script" }
 
 if (-not $OutFile) { $OutFile = Join-Path $here 'PCInfoTool.exe' }
 $tmp = Join-Path $env:TEMP ("PCInfoTool_build_{0}.ps1" -f [guid]::NewGuid().ToString('N'))
+# Temp copy is written WITH BOM so ps2exe / PowerShell 5.1 read Japanese correctly
 [System.IO.File]::WriteAllText($tmp, $text, (New-Object System.Text.UTF8Encoding $true))
 try {
     if (-not (Get-Command Invoke-ps2exe -ErrorAction SilentlyContinue)) {
-        try { Import-Module ps2exe -ErrorAction Stop } catch { throw "ps2exe がありません。先に：Install-Module ps2exe -Scope CurrentUser" }
+        try { Import-Module ps2exe -ErrorAction Stop } catch { throw "ps2exe is not installed. Run first:  Install-Module ps2exe -Scope CurrentUser" }
     }
-    $args2 = @{
+    # Title "PC jouhou shutoku tool" in Japanese, kept as Base64 so this file stays ASCII
+    $title = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('UEPmg4XloLHlj5blvpfjg4Tjg7zjg6s='))
+    $p = @{
         inputFile    = $tmp
         outputFile   = $OutFile
         requireAdmin = $true
-        title        = 'PC情報取得ツール'
+        title        = $title
         product      = 'PCInfoTool'
         version      = $ver
     }
-    if (-not $Console) { $args2.noConsole = $true }
-    if ($IconFile) { $args2.iconFile = $IconFile }
-    Invoke-ps2exe @args2
+    if (-not $Console) { $p.noConsole = $true }
+    if ($IconFile) { $p.iconFile = $IconFile }
+    Invoke-ps2exe @p
 } finally {
     Remove-Item $tmp -Force -ErrorAction SilentlyContinue
 }
 
+if (-not (Test-Path $OutFile)) { throw "ps2exe did not create $OutFile" }
 $hash = (Get-FileHash -Path $OutFile -Algorithm SHA256).Hash
 Write-Host ""
-Write-Host "できました：$OutFile（v$ver）"
-Write-Host "送信先：$GasUrl"
-Write-Host "SHA-256：$hash"
-Write-Host "PC管理の「収集ツールの配布」から、この exe を登録すると、各PCが自動で更新します。"
+Write-Host "Done: $OutFile (v$ver)"
+Write-Host "URL : $GasUrl"
+Write-Host "SHA-256: $hash"
+Write-Host "Register this exe in PC-kanri > Settings > distribution of the collection tool; PCs update automatically."
