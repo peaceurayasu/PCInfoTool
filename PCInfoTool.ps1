@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.11.0
+# v1.11.1
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -116,9 +116,12 @@ param(
 #     知らせ）が動いていなかった。設定を保存するたびに OneDrive が起動し直されていた／
 #     Windows Update のサービスが触られていた（変えたときだけ反映する）。
 #     OneDrive のサインイン判定が、管理者に昇格したユーザーしか見ていなかった
+#   ・【v1.11.1】起動時の更新の確認が「サーバーに届きません」になる不具合を修正（裏のスレッドで
+#     コマンドが読み込めていなかった。.NET だけで問い合わせる）。届かないときは理由もログに出す。
+#     時間制限つきの処理の準備を、確実に動く元の形に戻す
 # =====================================================
 
-$script:AppVersion = "1.11.0"
+$script:AppVersion = "1.11.1"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1105,32 +1108,56 @@ function Get-UpdateUrl {
 
 # v1.10.0：更新の問い合わせ。URLの候補を順に、トークンを断られたらトークンなしでも聞く。
 #   画面を止めないよう裏のスレッドでも動かすので、ほかの関数を呼ばない1つの処理にしてある。
-#   戻り値：@{ Info; Url; Token }（PC管理に届いた）／$null（どこにも届かない）
+#   v1.11.1：裏のスレッドではコマンド（Invoke-RestMethod など）の読み込みに失敗することがあり、
+#   「サーバーに届きません」と出ていた。.NET だけで取りに行き、JSON の読み取りは画面側で行う。
+#   戻り値：@{ Raw; Url; Token }（PC管理に届いた。Raw は返事の文字）／@{ Error }（どこにも届かない。理由）
 $script:UpdateQueryScript = {
     param([string[]]$Urls, [string]$Token)
+    $fetch = {
+        param([string]$Address)
+        $req = [System.Net.HttpWebRequest]::Create($Address)
+        $req.Method = 'GET'
+        $req.Timeout = 20000
+        $req.ReadWriteTimeout = 20000
+        $req.AllowAutoRedirect = $true
+        $resp = $req.GetResponse()
+        try {
+            $sr = [System.IO.StreamReader]::new($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+            return $sr.ReadToEnd()
+        } finally { $resp.Close() }
+    }
+    $lastError = ''
     foreach ($u in $Urls) {
         $toks = if ($Token) { @($Token, '') } else { @('') }
         foreach ($t in $toks) {
-            $info = $null
+            $text = ''
             try {
-                $info = Invoke-RestMethod -Uri ($u + '?action=version&token=' + [uri]::EscapeDataString($t)) -Method Get -TimeoutSec 20
-            } catch { break }                                    # 届かない → 次のURL
-            if ($null -eq $info -or $info -is [string]) { break } # PC管理ではない（旧受信GASなど）→ 次のURL
-            if ($info.version) { return @{ Info = $info; Url = $u; Token = $t } }
-            if ($t -and [string]$info.error -eq 'unauthorized') { continue }   # 古いトークン → なしで聞き直す
-            return @{ Info = $null; Url = $u; Token = $t }        # 混雑など。PC管理には届いた
+                $text = [string](& $fetch ($u + '?action=version&token=' + [uri]::EscapeDataString($t)))
+            } catch {
+                $lastError = $_.Exception.Message
+                if ($_.Exception.InnerException) { $lastError = $_.Exception.InnerException.Message }
+                break                                                   # 届かない → 次のURL
+            }
+            $text = $text.Trim()
+            if (-not $text.StartsWith('{') -or $text -notmatch '"ok"\s*:') {
+                $lastError = 'PC管理パッケージではない返事でした'
+                break                                                   # 旧受信GAS・ログイン画面など → 次のURL
+            }
+            if ($t -and $text -match '"error"\s*:\s*"unauthorized"') { continue }   # 古いトークン → なしで聞き直す
+            return @{ Raw = $text; Url = $u; Token = $t }
         }
     }
-    return $null
+    return @{ Error = $lastError }
 }
 
 # 問い合わせの結果から、新しいバージョンの情報を返す（無ければ $null）
 function Resolve-UpdateResult {
     param($Result)
-    if (-not $Result) { return $null }
+    if (-not $Result -or -not $Result.Url) { return $null }
     $script:UpdateBaseUrl = [string]$Result.Url
     $script:UpdateToken   = [string]$Result.Token
-    $info = $Result.Info
+    $info = $null
+    try { $info = [string]$Result.Raw | ConvertFrom-Json } catch {}
     if (-not $info -or [string]::IsNullOrWhiteSpace([string]$info.version)) { return $null }
     try { if ([version]$info.version -gt [version]$script:AppVersion) { return $info } } catch {}
     return $null
@@ -1970,8 +1997,8 @@ function Invoke-WithTimeout {
         [string]$Name = ""
     )
     # 実行ポリシーの影響を受けないランスペースで動かす（モジュールの自動読み込みが止められないように）
-    # v1.10.0：CreateDefault2（最小限のコマンドだけ読み込み、ほかは使うときに自動で読む）で、1回あたりの準備を軽くする
-    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+    # v1.11.1：CreateDefault2 だとコマンドの自動読み込みに失敗する環境があるため、確実に動く CreateDefault に戻す
+    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     try { $iss.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch {}
     $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
     try { $rs.Open() } catch {
@@ -4378,8 +4405,14 @@ function Complete-StartupUpdateCheck {
     param($Result)
     $upd = Resolve-UpdateResult -Result $Result
     if (-not $upd) {
-        if ($Result) { Update-Status (T "log_update_latest") "OK" }
-        else { Update-Status "更新の確認ができませんでした（サーバーに届きません）。次に起動したときにまた確かめます" "Warn" }
+        if ($Result -and $Result.Url) {
+            $busy = ([string]$Result.Raw) -match '"error"\s*:\s*"busy"'
+            if ($busy) { Update-Status "更新の確認：サーバーが混んでいました。次に起動したときにまた確かめます" "Info" }
+            else { Update-Status (T "log_update_latest") "OK" }
+        } else {
+            $why = if ($Result -and $Result.Error) { "（" + [string]$Result.Error + "）" } else { "" }
+            Update-Status ("更新の確認ができませんでした" + $why + "。次に起動したときにまた確かめます") "Warn"
+        }
         return
     }
     Update-Status ((T "log_update_found") + " v$($upd.version)") "Info"
