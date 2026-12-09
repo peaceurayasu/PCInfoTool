@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.11.2
+# v1.11.3
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -121,9 +121,11 @@ param(
 #     時間制限つきの処理の準備を、確実に動く元の形に戻す
 #   ・【v1.11.2】それでも起動時の更新の確認が失敗していたため、裏で確かめられなかったときは
 #     画面側でもう一度確かめる（理由はログに必ず出す）
+#   ・【v1.11.3】更新の確認から裏のスレッド（ランスペース）をやめ、.NET の非同期ダウンロード（WebClient）を
+#     画面のタイマーで見守る形にした。環境によって裏のスレッドの結果が返らず「確認できませんでした」になっていた
 # =====================================================
 
-$script:AppVersion = "1.11.2"
+$script:AppVersion = "1.11.3"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -4432,66 +4434,97 @@ function Complete-StartupUpdateCheck {
     }
 }
 
-# 更新の確認を裏のスレッドで始める
+# 更新の確認を、画面を止めずに行う（v1.11.3）
+#   v1.10.0〜v1.11.2 は裏のスレッド（ランスペース）で動かしていたが、環境によって結果が返らなかった。
+#   .NET の非同期ダウンロード（WebClient）を使い、終わったかどうかを画面のタイマーで見る。
+#   PowerShell の処理は画面のスレッドだけで動くので、裏のスレッドの不具合が起きない
+function Start-NextUpdateAttempt {
+    while ($script:UpdQueue.Count -gt 0) {
+        $a = $script:UpdQueue[0]
+        $script:UpdQueue.RemoveAt(0)
+        try {
+            $wc = New-Object System.Net.WebClient
+            $wc.Encoding = [System.Text.Encoding]::UTF8
+            $script:UpdWc    = $wc
+            $script:UpdCur   = $a
+            $script:UpdStart = Get-Date
+            $script:UpdTask  = $wc.DownloadStringTaskAsync([uri]($a.U + '?action=version&token=' + [uri]::EscapeDataString([string]$a.T)))
+            return $true
+        } catch {
+            $script:UpdLastError = $_.Exception.Message
+        }
+    }
+    return $false
+}
+
+# いまのURLは届かない・PC管理ではないので、同じURLの残り（トークンなしの聞き直し）をとばす
+function Skip-UpdateUrl {
+    param([string]$Url)
+    for ($i = $script:UpdQueue.Count - 1; $i -ge 0; $i--) {
+        if ($script:UpdQueue[$i].U -eq $Url) { $script:UpdQueue.RemoveAt($i) }
+    }
+}
+
+function Complete-UpdateAttempts {
+    param($Result)
+    if ($script:UpdTimer) { $script:UpdTimer.Stop() }
+    try { if ($script:UpdWc) { $script:UpdWc.Dispose() } } catch {}
+    $script:UpdTask = $null
+    Complete-StartupUpdateCheck -Result $Result
+}
+
 function Start-BackgroundUpdateCheck {
     $urls = [string[]]@(Get-ServerUrls $script:config)
     if ($urls.Count -eq 0) { return }
     Update-Status (T "log_update_check") "Info"
     $tok = if ($script:SkipToken) { "" } else { [string]$script:config.ApiToken }
-    try {
-        $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
-        try { $iss.ExecutionPolicy = [Microsoft.PowerShell.ExecutionPolicy]::Bypass } catch {}
-        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
-        $rs.Open()
-        $ps = [powershell]::Create()
-        $ps.Runspace = $rs
-        [void]$ps.AddScript($script:UpdateQueryScript.ToString())
-        [void]$ps.AddArgument($urls)
-        [void]$ps.AddArgument($tok)
-        $script:UpdJob = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); Start = (Get-Date); Urls = $urls; Tok = $tok }
-    } catch {
-        # 裏のスレッドが使えない環境では、その場で確かめる
-        Complete-StartupUpdateCheck -Result $(try { & $script:UpdateQueryScript $urls $tok } catch { $null })
+    $script:UpdQueue = New-Object System.Collections.ArrayList
+    foreach ($u in $urls) {
+        if ($tok) { [void]$script:UpdQueue.Add(@{ U = $u; T = $tok }) }
+        [void]$script:UpdQueue.Add(@{ U = $u; T = '' })
+    }
+    $script:UpdLastError = ''
+    if (-not (Start-NextUpdateAttempt)) {
+        Complete-StartupUpdateCheck -Result @{ Error = $script:UpdLastError }
         return
     }
-    $script:UpdTimer = New-Object System.Windows.Forms.Timer
-    $script:UpdTimer.Interval = 300
-    $script:UpdTimer.Add_Tick({
-        $j = $script:UpdJob
-        if (-not $j.H.IsCompleted) {
-            if (((Get-Date) - $j.Start).TotalSeconds -gt 90) {
-                $script:UpdTimer.Stop()
-                try { [void]$j.PS.BeginStop($null, $null) } catch {}
-                Update-Status "更新の確認に時間がかかりすぎたので、やめました" "Warn"
+    if (-not $script:UpdTimer) {
+        $script:UpdTimer = New-Object System.Windows.Forms.Timer
+        $script:UpdTimer.Interval = 250
+        $script:UpdTimer.Add_Tick({
+            $t = $script:UpdTask
+            if ($null -eq $t) { $script:UpdTimer.Stop(); return }
+            $cur = $script:UpdCur
+            if (-not $t.IsCompleted) {
+                if (((Get-Date) - $script:UpdStart).TotalSeconds -lt 25) { return }
+                try { $script:UpdWc.CancelAsync() } catch {}
+                $script:UpdLastError = '時間切れ（25秒）'
+                Skip-UpdateUrl $cur.U
+                if (-not (Start-NextUpdateAttempt)) { Complete-UpdateAttempts @{ Error = $script:UpdLastError } }
+                return
             }
-            return
-        }
-        $script:UpdTimer.Stop()
-        $res = $null
-        $bgErr = ''
-        try {
-            $out = $j.PS.EndInvoke($j.H)
-            if ($out -and $out.Count -gt 0) {
-                $o = $out[0]
-                if ($o -is [System.Management.Automation.PSObject]) { $o = $o.psobject.BaseObject }
-                if ($o -is [System.Collections.IDictionary]) { $res = @{ Raw = $o['Raw']; Url = $o['Url']; Token = $o['Token']; Error = $o['Error'] } }
+            if ($t.IsFaulted -or $t.IsCanceled) {
+                $script:UpdLastError = if ($t.Exception) { [string]$t.Exception.GetBaseException().Message } else { '中止されました' }
+                Skip-UpdateUrl $cur.U
+                if (-not (Start-NextUpdateAttempt)) { Complete-UpdateAttempts @{ Error = $script:UpdLastError } }
+                return
             }
-        } catch { $bgErr = $_.Exception.Message }
-        try { if (-not $bgErr -and $j.PS.Streams.Error.Count -gt 0) { $bgErr = [string]$j.PS.Streams.Error[0] } } catch {}
-        try { $j.PS.Dispose(); $j.RS.Dispose() } catch {}
-        # v1.11.2：裏で確かめられなかったときは、画面側でもう一度確かめる（一瞬だけ画面が止まるが確実）
-        if (-not ($res -and $res.Url)) {
-            if ($bgErr) { Write-EngrowLogLine ("更新の確認（裏）: " + $bgErr) "Warn" }
-            $res2 = $null
-            try { $res2 = & $script:UpdateQueryScript ([string[]]$j.Urls) ([string]$j.Tok) } catch { $res2 = @{ Error = $_.Exception.Message } }
-            if ($res2 -and $res2.Url) { $res = $res2 }
-            else {
-                $why = if ($res2 -and $res2.Error) { [string]$res2.Error } elseif ($res -and $res.Error) { [string]$res.Error } elseif ($bgErr) { $bgErr } else { '返事が空でした' }
-                $res = @{ Error = $why }
+            $text = ([string]$t.Result).Trim()
+            if (-not $text.StartsWith('{') -or $text -notmatch '"ok"\s*:') {
+                $script:UpdLastError = 'PC管理パッケージではない返事でした'
+                Skip-UpdateUrl $cur.U
+                if (-not (Start-NextUpdateAttempt)) { Complete-UpdateAttempts @{ Error = $script:UpdLastError } }
+                return
             }
-        }
-        Complete-StartupUpdateCheck -Result $res
-    })
+            if ($cur.T -and $text -match '"error"\s*:\s*"unauthorized"') {
+                # 古いトークン → 同じURLにトークンなしで聞き直す（キューの次がそれ）
+                $script:UpdLastError = 'APIトークンが断られました'
+                if (-not (Start-NextUpdateAttempt)) { Complete-UpdateAttempts @{ Error = $script:UpdLastError } }
+                return
+            }
+            Complete-UpdateAttempts @{ Raw = $text; Url = $cur.U; Token = $cur.T }
+        })
+    }
     $script:UpdTimer.Start()
 }
 
