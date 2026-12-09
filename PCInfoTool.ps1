@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.13.0
+# v1.14.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -129,9 +129,12 @@ param(
 #   ・【v1.13.0】キーボードのショートカットキー（既定 Ctrl+Alt+P）で起動できるようにする。
 #     C の exe で動いたときに、スタートメニュー（全ユーザー）にキーつきのショートカットを作る。
 #     キーは設定画面で変えられる（空欄でキーなし）
+#   ・【v1.14.0】設定画面をカテゴリごとのタブに分けた（基本／送信先／情報収集／メンテナンス／
+#     レポート／自動実行／一時対処）。間隔などは、そのメンテナンスをオンにしたときだけ触れる。
+#     自動実行のタスクは、チェックを変えたときだけ登録し直す（保存のたびに作り直していた）
 # =====================================================
 
-$script:AppVersion = "1.13.0"
+$script:AppVersion = "1.14.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -581,6 +584,35 @@ $script:I18N = @{
         err_hotkey          = "・ショートカットキーの形が違うので、変えませんでした（例：Ctrl+Alt+P）"
         err_hotkey_save     = "・ショートカットを作れませんでした："
         settings_autoclose_sec = "自動で閉じるまでの秒数"
+        tab_general         = "基本"
+        tab_connection      = "送信先"
+        tab_collect         = "情報収集"
+        tab_maint           = "メンテナンス"
+        tab_report          = "レポート"
+        tab_background      = "自動実行"
+        tab_tempfix         = "一時対処"
+        sec_display         = "表示"
+        sec_launch          = "起動と終了"
+        sec_update          = "更新とログ"
+        sec_destination     = "送信先URL"
+        sec_token           = "APIトークン"
+        settings_api_token_short = "APIトークン（ふだんは空欄）"
+        note_api_token      = "空欄なら、PC管理の「トークンなしの仮受付」に届きます（登録済みのPCは、シリアルで元の機器に入ります）。古いトークンを断られたときは、自動でトークンなしに切り替えます。自動更新はトークンなしでも動きます。"
+        note_gas_fallback   = "上書きしたURLに届かない・PC管理ではないときは、exe に入っているURLで送り直し、届いたら上書きを自動で消します。"
+        sec_eventlog        = "イベントログ"
+        sec_disk            = "ディスク"
+        sec_other_checks    = "そのほかの確認"
+        note_maint_order    = "Go！の順番：情報の収集 → 送信 → 復元ポイント → クリーンアップ → メモリ → デフラグ → OneDrive → システム修復（いちばん最後）"
+        sec_safety          = "安全のために"
+        sec_cleanup         = "クリーンアップ・最適化"
+        sec_repair          = "システム修復（SFC/DISM）"
+        note_repair         = "確認なしで、Go！の最後に DISM → SFC の順で行います。24時間以内に行っていれば飛ばします（手動のボタンはいつでも実行できます）。"
+        sec_report          = "お客様向けレポート"
+        sec_startup         = "自動実行"
+        sec_popup           = "完了のお知らせ"
+        note_background     = "バックグラウンド実行では、完了ポップアップ以外の確認は出ません。ログは exe と同じフォルダーの Logs に残ります。自動実行はタスクスケジューラに「{0}」の名前で登録されます。"
+        note_tempfix        = "トラブルのときの一時的な対処です。解決したら元に戻してください。"
+        note_onedrive_auto  = "Go！では、どのユーザーもサインインしていなければ自動で無効にします（使っているPCは知らせるだけ）。"
         console_note        = "処理中です。このウィンドウは閉じないでください（閉じると処理が中断されます）"
         console_done        = "完了しました。このウィンドウは数秒後に自動で閉じます"
         autoclose_countdown = "すべての処理が完了しました。{0}秒後に自動で閉じます"
@@ -862,6 +894,35 @@ $script:I18N = @{
         err_hotkey          = "・단축키 형식이 올바르지 않아 변경하지 않았습니다（예: Ctrl+Alt+P）"
         err_hotkey_save     = "・바로 가기를 만들지 못했습니다:"
         settings_autoclose_sec = "자동으로 닫히기까지의 시간（초）"
+        tab_general         = "기본"
+        tab_connection      = "전송 대상"
+        tab_collect         = "정보 수집"
+        tab_maint           = "유지 관리"
+        tab_report          = "리포트"
+        tab_background      = "자동 실행"
+        tab_tempfix         = "임시 조치"
+        sec_display         = "표시"
+        sec_launch          = "실행과 종료"
+        sec_update          = "업데이트와 로그"
+        sec_destination     = "전송 대상 URL"
+        sec_token           = "API 토큰"
+        settings_api_token_short = "API 토큰（보통은 비워 둠）"
+        note_api_token      = "비워 두면 PC 관리의 「토큰 없는 임시 접수」로 전송됩니다（등록된 PC는 시리얼로 원래 기기에 들어갑니다）. 오래된 토큰이 거부되면 자동으로 토큰 없이 보냅니다. 자동 업데이트는 토큰 없이도 동작합니다."
+        note_gas_fallback   = "덮어쓴 URL로 전송되지 않거나 PC 관리가 아닌 경우, exe에 들어 있는 URL로 다시 보내고 성공하면 덮어쓴 URL을 자동으로 지웁니다."
+        sec_eventlog        = "이벤트 로그"
+        sec_disk            = "디스크"
+        sec_other_checks    = "기타 확인"
+        note_maint_order    = "Go!의 순서: 정보 수집 → 전송 → 복원 지점 → 정리 → 메모리 → 조각 모음 → OneDrive → 시스템 복구（맨 마지막）"
+        sec_safety          = "안전을 위해"
+        sec_cleanup         = "정리・최적화"
+        sec_repair          = "시스템 복구（SFC/DISM）"
+        note_repair         = "확인 없이 Go!의 마지막에 DISM → SFC 순서로 실행합니다. 24시간 이내에 실행했다면 건너뜁니다（수동 버튼은 언제든 실행 가능）."
+        sec_report          = "고객용 리포트"
+        sec_startup         = "자동 실행"
+        sec_popup           = "완료 알림"
+        note_background     = "백그라운드 실행에서는 완료 팝업 외의 확인 창이 표시되지 않습니다. 로그는 exe와 같은 폴더의 Logs에 남습니다. 자동 실행은 작업 스케줄러에 「{0}」 이름으로 등록됩니다."
+        note_tempfix        = "문제가 있을 때의 임시 조치입니다. 해결되면 원래대로 되돌려 주세요."
+        note_onedrive_auto  = "Go!에서는 어떤 사용자도 로그인하지 않았다면 자동으로 비활성화합니다（사용 중인 PC는 알리기만 함）."
         console_note        = "처리 중입니다. 이 창을 닫지 마세요（닫으면 처리가 중단됩니다）"
         console_done        = "완료되었습니다. 이 창은 몇 초 후 자동으로 닫힙니다"
         autoclose_countdown = "모든 처리가 완료되었습니다. {0}초 후 자동으로 닫힙니다"
@@ -1586,485 +1647,276 @@ PC 상태를 확인하여 전송하고, 그 후 간단한 유지보수를 합니
 }
 
 function Show-SettingsForm {
-
+    # v1.14.0：項目が増えて1枚の長い画面では探しにくかったため、カテゴリごとのタブに分けた
     $cfg = Get-EngrowConfig
 
     $f = New-Object System.Windows.Forms.Form
     $f.Text = T "settings_title"
-    $f.Size = New-Object System.Drawing.Size(500, 560)
+    $f.ClientSize = New-Object System.Drawing.Size(560, 560)
     $f.StartPosition = "CenterScreen"
     $f.FormBorderStyle = "FixedDialog"
     $f.MaximizeBox = $false
+    $f.MinimizeBox = $false
     $f.TopMost = $false
-    $f.AutoScroll = $true
-    if ($script:MainForm -and -not $script:MainForm.IsDisposed) {
-        $f.Owner = $script:MainForm
-    }
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9)
+    if ($script:MainForm -and -not $script:MainForm.IsDisposed) { $f.Owner = $script:MainForm }
+    $fontSection = New-Object System.Drawing.Font("Yu Gothic UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $clrNote = [System.Drawing.Color]::FromArgb(110, 118, 126)
+    $clrWarn = [System.Drawing.Color]::Firebrick
+    $clrSection = [System.Drawing.Color]::FromArgb(30, 110, 200)
 
-    $y = 15
-    function Add-Label($text, $y) {
+    $tabs = New-Object System.Windows.Forms.TabControl
+    $tabs.Location = New-Object System.Drawing.Point(8, 8)
+    $tabs.Size = New-Object System.Drawing.Size(544, 498)
+    $tabs.Padding = New-Object System.Drawing.Point(10, 5)
+    $f.Controls.Add($tabs)
+
+    # ----- 部品を置くための小さな関数（いまのタブと、縦の位置 Y を覚えておく） -----
+    $L = @{ P = $null; Y = 0 }
+    $W = 488   # タブの中で使える幅
+
+    function New-Page([string]$Title) {
+        $p = New-Object System.Windows.Forms.TabPage
+        $p.Text = $Title
+        $p.AutoScroll = $true
+        $p.UseVisualStyleBackColor = $true
+        [void]$tabs.TabPages.Add($p)
+        $L.P = $p; $L.Y = 12
+    }
+    function Add-Section([string]$Text) {
+        if ($L.Y -gt 12) { $L.Y += 8 }
         $l = New-Object System.Windows.Forms.Label
-        $l.Text = $text
-        $l.Location = New-Object System.Drawing.Point(15, $y)
-        $l.Size = New-Object System.Drawing.Size(460, 20)
-        $f.Controls.Add($l)
+        $l.Text = $Text
+        $l.Font = $fontSection
+        $l.ForeColor = $clrSection
+        $l.Location = New-Object System.Drawing.Point(12, $L.Y)
+        $l.Size = New-Object System.Drawing.Size($W, 20)
+        $L.P.Controls.Add($l)
+        $L.Y += 26
+    }
+    function Add-Note([string]$Text, [int]$Height = 18, [int]$Indent = 0, $Color = $null) {
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $Text
+        $l.ForeColor = if ($Color) { $Color } else { $clrNote }
+        $l.Location = New-Object System.Drawing.Point((14 + $Indent), $L.Y)
+        $l.Size = New-Object System.Drawing.Size(($W - $Indent), $Height)
+        $L.P.Controls.Add($l)
+        $L.Y += $Height + 6
+        return $l
+    }
+    function Add-Check([string]$Text, [bool]$Checked, [int]$Indent = 0, [int]$Height = 22) {
+        $c = New-Object System.Windows.Forms.CheckBox
+        $c.Text = $Text
+        $c.Checked = $Checked
+        $c.Location = New-Object System.Drawing.Point((14 + $Indent), $L.Y)
+        $c.Size = New-Object System.Drawing.Size(($W - $Indent), $Height)
+        $L.P.Controls.Add($c)
+        $L.Y += $Height + 4
+        return $c
+    }
+    # 左に説明、右に数字の欄（同じ行）
+    function Add-Num([string]$Text, $Value, [int]$Min, [int]$Max, [int]$Indent = 0) {
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $Text
+        $l.Location = New-Object System.Drawing.Point((14 + $Indent), ($L.Y + 3))
+        $l.Size = New-Object System.Drawing.Size((390 - $Indent), 34)
+        $L.P.Controls.Add($l)
+        $n = New-Object System.Windows.Forms.NumericUpDown
+        $n.Location = New-Object System.Drawing.Point(414, $L.Y)
+        $n.Size = New-Object System.Drawing.Size(72, 22)
+        $n.Minimum = $Min
+        $n.Maximum = $Max
+        # 保存済みの値が範囲外だと例外で画面が作れなくなるので、範囲内に収めてから入れる
+        try { $v = [decimal]$Value } catch { $v = [decimal]$Min }
+        if ($v -lt $Min) { $v = [decimal]$Min }
+        if ($v -gt $Max) { $v = [decimal]$Max }
+        $n.Value = $v
+        $L.P.Controls.Add($n)
+        $L.Y += 38
+        return $n
+    }
+    # 上に説明、下に入力欄
+    function Add-Text([string]$Label, [string]$Value, [int]$Width = 0) {
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $Label
+        $l.Location = New-Object System.Drawing.Point(14, $L.Y)
+        $l.Size = New-Object System.Drawing.Size($W, 18)
+        $L.P.Controls.Add($l)
+        $L.Y += 20
+        $t = New-Object System.Windows.Forms.TextBox
+        $t.Text = $Value
+        $t.Location = New-Object System.Drawing.Point(14, $L.Y)
+        $t.Size = New-Object System.Drawing.Size($(if ($Width -gt 0) { $Width } else { $W }), 22)
+        $L.P.Controls.Add($t)
+        $L.Y += 28
+        return $t
     }
 
-    # 保存済みの設定値がNumericUpDownの許容範囲（Minimum〜Maximum）外だと、
-    # .Valueへの代入時に例外が発生し、それ以降のコントロール（保存ボタンを含む）が
-    # 一切作られなくなる問題があったため、範囲内に安全にクランプしてから設定する。
-    function Set-SafeNumericValue {
-        param([System.Windows.Forms.NumericUpDown]$Control, $Value)
-        try {
-            $v = [decimal]$Value
-        } catch {
-            $v = $Control.Minimum
-        }
-        if ($v -lt $Control.Minimum) { $v = $Control.Minimum }
-        if ($v -gt $Control.Maximum) { $v = $Control.Maximum }
-        $Control.Value = $v
-    }
-
-    Add-Label (T "settings_language") $y
-    $y += 20
+    # ===== 1. 基本 =====
+    New-Page (T "tab_general")
+    Add-Section (T "sec_display")
+    $lblLang = New-Object System.Windows.Forms.Label
+    $lblLang.Text = T "settings_language"
+    $lblLang.Location = New-Object System.Drawing.Point(14, ($L.Y + 3))
+    $lblLang.Size = New-Object System.Drawing.Size(120, 20)
+    $L.P.Controls.Add($lblLang)
     $cmbLanguage = New-Object System.Windows.Forms.ComboBox
-    $cmbLanguage.Location = New-Object System.Drawing.Point(15, $y)
-    $cmbLanguage.Size = New-Object System.Drawing.Size(200, 22)
+    $cmbLanguage.Location = New-Object System.Drawing.Point(140, $L.Y)
+    $cmbLanguage.Size = New-Object System.Drawing.Size(160, 22)
     $cmbLanguage.DropDownStyle = "DropDownList"
-    $cmbLanguage.Items.Add("日本語") | Out-Null
-    $cmbLanguage.Items.Add("한국어") | Out-Null
+    [void]$cmbLanguage.Items.Add("日本語")
+    [void]$cmbLanguage.Items.Add("한국어")
     $cmbLanguage.SelectedIndex = if ($cfg.Language -eq "ko") { 1 } else { 0 }
-    $f.Controls.Add($cmbLanguage)
-    $y += 22
+    $L.P.Controls.Add($cmbLanguage)
+    $L.Y += 28
+    [void](Add-Note (T "settings_lang_note"))
 
-    $lblLangNote = New-Object System.Windows.Forms.Label
-    $lblLangNote.Text = T "settings_lang_note"
-    $lblLangNote.Location = New-Object System.Drawing.Point(15, $y)
-    $lblLangNote.Size = New-Object System.Drawing.Size(460, 18)
-    $lblLangNote.ForeColor = [System.Drawing.Color]::Gray
-    $f.Controls.Add($lblLangNote)
-    $y += 30
+    Add-Section (T "sec_launch")
+    $txtHotkey = Add-Text (T "settings_hotkey") ([string]$cfg.ShortcutHotkey) 180
+    $L.Y -= 28
+    $lblHk = New-Object System.Windows.Forms.Label
+    $lblHk.Text = T "settings_hotkey_note"
+    $lblHk.ForeColor = $clrNote
+    $lblHk.Location = New-Object System.Drawing.Point(204, ($L.Y + 3))
+    $lblHk.Size = New-Object System.Drawing.Size(296, 20)
+    $L.P.Controls.Add($lblHk)
+    $L.Y += 28
+    $chkAutoClose = Add-Check (T "settings_autoclose") ([bool]$cfg.AutoCloseAfterRun)
+    $chkShowConsole = Add-Check (T "settings_showconsole") ([bool]$cfg.ShowCommandWindow)
 
-    Add-Label (T "settings_gas_url") $y
-    $y += 20
-    $txtGasUrl = New-Object System.Windows.Forms.TextBox
-    $txtGasUrl.Location = New-Object System.Drawing.Point(15, $y)
-    $txtGasUrl.Size = New-Object System.Drawing.Size(460, 22)
-    $txtGasUrl.Text = $cfg.GasUrlOverride
-    $f.Controls.Add($txtGasUrl)
-    $y += 24
+    Add-Section (T "sec_update")
+    $chkAutoUpdate = Add-Check (T "settings_autoupdate") ([bool]$cfg.AutoUpdateEnabled)
+    $numLogRetention = Add-Num (T "settings_log_retention") $cfg.LogRetentionDays 0 365
 
-    $lblGasBuiltIn = New-Object System.Windows.Forms.Label
-    $lblGasBuiltIn.Text = if ([string]$script:BuiltInGasUrl -and [string]$script:BuiltInGasUrl -notmatch 'ここに') { (T "settings_gas_url_builtin") -f $script:BuiltInGasUrl } else { T "settings_gas_url_none" }
-    $lblGasBuiltIn.Location = New-Object System.Drawing.Point(15, $y)
-    $lblGasBuiltIn.Size = New-Object System.Drawing.Size(460, 30)
-    $lblGasBuiltIn.ForeColor = [System.Drawing.Color]::Gray
-    $f.Controls.Add($lblGasBuiltIn)
-    $y += 36
+    # ===== 2. 送信先 =====
+    New-Page (T "tab_connection")
+    Add-Section (T "sec_destination")
+    $txtGasUrl = Add-Text (T "settings_gas_url") ([string]$cfg.GasUrlOverride)
+    $builtInText = if ([string]$script:BuiltInGasUrl -and [string]$script:BuiltInGasUrl -notmatch 'ここに') { (T "settings_gas_url_builtin") -f $script:BuiltInGasUrl } else { T "settings_gas_url_none" }
+    [void](Add-Note $builtInText 34)
+    [void](Add-Note (T "note_gas_fallback") 34)
+    Add-Section (T "sec_token")
+    $txtApiToken = Add-Text (T "settings_api_token_short") ([string]$cfg.ApiToken)
+    [void](Add-Note (T "note_api_token") 50)
 
-    Add-Label (T "settings_api_token") $y
-    $y += 20
-    $txtApiToken = New-Object System.Windows.Forms.TextBox
-    $txtApiToken.Location = New-Object System.Drawing.Point(15, $y)
-    $txtApiToken.Size = New-Object System.Drawing.Size(460, 22)
-    $txtApiToken.Text = $cfg.ApiToken
-    $f.Controls.Add($txtApiToken)
-    $y += 35
+    # ===== 3. 情報収集 =====
+    New-Page (T "tab_collect")
+    Add-Section (T "sec_eventlog")
+    $numDaysAgo = Add-Num (T "settings_days_ago") $cfg.DaysAgo 1 90
+    $chkEventCritical = Add-Check (T "settings_event_critical") ([bool]$cfg.EventLogCriticalEnabled)
+    $txtEventExcluded = Add-Text (T "settings_event_excluded") ([string]$cfg.EventLogExcludedIds)
+    $numEventTopN = Add-Num (T "settings_event_topn") $cfg.EventLogTopN 1 50
+    Add-Section (T "sec_disk")
+    $chkDiskSystemOnly = Add-Check (T "settings_disk_system_only") ([bool]$cfg.DiskSystemDriveOnly) 0 34
+    $numDiskAlert = Add-Num (T "settings_disk_alert") $cfg.DiskAlertThreshold 50 99
+    $chkBeep = Add-Check (T "settings_beep") ([bool]$cfg.EnableBeep)
+    $chkDiskEventExternal = Add-Check (T "settings_diskevent_external") ([bool]$cfg.DiskEventLogIncludeExternal) 0 34
+    $numDiskEventRetry = Add-Num (T "settings_diskevent_retry") $cfg.DiskEventRetryThreshold 1 100
+    [void](Add-Note (T "diag_note") 34)
+    Add-Section (T "sec_other_checks")
+    $numUptimeWarn = Add-Num (T "settings_uptime_warn") $cfg.UptimeWarnDays 1 365
+    $chkWinUpdate = Add-Check (T "settings_winupdate_check") ([bool]$cfg.WindowsUpdateCheckEnabled) 0 34
 
-    Add-Label (T "settings_days_ago") $y
-    $numDaysAgo = New-Object System.Windows.Forms.NumericUpDown
-    $numDaysAgo.Location = New-Object System.Drawing.Point(230, $y)
-    $numDaysAgo.Size = New-Object System.Drawing.Size(60, 22)
-    $numDaysAgo.Minimum = 1
-    $numDaysAgo.Maximum = 90
-    Set-SafeNumericValue -Control $numDaysAgo -Value $cfg.DaysAgo
-    $f.Controls.Add($numDaysAgo)
-    $numDaysAgo.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 35
+    # ===== 4. メンテナンス =====
+    New-Page (T "tab_maint")
+    [void](Add-Note (T "note_maint_order") 34)
+    Add-Section (T "sec_safety")
+    $chkRestorePoint = Add-Check (T "settings_restorepoint") ([bool]$cfg.CreateRestorePoint) 0 34
+    Add-Section (T "sec_cleanup")
+    $chkDiskCleanup = Add-Check (T "settings_diskcleanup") ([bool]$cfg.DiskCleanupEnabled)
+    $numDiskCleanupInterval = Add-Num (T "settings_diskcleanup_interval") $cfg.DiskCleanupIntervalDays 1 90 20
+    $chkMemOpt = Add-Check (T "settings_memopt") ([bool]$cfg.MemoryOptimizeEnabled)
+    $chkDefrag = Add-Check (T "settings_defrag") ([bool]$cfg.DefragEnabled)
+    $numDefragInterval = Add-Num (T "settings_defrag_interval") $cfg.DefragIntervalDays 1 90 20
+    Add-Section (T "sec_repair")
+    $chkDismEnabled = Add-Check (T "settings_dism") ([bool]$cfg.DismRepairEnabled)
+    $chkSfcEnabled = Add-Check (T "settings_sfc") ([bool]$cfg.SfcRepairEnabled)
+    [void](Add-Note (T "note_repair") 34)
+    # 間隔は、そのメンテナンスをオンにしているときだけ触れるようにする
+    $numDiskCleanupInterval.Enabled = $chkDiskCleanup.Checked
+    $chkDiskCleanup.Add_CheckedChanged({ $numDiskCleanupInterval.Enabled = $chkDiskCleanup.Checked })
+    $numDefragInterval.Enabled = $chkDefrag.Checked
+    $chkDefrag.Add_CheckedChanged({ $numDefragInterval.Enabled = $chkDefrag.Checked })
 
-    $chkEventCritical = New-Object System.Windows.Forms.CheckBox
-    $chkEventCritical.Text = T "settings_event_critical"
-    $chkEventCritical.Location = New-Object System.Drawing.Point(15, $y)
-    $chkEventCritical.Size = New-Object System.Drawing.Size(460, 22)
-    $chkEventCritical.Checked = [bool]$cfg.EventLogCriticalEnabled
-    $f.Controls.Add($chkEventCritical)
-    $y += 26
-
-    Add-Label (T "settings_event_excluded") $y
-    $y += 20
-    $txtEventExcluded = New-Object System.Windows.Forms.TextBox
-    $txtEventExcluded.Location = New-Object System.Drawing.Point(15, $y)
-    $txtEventExcluded.Size = New-Object System.Drawing.Size(460, 22)
-    $txtEventExcluded.Text = $cfg.EventLogExcludedIds
-    $f.Controls.Add($txtEventExcluded)
-    $y += 35
-
-    Add-Label (T "settings_event_topn") $y
-    $numEventTopN = New-Object System.Windows.Forms.NumericUpDown
-    $numEventTopN.Location = New-Object System.Drawing.Point(280, $y)
-    $numEventTopN.Size = New-Object System.Drawing.Size(60, 22)
-    $numEventTopN.Minimum = 1
-    $numEventTopN.Maximum = 50
-    Set-SafeNumericValue -Control $numEventTopN -Value $cfg.EventLogTopN
-    $f.Controls.Add($numEventTopN)
-    $numEventTopN.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 35
-
-    Add-Label (T "settings_disk_alert") $y
-    $numDiskAlert = New-Object System.Windows.Forms.NumericUpDown
-    $numDiskAlert.Location = New-Object System.Drawing.Point(300, $y)
-    $numDiskAlert.Size = New-Object System.Drawing.Size(60, 22)
-    $numDiskAlert.Minimum = 50
-    $numDiskAlert.Maximum = 99
-    Set-SafeNumericValue -Control $numDiskAlert -Value $cfg.DiskAlertThreshold
-    $f.Controls.Add($numDiskAlert)
-    $numDiskAlert.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 40
-
-    Add-Label (T "settings_uptime_warn") $y
-    $numUptimeWarn = New-Object System.Windows.Forms.NumericUpDown
-    $numUptimeWarn.Location = New-Object System.Drawing.Point(300, $y)
-    $numUptimeWarn.Size = New-Object System.Drawing.Size(60, 22)
-    $numUptimeWarn.Minimum = 1
-    $numUptimeWarn.Maximum = 365
-    Set-SafeNumericValue -Control $numUptimeWarn -Value $cfg.UptimeWarnDays
-    $f.Controls.Add($numUptimeWarn)
-    $numUptimeWarn.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 40
-
-    Add-Label (T "settings_jitter") $y
-    $numJitter = New-Object System.Windows.Forms.NumericUpDown
-    $numJitter.Location = New-Object System.Drawing.Point(300, $y)
-    $numJitter.Size = New-Object System.Drawing.Size(60, 22)
-    $numJitter.Minimum = 0
-    $numJitter.Maximum = 60
-    Set-SafeNumericValue -Control $numJitter -Value $cfg.ScheduledJitterMaxMinutes
-    $f.Controls.Add($numJitter)
-    $numJitter.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 40
-
-    $chkDiskSystemOnly = New-Object System.Windows.Forms.CheckBox
-    $chkDiskSystemOnly.Text = T "settings_disk_system_only"
-    $chkDiskSystemOnly.Location = New-Object System.Drawing.Point(15, $y)
-    $chkDiskSystemOnly.Size = New-Object System.Drawing.Size(460, 22)
-    $chkDiskSystemOnly.Checked = [bool]$cfg.DiskSystemDriveOnly
-    $f.Controls.Add($chkDiskSystemOnly)
-    $y += 26
-
-    $chkDiskEventExternal = New-Object System.Windows.Forms.CheckBox
-    $chkDiskEventExternal.Text = T "settings_diskevent_external"
-    $chkDiskEventExternal.Location = New-Object System.Drawing.Point(15, $y)
-    $chkDiskEventExternal.Size = New-Object System.Drawing.Size(460, 22)
-    $chkDiskEventExternal.Checked = [bool]$cfg.DiskEventLogIncludeExternal
-    $f.Controls.Add($chkDiskEventExternal)
-    $y += 30
-
-    Add-Label (T "settings_diskevent_retry") $y
-    $numDiskEventRetry = New-Object System.Windows.Forms.NumericUpDown
-    $numDiskEventRetry.Location = New-Object System.Drawing.Point(320, $y)
-    $numDiskEventRetry.Size = New-Object System.Drawing.Size(60, 22)
-    $numDiskEventRetry.Minimum = 1
-    $numDiskEventRetry.Maximum = 100
-    Set-SafeNumericValue -Control $numDiskEventRetry -Value $cfg.DiskEventRetryThreshold
-    $f.Controls.Add($numDiskEventRetry)
-    $numDiskEventRetry.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 40
-
-    $chkBeep = New-Object System.Windows.Forms.CheckBox
-    $chkBeep.Text = T "settings_beep"
-    $chkBeep.Location = New-Object System.Drawing.Point(15, $y)
-    $chkBeep.Size = New-Object System.Drawing.Size(460, 22)
-    $chkBeep.Checked = [bool]$cfg.EnableBeep
-    $f.Controls.Add($chkBeep)
-    $y += 35
-
-    $sep1 = New-Object System.Windows.Forms.Label
-    $sep1.Text = T "sep_repair"
-    $sep1.Location = New-Object System.Drawing.Point(15, $y)
-    $sep1.Size = New-Object System.Drawing.Size(460, 18)
-    $sep1.ForeColor = [System.Drawing.Color]::DimGray
-    $f.Controls.Add($sep1)
-    $y += 24
-
-    $chkSfcEnabled = New-Object System.Windows.Forms.CheckBox
-    $chkSfcEnabled.Text = T "settings_sfc"
-    $chkSfcEnabled.Location = New-Object System.Drawing.Point(15, $y)
-    $chkSfcEnabled.Size = New-Object System.Drawing.Size(460, 22)
-    $chkSfcEnabled.Checked = [bool]$cfg.SfcRepairEnabled
-    $f.Controls.Add($chkSfcEnabled)
-    $y += 26
-
-    $chkDismEnabled = New-Object System.Windows.Forms.CheckBox
-    $chkDismEnabled.Text = T "settings_dism"
-    $chkDismEnabled.Location = New-Object System.Drawing.Point(15, $y)
-    $chkDismEnabled.Size = New-Object System.Drawing.Size(460, 22)
-    $chkDismEnabled.Checked = [bool]$cfg.DismRepairEnabled
-    $f.Controls.Add($chkDismEnabled)
-    $y += 26
-
-    $sep2 = New-Object System.Windows.Forms.Label
-    $sep2.Text = T "sep_cleanup"
-    $sep2.Location = New-Object System.Drawing.Point(15, $y)
-    $sep2.Size = New-Object System.Drawing.Size(460, 18)
-    $sep2.ForeColor = [System.Drawing.Color]::DimGray
-    $f.Controls.Add($sep2)
-    $y += 24
-
-    $chkDiskCleanup = New-Object System.Windows.Forms.CheckBox
-    $chkDiskCleanup.Text = T "settings_diskcleanup"
-    $chkDiskCleanup.Location = New-Object System.Drawing.Point(15, $y)
-    $chkDiskCleanup.Size = New-Object System.Drawing.Size(460, 22)
-    $chkDiskCleanup.Checked = [bool]$cfg.DiskCleanupEnabled
-    $f.Controls.Add($chkDiskCleanup)
-    $y += 26
-
-    Add-Label (T "settings_diskcleanup_interval") $y
-    $numDiskCleanupInterval = New-Object System.Windows.Forms.NumericUpDown
-    $numDiskCleanupInterval.Location = New-Object System.Drawing.Point(35, ($y + 20))
-    $numDiskCleanupInterval.Size = New-Object System.Drawing.Size(70, 22)
-    $numDiskCleanupInterval.Minimum = 1
-    $numDiskCleanupInterval.Maximum = 90
-    Set-SafeNumericValue -Control $numDiskCleanupInterval -Value $cfg.DiskCleanupIntervalDays
-    $f.Controls.Add($numDiskCleanupInterval)
-    $y += 46
-
-    $chkMemOpt = New-Object System.Windows.Forms.CheckBox
-    $chkMemOpt.Text = T "settings_memopt"
-    $chkMemOpt.Location = New-Object System.Drawing.Point(15, $y)
-    $chkMemOpt.Size = New-Object System.Drawing.Size(460, 22)
-    $chkMemOpt.Checked = [bool]$cfg.MemoryOptimizeEnabled
-    $f.Controls.Add($chkMemOpt)
-    $y += 26
-
-    $chkDefrag = New-Object System.Windows.Forms.CheckBox
-    $chkDefrag.Text = T "settings_defrag"
-    $chkDefrag.Location = New-Object System.Drawing.Point(15, $y)
-    $chkDefrag.Size = New-Object System.Drawing.Size(460, 22)
-    $chkDefrag.Checked = [bool]$cfg.DefragEnabled
-    $f.Controls.Add($chkDefrag)
-    $y += 26
-
-    Add-Label (T "settings_defrag_interval") $y
-    $numDefragInterval = New-Object System.Windows.Forms.NumericUpDown
-    $numDefragInterval.Location = New-Object System.Drawing.Point(35, ($y + 20))
-    $numDefragInterval.Size = New-Object System.Drawing.Size(70, 22)
-    $numDefragInterval.Minimum = 1
-    $numDefragInterval.Maximum = 90
-    Set-SafeNumericValue -Control $numDefragInterval -Value $cfg.DefragIntervalDays
-    $f.Controls.Add($numDefragInterval)
-    $y += 46
-
-    $sepDiag = New-Object System.Windows.Forms.Label
-    $sepDiag.Text = T "sep_diag"
-    $sepDiag.Location = New-Object System.Drawing.Point(15, $y)
-    $sepDiag.Size = New-Object System.Drawing.Size(460, 18)
-    $sepDiag.ForeColor = [System.Drawing.Color]::DimGray
-    $f.Controls.Add($sepDiag)
-    $y += 24
-
-    $lblDiagNote = New-Object System.Windows.Forms.Label
-    $lblDiagNote.Text = T "diag_note"
-    $lblDiagNote.Location = New-Object System.Drawing.Point(15, $y)
-    $lblDiagNote.Size = New-Object System.Drawing.Size(460, 18)
-    $lblDiagNote.ForeColor = [System.Drawing.Color]::Gray
-    $f.Controls.Add($lblDiagNote)
-    $y += 24
-
-    $chkWinUpdate = New-Object System.Windows.Forms.CheckBox
-    $chkWinUpdate.Text = T "settings_winupdate_check"
-    $chkWinUpdate.Location = New-Object System.Drawing.Point(15, $y)
-    $chkWinUpdate.Size = New-Object System.Drawing.Size(460, 34)
-    $chkWinUpdate.Checked = [bool]$cfg.WindowsUpdateCheckEnabled
-    $f.Controls.Add($chkWinUpdate)
-    $y += 40
-
-    $chkWuDisable = New-Object System.Windows.Forms.CheckBox
-    $chkWuDisable.Text = T "settings_winupdate_disable"
-    $chkWuDisable.Location = New-Object System.Drawing.Point(15, $y)
-    $chkWuDisable.Size = New-Object System.Drawing.Size(460, 22)
-    # 設定ファイルではなく、実際にレジストリ/サービスの状態を見て初期状態を決める
-    $chkWuDisable.Checked = Test-WindowsUpdateDisabled
-    $f.Controls.Add($chkWuDisable)
-    $y += 24
-
-    $lblWuWarn = New-Object System.Windows.Forms.Label
-    $lblWuWarn.Text = "※ " + (T "settings_winupdate_warn")
-    $lblWuWarn.Location = New-Object System.Drawing.Point(35, $y)
-    $lblWuWarn.Size = New-Object System.Drawing.Size(440, 34)
-    $lblWuWarn.ForeColor = [System.Drawing.Color]::Firebrick
-    $f.Controls.Add($lblWuWarn)
-    $y += 44
-
-    $chkOneDriveDisable = New-Object System.Windows.Forms.CheckBox
-    $chkOneDriveDisable.Text = T "settings_onedrive_disable"
-    $chkOneDriveDisable.Location = New-Object System.Drawing.Point(15, $y)
-    $chkOneDriveDisable.Size = New-Object System.Drawing.Size(460, 22)
-    # 設定ファイルではなく、実際にレジストリの状態を見て初期状態を決める
-    $chkOneDriveDisable.Checked = Test-OneDriveDisabled
-    $f.Controls.Add($chkOneDriveDisable)
-    $y += 24
-
-    $lblOdWarn = New-Object System.Windows.Forms.Label
-    $lblOdWarn.Text = "※ " + (T "settings_onedrive_warn")
-    $lblOdWarn.Location = New-Object System.Drawing.Point(35, $y)
-    $lblOdWarn.Size = New-Object System.Drawing.Size(440, 34)
-    $lblOdWarn.ForeColor = [System.Drawing.Color]::Firebrick
-    $f.Controls.Add($lblOdWarn)
-    $y += 44
-
-    $sep3 = New-Object System.Windows.Forms.Label
-    $sep3.Text = T "sep_run"
-    $sep3.Location = New-Object System.Drawing.Point(15, $y)
-    $sep3.Size = New-Object System.Drawing.Size(460, 18)
-    $sep3.ForeColor = [System.Drawing.Color]::DimGray
-    $f.Controls.Add($sep3)
-    $y += 24
-
-    $chkAutoUpdate = New-Object System.Windows.Forms.CheckBox
-    $chkAutoUpdate.Text = T "settings_autoupdate"
-    $chkAutoUpdate.Location = New-Object System.Drawing.Point(15, $y)
-    $chkAutoUpdate.Size = New-Object System.Drawing.Size(460, 22)
-    $chkAutoUpdate.Checked = [bool]$cfg.AutoUpdateEnabled
-    $f.Controls.Add($chkAutoUpdate)
-    $y += 30
-
-    $chkShowConsole = New-Object System.Windows.Forms.CheckBox
-    $chkShowConsole.Text = T "settings_showconsole"
-    $chkShowConsole.Location = New-Object System.Drawing.Point(15, $y)
-    $chkShowConsole.Size = New-Object System.Drawing.Size(460, 22)
-    $chkShowConsole.Checked = [bool]$cfg.ShowCommandWindow
-    $f.Controls.Add($chkShowConsole)
-    $y += 30
-
-    $chkRestorePoint = New-Object System.Windows.Forms.CheckBox
-    $chkRestorePoint.Text = T "settings_restorepoint"
-    $chkRestorePoint.Location = New-Object System.Drawing.Point(15, $y)
-    $chkRestorePoint.Size = New-Object System.Drawing.Size(460, 34)
-    $chkRestorePoint.Checked = [bool]$cfg.CreateRestorePoint
-    $f.Controls.Add($chkRestorePoint)
-    $y += 40
-
-    $chkReport = New-Object System.Windows.Forms.CheckBox
-    $chkReport.Text = T "settings_report"
-    $chkReport.Location = New-Object System.Drawing.Point(15, $y)
-    $chkReport.Size = New-Object System.Drawing.Size(460, 22)
-    $chkReport.Checked = [bool]$cfg.ReportEnabled
-    $f.Controls.Add($chkReport)
-    $y += 26
-
-    Add-Label (T "settings_report_items") $y
-    $y += 20
+    # ===== 5. レポート =====
+    New-Page (T "tab_report")
+    Add-Section (T "sec_report")
+    $chkReport = Add-Check (T "settings_report") ([bool]$cfg.ReportEnabled)
+    [void](Add-Note (T "settings_report_items"))
     $lstReportItems = New-Object System.Windows.Forms.CheckedListBox
-    $lstReportItems.Location = New-Object System.Drawing.Point(35, $y)
-    $lstReportItems.Size = New-Object System.Drawing.Size(440, 140)
+    $lstReportItems.Location = New-Object System.Drawing.Point(14, $L.Y)
+    $lstReportItems.Size = New-Object System.Drawing.Size($W, 300)
     $lstReportItems.CheckOnClick = $true
     $lstReportItems.MultiColumn = $true
-    $lstReportItems.ColumnWidth = 215
+    $lstReportItems.ColumnWidth = 240
     $hiddenNow = @(([string]$cfg.ReportHiddenItems) -split ',' | ForEach-Object { $_.Trim() })
     foreach ($ri in $script:ReportItemKeys) {
         [void]$lstReportItems.Items.Add((T $ri[1]), ($hiddenNow -notcontains $ri[0]))
     }
     $lstReportItems.Enabled = $chkReport.Checked
     $chkReport.Add_CheckedChanged({ $lstReportItems.Enabled = $chkReport.Checked })
-    $f.Controls.Add($lstReportItems)
-    $y += 150
+    $L.P.Controls.Add($lstReportItems)
+    $L.Y += 306
 
-    $chkAutoClose = New-Object System.Windows.Forms.CheckBox
-    $chkAutoClose.Text = T "settings_autoclose"
-    $chkAutoClose.Location = New-Object System.Drawing.Point(15, $y)
-    $chkAutoClose.Size = New-Object System.Drawing.Size(460, 22)
-    $chkAutoClose.Checked = [bool]$cfg.AutoCloseAfterRun
-    $f.Controls.Add($chkAutoClose)
-    $y += 36
-
-    # v1.13.0：起動のショートカットキー
-    Add-Label (T "settings_hotkey") $y
-    $txtHotkey = New-Object System.Windows.Forms.TextBox
-    $txtHotkey.Location = New-Object System.Drawing.Point(15, ($y + 22))
-    $txtHotkey.Size = New-Object System.Drawing.Size(160, 22)
-    $txtHotkey.Text = [string]$cfg.ShortcutHotkey
-    $f.Controls.Add($txtHotkey)
-    $lblHotkeyNote = New-Object System.Windows.Forms.Label
-    $lblHotkeyNote.Text = T "settings_hotkey_note"
-    $lblHotkeyNote.Location = New-Object System.Drawing.Point(185, ($y + 25))
-    $lblHotkeyNote.Size = New-Object System.Drawing.Size(290, 20)
-    $lblHotkeyNote.ForeColor = [System.Drawing.Color]::DimGray
-    $f.Controls.Add($lblHotkeyNote)
-    $y += 56
-
-    $chkSilent = New-Object System.Windows.Forms.CheckBox
-    $chkSilent.Text = T "settings_silent"
-    $chkSilent.Location = New-Object System.Drawing.Point(15, $y)
-    $chkSilent.Size = New-Object System.Drawing.Size(460, 22)
-    $chkSilent.Checked = [bool]$cfg.SilentMode
-    $f.Controls.Add($chkSilent)
-    $y += 30
-
-    $chkStartup = New-Object System.Windows.Forms.CheckBox
-    $chkStartup.Text = T "settings_startup"
-    $chkStartup.Location = New-Object System.Drawing.Point(15, $y)
-    $chkStartup.Size = New-Object System.Drawing.Size(460, 22)
+    # ===== 6. 自動実行 =====
+    New-Page (T "tab_background")
+    Add-Section (T "sec_startup")
     # 設定ファイルではなく、実際にタスクスケジューラへ登録されているかを見て初期状態を決める
-    $chkStartup.Checked = Test-EngrowStartupEnabled
-    $f.Controls.Add($chkStartup)
-    $y += 30
+    $startupNow = Test-EngrowStartupEnabled
+    $chkStartup = Add-Check (T "settings_startup") $startupNow
+    $chkSilent = Add-Check (T "settings_silent") ([bool]$cfg.SilentMode)
+    $numJitter = Add-Num (T "settings_jitter") $cfg.ScheduledJitterMaxMinutes 0 60
+    Add-Section (T "sec_popup")
+    $chkCompletionPopup = Add-Check (T "settings_popup") ([bool]$cfg.SilentCompletionPopupEnabled) 0 34
+    $numPopupTimeout = Add-Num (T "settings_popup_timeout") $cfg.SilentCompletionPopupTimeoutSeconds 3 120 20
+    $numPopupTimeout.Enabled = $chkCompletionPopup.Checked
+    $chkCompletionPopup.Add_CheckedChanged({ $numPopupTimeout.Enabled = $chkCompletionPopup.Checked })
+    [void](Add-Note ((T "note_background") -f $script:StartupTaskName) 52)
 
-    $chkCompletionPopup = New-Object System.Windows.Forms.CheckBox
-    $chkCompletionPopup.Text = T "settings_popup"
-    $chkCompletionPopup.Location = New-Object System.Drawing.Point(15, $y)
-    $chkCompletionPopup.Size = New-Object System.Drawing.Size(460, 22)
-    $chkCompletionPopup.Checked = [bool]$cfg.SilentCompletionPopupEnabled
-    $f.Controls.Add($chkCompletionPopup)
-    $y += 26
+    # ===== 7. 一時対処 =====
+    New-Page (T "tab_tempfix")
+    [void](Add-Note (T "note_tempfix") 34)
+    Add-Section "Windows Update"
+    # 設定ファイルではなく、実際のレジストリ/サービスの状態を見て初期状態を決める
+    $chkWuDisable = Add-Check (T "settings_winupdate_disable") (Test-WindowsUpdateDisabled)
+    [void](Add-Note ("※ " + (T "settings_winupdate_warn")) 50 20 $clrWarn)
+    Add-Section "OneDrive"
+    $chkOneDriveDisable = Add-Check (T "settings_onedrive_disable") (Test-OneDriveDisabled)
+    [void](Add-Note ("※ " + (T "settings_onedrive_warn")) 50 20 $clrWarn)
+    [void](Add-Note (T "note_onedrive_auto") 34 20)
 
-    Add-Label (T "settings_popup_timeout") $y
-    $numPopupTimeout = New-Object System.Windows.Forms.NumericUpDown
-    $numPopupTimeout.Location = New-Object System.Drawing.Point(230, $y)
-    $numPopupTimeout.Size = New-Object System.Drawing.Size(60, 22)
-    $numPopupTimeout.Minimum = 3
-    $numPopupTimeout.Maximum = 120
-    Set-SafeNumericValue -Control $numPopupTimeout -Value $cfg.SilentCompletionPopupTimeoutSeconds
-    $f.Controls.Add($numPopupTimeout)
-    $numPopupTimeout.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 40
-
-    Add-Label (T "settings_log_retention") $y
-    $numLogRetention = New-Object System.Windows.Forms.NumericUpDown
-    $numLogRetention.Location = New-Object System.Drawing.Point(15, ($y + 20))
-    $numLogRetention.Size = New-Object System.Drawing.Size(70, 22)
-    $numLogRetention.Minimum = 0
-    $numLogRetention.Maximum = 365
-    Set-SafeNumericValue -Control $numLogRetention -Value $cfg.LogRetentionDays
-    $f.Controls.Add($numLogRetention)
-    $y += 46
-
-    $lblNote = New-Object System.Windows.Forms.Label
-    $lblNote.Text = T "settings_note"
-    $lblNote.Location = New-Object System.Drawing.Point(15, $y)
-    $lblNote.Size = New-Object System.Drawing.Size(460, 55)
-    $lblNote.ForeColor = [System.Drawing.Color]::Gray
-    $f.Controls.Add($lblNote)
-    $y += 70
+    # ----- 下の帯：バージョンと 保存／キャンセル -----
+    $lblVer = New-Object System.Windows.Forms.Label
+    $lblVer.Text = "PC情報取得ツール v" + $script:AppVersion
+    $lblVer.ForeColor = $clrNote
+    $lblVer.Location = New-Object System.Drawing.Point(12, 524)
+    $lblVer.Size = New-Object System.Drawing.Size(300, 20)
+    $f.Controls.Add($lblVer)
 
     $btnSave = New-Object System.Windows.Forms.Button
     $btnSave.Text = T "btn_save"
-    $btnSave.Location = New-Object System.Drawing.Point(295, $y)
-    $btnSave.Size = New-Object System.Drawing.Size(85, 30)
+    $btnSave.Location = New-Object System.Drawing.Point(366, 516)
+    $btnSave.Size = New-Object System.Drawing.Size(88, 32)
     $f.Controls.Add($btnSave)
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = T "btn_cancel"
-    $btnCancel.Location = New-Object System.Drawing.Point(390, $y)
-    $btnCancel.Size = New-Object System.Drawing.Size(85, 30)
+    $btnCancel.Location = New-Object System.Drawing.Point(462, 516)
+    $btnCancel.Size = New-Object System.Drawing.Size(88, 32)
     $f.Controls.Add($btnCancel)
+    $f.CancelButton = $btnCancel
 
-    # 画面の高さに収まらない場合は、ウィンドウの高さを画面サイズ内に収め、
-    # はみ出した分はAutoScrollでスクロールして見られるようにする
-    $desiredHeight = $y + 110
-    $maxHeight = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height - 60
-    $f.Height = [Math]::Min($desiredHeight, $maxHeight)
+    # 画面が小さいPCでは、高さを画面に収める（タブの中はスクロールできる）
+    $maxH = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height - 60
+    if ($f.Height -gt $maxH) {
+        $diff = $f.Height - $maxH
+        $f.Height = $maxH
+        $tabs.Height -= $diff
+        foreach ($c in @($lblVer, $btnSave, $btnCancel)) { $c.Top -= $diff }
+    }
 
     $btnSave.Add_Click({
+        $hotkeyOk = ($null -ne (ConvertTo-HotkeyText $txtHotkey.Text))
         $newCfg = [ordered]@{
             Language              = if ($cmbLanguage.SelectedIndex -eq 1) { "ko" } else { "ja" }
             GasUrlOverride        = $(if ($txtGasUrl.Text.Trim() -eq [string]$script:BuiltInGasUrl) { "" } else { $txtGasUrl.Text.Trim() })
@@ -2087,7 +1939,7 @@ function Show-SettingsForm {
             AutoUpdateEnabled     = $chkAutoUpdate.Checked
             ShowCommandWindow     = $chkShowConsole.Checked
             AutoCloseAfterRun     = $chkAutoClose.Checked
-            ShortcutHotkey        = $(if ($null -ne (ConvertTo-HotkeyText $txtHotkey.Text)) { ConvertTo-HotkeyText $txtHotkey.Text } else { [string]$cfg.ShortcutHotkey })
+            ShortcutHotkey        = $(if ($hotkeyOk) { ConvertTo-HotkeyText $txtHotkey.Text } else { [string]$cfg.ShortcutHotkey })
             ReportEnabled         = $chkReport.Checked
             ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
             CreateRestorePoint    = $chkRestorePoint.Checked
@@ -2102,14 +1954,14 @@ function Show-SettingsForm {
         }
         Save-EngrowConfig -Config $newCfg
 
-        $startupOk = Set-EngrowStartup -Enable $chkStartup.Checked
-        # v1.11.0：変えたときだけ反映する（前は保存のたびに OneDrive を起動し直し、Windows Update のサービスも触っていた）
-        $wuOk = $true; $odOk = $true
+        # 変えたときだけ反映する（前は保存のたびにタスクを作り直し、OneDrive を起動し直し、Windows Update のサービスも触っていた）
+        $startupOk = $true; $wuOk = $true; $odOk = $true
+        if ($chkStartup.Checked -ne $startupNow) { $startupOk = Set-EngrowStartup -Enable $chkStartup.Checked }
         if ($chkWuDisable.Checked -ne (Test-WindowsUpdateDisabled)) { $wuOk = Set-WindowsUpdateDisabled -Disable $chkWuDisable.Checked }
         if ($chkOneDriveDisable.Checked -ne (Test-OneDriveDisabled)) { $odOk = Set-OneDriveDisabled -Disable $chkOneDriveDisable.Checked }
 
         $problems = @()
-        if ($null -eq (ConvertTo-HotkeyText $txtHotkey.Text)) { $problems += (T "err_hotkey") }
+        if (-not $hotkeyOk) { $problems += (T "err_hotkey") }
         elseif (Test-InstalledExe) {
             $sc = Set-ToolShortcut -Hotkey $newCfg.ShortcutHotkey
             if (-not $sc.Ok) { $problems += ((T "err_hotkey_save") + " " + $sc.Message) }
