@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.11.1
+# v1.11.2
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -119,9 +119,11 @@ param(
 #   ・【v1.11.1】起動時の更新の確認が「サーバーに届きません」になる不具合を修正（裏のスレッドで
 #     コマンドが読み込めていなかった。.NET だけで問い合わせる）。届かないときは理由もログに出す。
 #     時間制限つきの処理の準備を、確実に動く元の形に戻す
+#   ・【v1.11.2】それでも起動時の更新の確認が失敗していたため、裏で確かめられなかったときは
+#     画面側でもう一度確かめる（理由はログに必ず出す）
 # =====================================================
 
-$script:AppVersion = "1.11.1"
+$script:AppVersion = "1.11.2"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -4446,7 +4448,7 @@ function Start-BackgroundUpdateCheck {
         [void]$ps.AddScript($script:UpdateQueryScript.ToString())
         [void]$ps.AddArgument($urls)
         [void]$ps.AddArgument($tok)
-        $script:UpdJob = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); Start = (Get-Date) }
+        $script:UpdJob = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); Start = (Get-Date); Urls = $urls; Tok = $tok }
     } catch {
         # 裏のスレッドが使えない環境では、その場で確かめる
         Complete-StartupUpdateCheck -Result $(try { & $script:UpdateQueryScript $urls $tok } catch { $null })
@@ -4466,8 +4468,28 @@ function Start-BackgroundUpdateCheck {
         }
         $script:UpdTimer.Stop()
         $res = $null
-        try { $out = $j.PS.EndInvoke($j.H); if ($out -and $out.Count -gt 0) { $res = [System.Management.Automation.PSObject]::AsPSObject($out[0]).BaseObject } } catch {}
+        $bgErr = ''
+        try {
+            $out = $j.PS.EndInvoke($j.H)
+            if ($out -and $out.Count -gt 0) {
+                $o = $out[0]
+                if ($o -is [System.Management.Automation.PSObject]) { $o = $o.psobject.BaseObject }
+                if ($o -is [System.Collections.IDictionary]) { $res = @{ Raw = $o['Raw']; Url = $o['Url']; Token = $o['Token']; Error = $o['Error'] } }
+            }
+        } catch { $bgErr = $_.Exception.Message }
+        try { if (-not $bgErr -and $j.PS.Streams.Error.Count -gt 0) { $bgErr = [string]$j.PS.Streams.Error[0] } } catch {}
         try { $j.PS.Dispose(); $j.RS.Dispose() } catch {}
+        # v1.11.2：裏で確かめられなかったときは、画面側でもう一度確かめる（一瞬だけ画面が止まるが確実）
+        if (-not ($res -and $res.Url)) {
+            if ($bgErr) { Write-EngrowLogLine ("更新の確認（裏）: " + $bgErr) "Warn" }
+            $res2 = $null
+            try { $res2 = & $script:UpdateQueryScript ([string[]]$j.Urls) ([string]$j.Tok) } catch { $res2 = @{ Error = $_.Exception.Message } }
+            if ($res2 -and $res2.Url) { $res = $res2 }
+            else {
+                $why = if ($res2 -and $res2.Error) { [string]$res2.Error } elseif ($res -and $res.Error) { [string]$res.Error } elseif ($bgErr) { $bgErr } else { '返事が空でした' }
+                $res = @{ Error = $why }
+            }
+        }
         Complete-StartupUpdateCheck -Result $res
     })
     $script:UpdTimer.Start()
