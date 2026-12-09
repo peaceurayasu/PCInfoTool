@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.10.0
+# v1.11.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -107,9 +107,18 @@ param(
 #     起動の高速化：画面を先に出し、更新の確認は裏で行う（前は確認が終わるまで
 #     画面が出なかった）。Shiftキーの判定でC#のコンパイルをやめる。
 #     OS名・空き容量をWMIを使わずに取る。時間制限つきの処理を軽い形で動かす
+#   ・【v1.11.0】処理が終わったら、すぐ自動で閉じる（カウントダウンなし。エラーで
+#     中断したときは閉じずにログを残す）。OneDrive は、どのユーザーもサインイン
+#     していなければ確認なしですぐ無効化（サインインして使っているPCは、これまでどおり
+#     知らせるだけ）。システム修復（SFC/DISM）は確認なしで、いちばん最後に自動実行
+#     （DISM → SFC の順。DISM で部品を直してから SFC で確かめるのが正しい順番）。
+#     不具合の修正：v1.10.0 の起動後の処理（更新の確認・前回の未送信データ・URL未設定の
+#     知らせ）が動いていなかった。設定を保存するたびに OneDrive が起動し直されていた／
+#     Windows Update のサービスが触られていた（変えたときだけ反映する）。
+#     OneDrive のサインイン判定が、管理者に昇格したユーザーしか見ていなかった
 # =====================================================
 
-$script:AppVersion = "1.10.0"
+$script:AppVersion = "1.11.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -240,8 +249,6 @@ function Get-EngrowConfig {
         SilentMode          = $false
         SfcRepairEnabled    = $true
         DismRepairEnabled   = $true
-        AutoRunRepair       = $false
-        RepairConfirmTimeoutSeconds = 30
         DiskCleanupEnabled  = $false
         DiskCleanupIntervalDays = 7
         MemoryOptimizeEnabled = $true
@@ -254,7 +261,6 @@ function Get-EngrowConfig {
         AutoUpdateEnabled = $true
         ShowCommandWindow = $true
         AutoCloseAfterRun = $true
-        AutoCloseSeconds  = 10
         ReportEnabled     = $true
         ReportHiddenItems = ""
         CreateRestorePoint = $true
@@ -495,7 +501,7 @@ $script:I18N = @{
         log_update_applying = "更新を適用します。ツールを終了します"
         # ---- コマンド画面・自動終了（v1.3.0） ----
         settings_showconsole = "SFC/DISM/デフラグ実行時にコマンドプロンプト画面で進捗を表示する"
-        settings_autoclose  = "処理完了後に自動でツールを閉じる"
+        settings_autoclose  = "処理が終わったら、すぐにツールを閉じる（エラーで中断したときは閉じない）"
         settings_autoclose_sec = "自動で閉じるまでの秒数"
         console_note        = "処理中です。このウィンドウは閉じないでください（閉じると処理が中断されます）"
         console_done        = "完了しました。このウィンドウは数秒後に自動で閉じます"
@@ -520,11 +526,11 @@ $script:I18N = @{
         step_6  = "プリンター"
         step_7  = "セキュリティ・バッテリー等"
         step_8  = "サーバーへ送信"
-        step_9  = "システム修復（SFC/DISM）"
-        step_10 = "ディスククリーンアップ"
-        step_11 = "メモリの最適化"
-        step_12 = "デフラグ"
-        step_13 = "OneDrive確認"
+        step_9  = "ディスククリーンアップ"
+        step_10 = "メモリの最適化"
+        step_11 = "デフラグ"
+        step_12 = "OneDrive確認"
+        step_13 = "システム修復（SFC/DISM）"
         # ---- レポート・再送・タイムアウト（v1.5.0） ----
         settings_report     = "処理が終わったら、お客様向けの結果レポート（HTML）を作る"
         btn_open_report     = "レポートを開く"
@@ -772,7 +778,7 @@ $script:I18N = @{
         log_update_applying = "업데이트를 적용합니다. 도구를 종료합니다"
         # ---- 명령 창・자동 종료（v1.3.0） ----
         settings_showconsole = "SFC/DISM/조각 모음 실행 시 명령 프롬프트 창에 진행 상황 표시"
-        settings_autoclose  = "처리 완료 후 자동으로 도구 닫기"
+        settings_autoclose  = "처리가 끝나면 바로 도구 닫기（오류로 중단된 경우 닫지 않음）"
         settings_autoclose_sec = "자동으로 닫히기까지의 시간（초）"
         console_note        = "처리 중입니다. 이 창을 닫지 마세요（닫으면 처리가 중단됩니다）"
         console_done        = "완료되었습니다. 이 창은 몇 초 후 자동으로 닫힙니다"
@@ -797,11 +803,11 @@ $script:I18N = @{
         step_6  = "프린터"
         step_7  = "보안・배터리 등"
         step_8  = "서버로 전송"
-        step_9  = "시스템 복구（SFC/DISM）"
-        step_10 = "디스크 정리"
-        step_11 = "메모리 최적화"
-        step_12 = "디스크 조각 모음"
-        step_13 = "OneDrive 확인"
+        step_9  = "디스크 정리"
+        step_10 = "메모리 최적화"
+        step_11 = "디스크 조각 모음"
+        step_12 = "OneDrive 확인"
+        step_13 = "시스템 복구（SFC/DISM）"
         # ---- 리포트・재전송・타임아웃（v1.5.0） ----
         settings_report     = "처리가 끝나면 고객용 결과 리포트（HTML）를 작성"
         btn_open_report     = "리포트 열기"
@@ -1037,19 +1043,25 @@ function Set-OneDriveDisabled {
 # OneDriveにアカウントがサインインし、同期設定まで済んでいるかを確認する。
 # レジストリのAccountsキー配下（Personal/Business1等）にUserEmailが
 # 記録されていれば、サインイン済み＝同期が設定されていると判断する。
+# v1.11.0：管理者に昇格したとき別のアカウントになると HKCU はそのアカウントのものになるので、
+#   いまログオンしている全ユーザー（HKEY_USERS に読み込まれているもの）も見る。誰か1人でも使っていれば「使用中」
 function Test-OneDriveSignedIn {
+    $roots = @('HKCU:\Software\Microsoft\OneDrive\Accounts')
     try {
-        $accountsPath = "HKCU:\Software\Microsoft\OneDrive\Accounts"
-        if (-not (Test-Path $accountsPath)) { return $false }
-        $subkeys = Get-ChildItem -Path $accountsPath -ErrorAction SilentlyContinue
-        foreach ($key in $subkeys) {
-            $props = Get-ItemProperty -Path $key.PSPath -ErrorAction SilentlyContinue
-            if ($props -and $props.UserEmail) { return $true }
+        foreach ($u in (Get-ChildItem -Path 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue)) {
+            if ($u.PSChildName -match '^S-1-5-21-[\d-]+$') { $roots += ('Registry::HKEY_USERS\' + $u.PSChildName + '\Software\Microsoft\OneDrive\Accounts') }
         }
-        return $false
-    } catch {
-        return $false
+    } catch {}
+    foreach ($accountsPath in $roots) {
+        try {
+            if (-not (Test-Path $accountsPath)) { continue }
+            foreach ($key in (Get-ChildItem -Path $accountsPath -ErrorAction SilentlyContinue)) {
+                $props = Get-ItemProperty -Path $key.PSPath -ErrorAction SilentlyContinue
+                if ($props -and $props.UserEmail) { return $true }
+            }
+        } catch {}
     }
+    return $false
 }
 
 # =====================================================
@@ -1623,24 +1635,6 @@ function Show-SettingsForm {
     $f.Controls.Add($chkDismEnabled)
     $y += 26
 
-    $chkAutoRepair = New-Object System.Windows.Forms.CheckBox
-    $chkAutoRepair.Text = T "settings_auto_repair"
-    $chkAutoRepair.Location = New-Object System.Drawing.Point(35, $y)
-    $chkAutoRepair.Size = New-Object System.Drawing.Size(440, 22)
-    $chkAutoRepair.Checked = [bool]$cfg.AutoRunRepair
-    $f.Controls.Add($chkAutoRepair)
-    $y += 30
-
-    Add-Label (T "settings_repair_timeout") $y
-    $numRepairTimeout = New-Object System.Windows.Forms.NumericUpDown
-    $numRepairTimeout.Location = New-Object System.Drawing.Point(35, ($y + 20))
-    $numRepairTimeout.Size = New-Object System.Drawing.Size(70, 22)
-    $numRepairTimeout.Minimum = 0
-    $numRepairTimeout.Maximum = 600
-    Set-SafeNumericValue -Control $numRepairTimeout -Value $cfg.RepairConfirmTimeoutSeconds
-    $f.Controls.Add($numRepairTimeout)
-    $y += 46
-
     $sep2 = New-Object System.Windows.Forms.Label
     $sep2.Text = T "sep_cleanup"
     $sep2.Location = New-Object System.Drawing.Point(15, $y)
@@ -1814,18 +1808,7 @@ function Show-SettingsForm {
     $chkAutoClose.Size = New-Object System.Drawing.Size(460, 22)
     $chkAutoClose.Checked = [bool]$cfg.AutoCloseAfterRun
     $f.Controls.Add($chkAutoClose)
-    $y += 26
-
-    Add-Label (T "settings_autoclose_sec") $y
-    $numAutoCloseSec = New-Object System.Windows.Forms.NumericUpDown
-    $numAutoCloseSec.Location = New-Object System.Drawing.Point(230, $y)
-    $numAutoCloseSec.Size = New-Object System.Drawing.Size(60, 22)
-    $numAutoCloseSec.Minimum = 0
-    $numAutoCloseSec.Maximum = 120
-    Set-SafeNumericValue -Control $numAutoCloseSec -Value $cfg.AutoCloseSeconds
-    $f.Controls.Add($numAutoCloseSec)
-    $numAutoCloseSec.BringToFront()  # ラベルと同じ行に重ねて配置しているため、手前に出す
-    $y += 40
+    $y += 36
 
     $chkSilent = New-Object System.Windows.Forms.CheckBox
     $chkSilent.Text = T "settings_silent"
@@ -1922,14 +1905,11 @@ function Show-SettingsForm {
             AutoUpdateEnabled     = $chkAutoUpdate.Checked
             ShowCommandWindow     = $chkShowConsole.Checked
             AutoCloseAfterRun     = $chkAutoClose.Checked
-            AutoCloseSeconds      = [int]$numAutoCloseSec.Value
             ReportEnabled         = $chkReport.Checked
             ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
             CreateRestorePoint    = $chkRestorePoint.Checked
             SfcRepairEnabled      = $chkSfcEnabled.Checked
             DismRepairEnabled     = $chkDismEnabled.Checked
-            AutoRunRepair         = $chkAutoRepair.Checked
-            RepairConfirmTimeoutSeconds = [int]$numRepairTimeout.Value
             DiskCleanupEnabled    = $chkDiskCleanup.Checked
             DiskCleanupIntervalDays = [int]$numDiskCleanupInterval.Value
             MemoryOptimizeEnabled = $chkMemOpt.Checked
@@ -1940,8 +1920,10 @@ function Show-SettingsForm {
         Save-EngrowConfig -Config $newCfg
 
         $startupOk = Set-EngrowStartup -Enable $chkStartup.Checked
-        $wuOk      = Set-WindowsUpdateDisabled -Disable $chkWuDisable.Checked
-        $odOk      = Set-OneDriveDisabled -Disable $chkOneDriveDisable.Checked
+        # v1.11.0：変えたときだけ反映する（前は保存のたびに OneDrive を起動し直し、Windows Update のサービスも触っていた）
+        $wuOk = $true; $odOk = $true
+        if ($chkWuDisable.Checked -ne (Test-WindowsUpdateDisabled)) { $wuOk = Set-WindowsUpdateDisabled -Disable $chkWuDisable.Checked }
+        if ($chkOneDriveDisable.Checked -ne (Test-OneDriveDisabled)) { $odOk = Set-OneDriveDisabled -Disable $chkOneDriveDisable.Checked }
 
         $problems = @()
         if (-not $startupOk) { $problems += (T "err_startup") }
@@ -2787,6 +2769,18 @@ function Invoke-SystemRepair {
         return
     }
 
+    # v1.11.0：DISM（Windows の部品の修復）を先に、SFC（システムファイルの確認）をあとに
+    if ($needDism) {
+        & $Status (T "log_dism_running") "Info"
+        $dismExit = Invoke-LongCommand -Title "DISM /RestoreHealth" -CommandLine "DISM.exe /Online /Cleanup-Image /RestoreHealth" -MaxMinutes 120 -Status $Status
+        Save-RunTimestamp -Key "dism"
+
+        switch ($dismExit) {
+            0 { & $Status (T "log_dism_ok") "OK" }
+            default { & $Status ((T "log_dism_warn") + " $dismExit" + (T "log_dism_warn2")) "Warn" }
+        }
+    }
+
     if ($needSfc) {
         & $Status (T "log_sfc_running") "Info"
         $sfcExit = Invoke-LongCommand -Title "SFC /scannow" -CommandLine "sfc.exe /scannow" -MaxMinutes 120 -Status $Status
@@ -2796,17 +2790,6 @@ function Invoke-SystemRepair {
             0 { & $Status (T "log_sfc_ok") "OK" }
             1 { & $Status (T "log_sfc_fixed") "OK" }
             default { & $Status ((T "log_sfc_error") + " $sfcExit）") "Warn" }
-        }
-    }
-
-    if ($needDism) {
-        & $Status (T "log_dism_running") "Info"
-        $dismExit = Invoke-LongCommand -Title "DISM /RestoreHealth" -CommandLine "DISM.exe /Online /Cleanup-Image /RestoreHealth" -MaxMinutes 120 -Status $Status
-        Save-RunTimestamp -Key "dism"
-
-        switch ($dismExit) {
-            0 { & $Status (T "log_dism_ok") "OK" }
-            default { & $Status ((T "log_dism_warn") + " $dismExit" + (T "log_dism_warn2")) "Warn" }
         }
     }
 }
@@ -3016,10 +2999,7 @@ function Invoke-DiskDefrag {
 
 # ----- OneDriveの確認（メンテナンス処理の一環） -----
 function Invoke-OneDriveCheck {
-    param(
-        [scriptblock]$Status,
-        [scriptblock]$ConfirmOneDrive
-    )
+    param([scriptblock]$Status)
 
     & $Status (T "log_onedrive_section") "Info"
 
@@ -3033,15 +3013,11 @@ function Invoke-OneDriveCheck {
         return
     }
 
-    $proceed = & $ConfirmOneDrive
-    if ($proceed) {
-        if (Set-OneDriveDisabled -Disable $true) {
-            & $Status (T "log_onedrive_disabled_now") "OK"
-        } else {
-            & $Status (T "log_onedrive_disable_fail") "Error"
-        }
+    # v1.11.0：誰もサインインしていない（使っていない）なら、確認なしですぐ無効にする
+    if (Set-OneDriveDisabled -Disable $true) {
+        & $Status (T "log_onedrive_disabled_now") "OK"
     } else {
-        & $Status (T "log_onedrive_skip") "Info"
+        & $Status (T "log_onedrive_disable_fail") "Error"
     }
 }
 
@@ -3571,8 +3547,6 @@ function Invoke-PCInfoCollection {
         [hashtable]$Config,
         [scriptblock]$Status,      # param($Text,$Level)
         [scriptblock]$Progress,    # param($Step,$Title)
-        [scriptblock]$ConfirmRepair, # returns $true/$false
-        [scriptblock]$ConfirmOneDrive, # returns $true/$false
         [scriptblock]$ConfirmDiskHealth # param($Message) returns $true/$false
     )
 
@@ -3746,23 +3720,12 @@ function Invoke-PCInfoCollection {
         New-MaintenanceRestorePoint -Status $Status
     }
 
-    & $Progress 9 "[9/13] システム修復チェック（SFC/DISM）"
-    if ($diskMaintenanceAllowed) {
-        Invoke-SystemRepair -Status $Status `
-            -SfcEnabled ([bool]$Config.SfcRepairEnabled) `
-            -DismEnabled ([bool]$Config.DismRepairEnabled) `
-            -AutoRun ([bool]$Config.AutoRunRepair) `
-            -ConfirmRepair $ConfirmRepair
-    } else {
-        & $Status (T "log_repair_skip_diskhealth") "Warn"
-    }
-
     # ディスククリーンアップ／デフラグの前後で空き容量を比較するため、開始前に記録しておく
     $freeSpaceBeforeGB = Get-FreeSpaceGB
     $freeSpaceAfterGB = $null
     $spaceReportNeeded = $diskMaintenanceAllowed -and ([bool]$Config.DiskCleanupEnabled -or [bool]$Config.DefragEnabled)
 
-    & $Progress 10 "[10/13] ディスククリーンアップ"
+    & $Progress 9 "[9/13] ディスククリーンアップ"
     if (-not $diskMaintenanceAllowed) {
         & $Status (T "log_cleanup_skip_diskhealth") "Warn"
     } elseif ($Config.DiskCleanupEnabled) {
@@ -3771,14 +3734,14 @@ function Invoke-PCInfoCollection {
         & $Status (T "log_cleanup_disabled") "Info"
     }
 
-    & $Progress 11 "[11/13] メモリの最適化"
+    & $Progress 10 "[10/13] メモリの最適化"
     if ($Config.MemoryOptimizeEnabled) {
         Invoke-MemoryOptimization -Status $Status
     } else {
         & $Status (T "log_memopt_disabled") "Info"
     }
 
-    & $Progress 12 "[12/13] ディスク最適化（デフラグ）"
+    & $Progress 11 "[11/13] ディスク最適化（デフラグ）"
     if (-not $diskMaintenanceAllowed) {
         & $Status (T "log_defrag_skip_diskhealth") "Warn"
     } elseif ($Config.DefragEnabled) {
@@ -3796,8 +3759,19 @@ function Invoke-PCInfoCollection {
         }
     }
 
-    & $Progress 13 "[13/13] OneDrive確認"
-    Invoke-OneDriveCheck -Status $Status -ConfirmOneDrive $ConfirmOneDrive
+    & $Progress 12 "[12/13] OneDrive確認"
+    Invoke-OneDriveCheck -Status $Status
+
+    # v1.11.0：システム修復（SFC/DISM）は時間がかかるので、いちばん最後に確認なしで自動実行する
+    & $Progress 13 "[13/13] システム修復チェック（SFC/DISM）"
+    if ($diskMaintenanceAllowed) {
+        Invoke-SystemRepair -Status $Status `
+            -SfcEnabled ([bool]$Config.SfcRepairEnabled) `
+            -DismEnabled ([bool]$Config.DismRepairEnabled) `
+            -AutoRun $true -ConfirmRepair { $true }
+    } else {
+        & $Status (T "log_repair_skip_diskhealth") "Warn"
+    }
 
     # ----- 結果レポート（v1.5.0） -----
     if ([bool]$Config.ReportEnabled) {
@@ -3882,11 +3856,9 @@ if ($isSilent) {
     Send-PendingData -Config $config -Status $statusCb
 
     $progressCb = { param($Step, $Title) }  # サイレント時は何もしない
-    $confirmCb  = { $false }                # AutoRunRepairがtrueでない限り確認なしでスキップ
-    $confirmOneDriveCb = { $false }          # OneDriveの無効化も確認なしでは行わない
     $confirmDiskHealthCb = { param($Message) $false }  # ディスク異常時は安全側で自動スキップ
 
-    Invoke-PCInfoCollection -Config $config -Status $statusCb -Progress $progressCb -ConfirmRepair $confirmCb -ConfirmOneDrive $confirmOneDriveCb -ConfirmDiskHealth $confirmDiskHealthCb
+    Invoke-PCInfoCollection -Config $config -Status $statusCb -Progress $progressCb -ConfirmDiskHealth $confirmDiskHealthCb
 
     if ($config.SilentCompletionPopupEnabled) {
         try {
@@ -4119,44 +4091,6 @@ $logBox.BorderStyle = "FixedSingle"
 $logBox.Font = New-Object System.Drawing.Font("Consolas", 9.5)
 $form.Controls.Add($logBox)
 
-# ----- 確認パネル（ログ欄の上に重ねて出す） -----
-$confirmPanel = New-Object System.Windows.Forms.Panel
-$confirmPanel.Location = New-Object System.Drawing.Point(262, 158)
-$confirmPanel.Size = New-Object System.Drawing.Size(502, 74)
-$confirmPanel.BorderStyle = "FixedSingle"
-$confirmPanel.BackColor = [System.Drawing.Color]::FromArgb(255, 248, 225)
-$confirmPanel.Visible = $false
-$form.Controls.Add($confirmPanel)
-$confirmPanel.BringToFront()
-
-$confirmLabel = New-Object System.Windows.Forms.Label
-$confirmLabel.Text = T "confirm_repair_msg"
-$confirmLabel.Location = New-Object System.Drawing.Point(10, 8)
-$confirmLabel.Size = New-Object System.Drawing.Size(310, 58)
-$confirmPanel.Controls.Add($confirmLabel)
-
-$btnYes = New-Object System.Windows.Forms.Button
-$btnYes.Text = T "confirm_run"
-$btnYes.Location = New-Object System.Drawing.Point(328, 20)
-$btnYes.Size = New-Object System.Drawing.Size(80, 32)
-$btnYes.BackColor = $clrAccent
-$btnYes.ForeColor = [System.Drawing.Color]::White
-$btnYes.FlatStyle = "Flat"
-$btnYes.FlatAppearance.BorderSize = 0
-$confirmPanel.Controls.Add($btnYes)
-
-$btnNo = New-Object System.Windows.Forms.Button
-$btnNo.Text = T "confirm_skip"
-$btnNo.Location = New-Object System.Drawing.Point(414, 20)
-$btnNo.Size = New-Object System.Drawing.Size(80, 32)
-$btnNo.FlatStyle = "Flat"
-$btnNo.BackColor = [System.Drawing.Color]::White
-$confirmPanel.Controls.Add($btnNo)
-
-# 確認パネルのボタンは1回だけ登録する（v1.3.0までは確認のたびに重ねて登録していた）
-$btnYes.Add_Click({ $script:repairChoice = $true })
-$btnNo.Add_Click({ $script:repairChoice = $false })
-
 # ----- 右下：個別に手動実行（非表示のボタンは自動で詰まる） -----
 $toolbarLabel = New-Object System.Windows.Forms.Label
 $toolbarLabel.Text = T "tools_title"
@@ -4183,7 +4117,7 @@ foreach ($b in @($btnRunRepair, $btnRunDiskCleanup, $btnRunMemOpt, $btnRunDefrag
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
-$btnRunRepair.Visible      = -not [bool]$config.AutoRunRepair
+$btnRunRepair.Visible      = $true   # v1.11.0：Go！では毎回自動で最後に行う。手動はいつでもやり直せるように
 $btnRunDiskCleanup.Visible = -not [bool]$config.DiskCleanupEnabled
 $btnRunMemOpt.Visible      = -not [bool]$config.MemoryOptimizeEnabled
 $btnRunDefrag.Visible      = -not [bool]$config.DefragEnabled
@@ -4228,12 +4162,6 @@ $form.Add_FormClosing({
     }
 })
 
-$btnStopAutoClose = New-FlatButton (T "btn_stop_autoclose") 170 30
-$btnStopAutoClose.Location = New-Object System.Drawing.Point(482, 604)
-$btnStopAutoClose.Visible = $false
-$btnStopAutoClose.Add_Click({ $script:cancelAutoClose = $true })
-$form.Controls.Add($btnStopAutoClose)
-
 $btnClose = New-FlatButton (T "btn_close") 106 30
 $btnClose.Location = New-Object System.Drawing.Point(658, 604)
 $btnClose.Visible = $false
@@ -4257,7 +4185,6 @@ $btnSettings.Add_Click({
     }
     # 設定画面で変更された内容（各「自動実行/有効」の有無）を反映するため再読込
     $script:config = Get-EngrowConfig
-    $btnRunRepair.Visible  = -not [bool]$script:config.AutoRunRepair
     $btnRunMemOpt.Visible  = -not [bool]$script:config.MemoryOptimizeEnabled
     $btnRunDefrag.Visible  = -not [bool]$script:config.DefragEnabled
     $btnRunWinUpdate.Visible = -not [bool]$script:config.WindowsUpdateCheckEnabled
@@ -4329,48 +4256,9 @@ function Set-ToolbarEnabled {
 
 Set-ToolbarEnabled $true
 
-function Confirm-RepairInline {
-    param([int]$TimeoutSeconds = 0, [string]$Message = (T "confirm_repair_msg"))
-
-    $script:repairChoice = $null
-    $confirmPanel.Visible = $true
-
-    $baseText = $Message
-    $confirmLabel.Text = $baseText
-
-    $confirmPanel.BringToFront()
-    $startTime = Get-Date
-
-    while ($null -eq $script:repairChoice) {
-
-        if ($TimeoutSeconds -gt 0) {
-            $elapsedSec = ((Get-Date) - $startTime).TotalSeconds
-            $remaining = [int]([math]::Ceiling($TimeoutSeconds - $elapsedSec))
-
-            if ($remaining -le 0) {
-                # タイムアウト時は安全側として「スキップ」扱いにする
-                $script:repairChoice = $false
-                break
-            }
-
-            $confirmLabel.Text = "$baseText`n（${remaining}" + (T "confirm_skip_countdown")
-        }
-
-        Start-Sleep -Milliseconds 100
-        [System.Windows.Forms.Application]::DoEvents()
-    }
-
-    $confirmPanel.Visible = $false
-    $confirmLabel.Text = $baseText
-    return $script:repairChoice
-}
-
 # v1.9.0：GetNewClosure() をやめる（.ps1 で直接動かしたときにスクリプト内の関数が見えなくなるため）
 $statusCb   = { param($Text, $Level) Update-Status $Text $Level }
 $progressCb = { param($Step, $Title) Set-Progress $Step $Title }
-$script:RepairTimeoutSeconds = [int]$config.RepairConfirmTimeoutSeconds
-$confirmCb  = { Confirm-RepairInline -TimeoutSeconds $script:RepairTimeoutSeconds }
-$confirmOneDriveCb = { Confirm-RepairInline -TimeoutSeconds $script:RepairTimeoutSeconds -Message (T "onedrive_confirm_msg") }
 # ディスク異常時の確認はタイムアウトで自動実行されると危険なため、タイムアウトなしのMessageBox
 $confirmDiskHealthCb = {
     param($Message)
@@ -4457,9 +4345,11 @@ $btnGo.Add_Click({
     $goHintLabel.Visible = $false
     Set-ToolbarEnabled $false
 
+    $runFailed = $false
     try {
-        Invoke-PCInfoCollection -Config $config -Status $statusCb -Progress $progressCb -ConfirmRepair $confirmCb -ConfirmOneDrive $confirmOneDriveCb -ConfirmDiskHealth $confirmDiskHealthCb
+        Invoke-PCInfoCollection -Config $config -Status $statusCb -Progress $progressCb -ConfirmDiskHealth $confirmDiskHealthCb
     } catch {
+        $runFailed = $true
         Update-Status ("エラーが起きたため中断しました: " + $_.Exception.Message) "Error"
     } finally {
         Set-ToolbarEnabled $true
@@ -4469,29 +4359,18 @@ $btnGo.Add_Click({
     $btnGo.BackColor = $clrDone
     $btnClose.Visible = $true
 
-    # ----- 処理完了後の自動終了（カウントダウン中に「自動で閉じない」で中止可） -----
-    if ([bool]$script:config.AutoCloseAfterRun) {
-        $script:cancelAutoClose = $false
-        $btnStopAutoClose.Visible = $true
-        $endTime = (Get-Date).AddSeconds([int]$script:config.AutoCloseSeconds)
-        while (-not $script:cancelAutoClose -and -not $form.IsDisposed) {
-            $remain = [int][math]::Ceiling(($endTime - (Get-Date)).TotalSeconds)
-            if ($remain -le 0) { $form.Close(); return }
-            $titleLabel.Text = (T "autoclose_countdown") -f $remain
-            Start-Sleep -Milliseconds 100
-            [System.Windows.Forms.Application]::DoEvents()
-        }
-        if (-not $form.IsDisposed) {
-            $btnStopAutoClose.Visible = $false
-            $titleLabel.Text = T "autoclose_stopped"
-        }
+    # ----- 処理完了後の自動終了（v1.11.0：すぐ閉じる。エラーで中断したときは、ログを見られるよう閉じない） -----
+    if ([bool]$script:config.AutoCloseAfterRun -and -not $runFailed -and -not $form.IsDisposed) {
+        $form.Close()
+    } else {
+        $titleLabel.Text = T "autoclose_stopped"
     }
 })
 
 # =====================================================
 # 起動後の裏仕事（v1.10.0）
-#   前は「前回送れなかったデータの送信」と「更新の確認」が終わるまで画面が出なかった。
-#   画面を先に出し、更新の確認は裏のスレッドで行う（そのあいだも Go！を押せる）
+#   前は「前回送れなかったデータの送信」と「更新の確認」が終わるまで画面が固まっていた。
+#   更新の確認は裏のスレッドで行う（そのあいだも Go！を押せる）
 # =====================================================
 
 # 更新の確認が終わったら（画面のスレッドで）呼ぶ
@@ -4574,15 +4453,14 @@ function Start-StartupTasks {
     }
 }
 
-# 画面が描かれてから始める（Shown の直後はまだ描画が終わっていないことがあるので、少しだけ待つ）
-$form.Add_Shown({
-    $script:StartupTimer = New-Object System.Windows.Forms.Timer
-    $script:StartupTimer.Interval = 150
-    $script:StartupTimer.Add_Tick({
-        $script:StartupTimer.Stop()
-        Start-StartupTasks
-    })
-    $script:StartupTimer.Start()
+# 画面が描かれてから始める（v1.11.0：画面は上の $form.Show() でもう出ているので、Shown を待たずタイマーで始める。
+#   v1.10.0 は Shown を待っていたため、起動後の処理が動いていなかった）
+$script:StartupTimer = New-Object System.Windows.Forms.Timer
+$script:StartupTimer.Interval = 150
+$script:StartupTimer.Add_Tick({
+    $script:StartupTimer.Stop()
+    Start-StartupTasks
 })
+$script:StartupTimer.Start()
 
 [System.Windows.Forms.Application]::Run($form)
