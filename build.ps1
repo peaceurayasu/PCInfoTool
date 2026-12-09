@@ -36,7 +36,15 @@ if (Test-Path $local) {
     if (-not $GasUrl -and $j.GasUrl) { $GasUrl = [string]$j.GasUrl }
     if (-not $ApiToken -and $j.ApiToken) { $ApiToken = [string]$j.ApiToken }
 }
-$GasUrl = ([string]$GasUrl).Trim()
+$GasUrl = ([string]$GasUrl).Trim().Trim('"', "'", ' ')
+# Accept the full URL, a doubled URL (".../macros/s/https://.../exec"), a /a/macros/<domain>/s/ URL,
+# or the deployment ID alone. Always rebuild the standard form from the deployment ID.
+$ids = [regex]::Matches($GasUrl, '/s/([A-Za-z0-9_-]{20,})/(exec|dev)')
+if ($ids.Count -gt 0) {
+    $GasUrl = 'https://script.google.com/macros/s/' + $ids[$ids.Count - 1].Groups[1].Value + '/exec'
+} elseif ($GasUrl -match '^[A-Za-z0-9_-]{20,}$') {
+    $GasUrl = 'https://script.google.com/macros/s/' + $GasUrl + '/exec'
+}
 $ApiToken = ([string]$ApiToken).Trim()
 
 if ($GasUrl -notmatch '^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec$') {
