@@ -6,7 +6,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.12.0
+# v1.13.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -126,9 +126,12 @@ param(
 #   ・【v1.12.0】USBメモリ（USB接続のSSD/HDDも）から起動したら、C:\PCInfoTool にコピーして、そちらで
 #     起動し直す。C の exe が同じか新しい版なら上書きしない。設定の見本（config.json）も一緒にコピーし、
 #     自動起動のタスクが USB などを指していたら C の exe に向け直す
+#   ・【v1.13.0】キーボードのショートカットキー（既定 Ctrl+Alt+P）で起動できるようにする。
+#     C の exe で動いたときに、スタートメニュー（全ユーザー）にキーつきのショートカットを作る。
+#     キーは設定画面で変えられる（空欄でキーなし）
 # =====================================================
 
-$script:AppVersion = "1.12.0"
+$script:AppVersion = "1.13.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -335,6 +338,7 @@ function Get-EngrowConfig {
         ReportHiddenItems = ""
         CreateRestorePoint = $true
         Language = "ja"
+        ShortcutHotkey = "Ctrl+Alt+P"   # v1.13.0：スタートメニューのショートカットに割り当てるキー（空ならキーなし）
     }
 
     # v1.8.2：このPCに設定がまだ無いときは、exe と同じフォルダーの config.json（USBで持ち歩く設定の見本）を読む
@@ -572,6 +576,10 @@ $script:I18N = @{
         # ---- コマンド画面・自動終了（v1.3.0） ----
         settings_showconsole = "SFC/DISM/デフラグ実行時にコマンドプロンプト画面で進捗を表示する"
         settings_autoclose  = "処理が終わったら、すぐにツールを閉じる（エラーで中断したときは閉じない）"
+        settings_hotkey     = "起動のショートカットキー（スタートメニューに登録。空欄でキーなし）"
+        settings_hotkey_note = "例：Ctrl+Alt+P（Ctrl か Alt ＋ 英数字・F1〜F12）"
+        err_hotkey          = "・ショートカットキーの形が違うので、変えませんでした（例：Ctrl+Alt+P）"
+        err_hotkey_save     = "・ショートカットを作れませんでした："
         settings_autoclose_sec = "自動で閉じるまでの秒数"
         console_note        = "処理中です。このウィンドウは閉じないでください（閉じると処理が中断されます）"
         console_done        = "完了しました。このウィンドウは数秒後に自動で閉じます"
@@ -849,6 +857,10 @@ $script:I18N = @{
         # ---- 명령 창・자동 종료（v1.3.0） ----
         settings_showconsole = "SFC/DISM/조각 모음 실행 시 명령 프롬프트 창에 진행 상황 표시"
         settings_autoclose  = "처리가 끝나면 바로 도구 닫기（오류로 중단된 경우 닫지 않음）"
+        settings_hotkey     = "실행 단축키（시작 메뉴에 등록. 비워 두면 단축키 없음）"
+        settings_hotkey_note = "예: Ctrl+Alt+P（Ctrl 또는 Alt ＋ 영문/숫자・F1〜F12）"
+        err_hotkey          = "・단축키 형식이 올바르지 않아 변경하지 않았습니다（예: Ctrl+Alt+P）"
+        err_hotkey_save     = "・바로 가기를 만들지 못했습니다:"
         settings_autoclose_sec = "자동으로 닫히기까지의 시간（초）"
         console_note        = "처리 중입니다. 이 창을 닫지 마세요（닫으면 처리가 중단됩니다）"
         console_done        = "완료되었습니다. 이 창은 몇 초 후 자동으로 닫힙니다"
@@ -1010,6 +1022,67 @@ function Set-EngrowStartup {
         return $true
     } catch {
         return $false
+    }
+}
+
+# =====================================================
+# ショートカットキー（v1.13.0）
+# =====================================================
+# スタートメニュー（全ユーザー）に「PC情報取得ツール」のショートカットを置き、キー（既定 Ctrl+Alt+P）を割り当てる。
+# Windows のショートカットキーは、スタートメニューかデスクトップにあるショートカットだけ効く。
+# C の exe（C:\PCInfoTool など。USB や .ps1 ではない）で動いているときに、起動のたび確かめて、ずれていれば直す。
+$script:ShortcutPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PC情報取得ツール.lnk'
+
+# 「ctrl + alt + p」などを「Ctrl+Alt+P」に整える。使えない形なら $null（空は「キーなし」で ""）
+function ConvertTo-HotkeyText {
+    param([string]$Text)
+    $t = ([string]$Text).Trim()
+    if (-not $t) { return "" }
+    $parts = @($t -split '\s*\+\s*' | Where-Object { $_ })
+    if ($parts.Count -lt 2) { return $null }
+    $key = $parts[-1].ToUpper()
+    if ($key -notmatch '^([A-Z0-9]|F([1-9]|1[0-2]))$') { return $null }
+    $mods = @()
+    foreach ($m in $parts[0..($parts.Count - 2)]) {
+        switch -Regex ($m.ToLower()) {
+            '^(ctrl|control|ctl)$' { if ($mods -notcontains 'Ctrl') { $mods += 'Ctrl' } }
+            '^alt$'                { if ($mods -notcontains 'Alt') { $mods += 'Alt' } }
+            '^shift$'              { if ($mods -notcontains 'Shift') { $mods += 'Shift' } }
+            default                { return $null }
+        }
+    }
+    if ($mods -notcontains 'Ctrl' -and $mods -notcontains 'Alt') { return $null }   # Ctrl か Alt は必ず要る
+    $ordered = @('Ctrl', 'Alt', 'Shift') | Where-Object { $mods -contains $_ }
+    return (($ordered + $key) -join '+')
+}
+
+# C ドライブの exe で動いているか（USB・ネットワーク・.ps1 ではショートカットを作らない）
+function Test-InstalledExe {
+    if ($script:AppExePath -notmatch '\.exe$' -or $script:AppExePath -match '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') { return $false }
+    $root = [System.IO.Path]::GetPathRoot($script:AppExePath)
+    return ($root -and $root.TrimEnd('\') -ieq $env:SystemDrive)
+}
+
+# ショートカットを作る・直す。戻り値：@{ Ok; Changed; Hotkey; Message }
+function Set-ToolShortcut {
+    param([string]$Hotkey)
+    $hk = ConvertTo-HotkeyText $Hotkey
+    if ($null -eq $hk) { return @{ Ok = $false; Changed = $false; Hotkey = ""; Message = "ショートカットキーの形が違います（例：Ctrl+Alt+P）" } }
+    if (-not (Test-InstalledExe)) { return @{ Ok = $false; Changed = $false; Hotkey = $hk; Message = "C ドライブの exe で動いていないので、ショートカットは作りません" } }
+    try {
+        $wsh = New-Object -ComObject WScript.Shell
+        $lnk = $wsh.CreateShortcut($script:ShortcutPath)     # 既にあれば今の中身が読める
+        $same = (Test-Path -LiteralPath $script:ShortcutPath) -and ([string]$lnk.TargetPath -ieq $script:AppExePath) -and ([string]$lnk.Hotkey -ieq $hk)
+        if ($same) { return @{ Ok = $true; Changed = $false; Hotkey = $hk; Message = "" } }
+        $lnk.TargetPath       = $script:AppExePath
+        $lnk.WorkingDirectory = $script:AppDir
+        $lnk.IconLocation     = $script:AppExePath + ',0'
+        $lnk.Description      = 'PC情報取得ツール'
+        $lnk.Hotkey           = $hk
+        $lnk.Save()
+        return @{ Ok = $true; Changed = $true; Hotkey = $hk; Message = "" }
+    } catch {
+        return @{ Ok = $false; Changed = $false; Hotkey = $hk; Message = $_.Exception.Message }
     }
 }
 
@@ -1904,6 +1977,21 @@ function Show-SettingsForm {
     $f.Controls.Add($chkAutoClose)
     $y += 36
 
+    # v1.13.0：起動のショートカットキー
+    Add-Label (T "settings_hotkey") $y
+    $txtHotkey = New-Object System.Windows.Forms.TextBox
+    $txtHotkey.Location = New-Object System.Drawing.Point(15, ($y + 22))
+    $txtHotkey.Size = New-Object System.Drawing.Size(160, 22)
+    $txtHotkey.Text = [string]$cfg.ShortcutHotkey
+    $f.Controls.Add($txtHotkey)
+    $lblHotkeyNote = New-Object System.Windows.Forms.Label
+    $lblHotkeyNote.Text = T "settings_hotkey_note"
+    $lblHotkeyNote.Location = New-Object System.Drawing.Point(185, ($y + 25))
+    $lblHotkeyNote.Size = New-Object System.Drawing.Size(290, 20)
+    $lblHotkeyNote.ForeColor = [System.Drawing.Color]::DimGray
+    $f.Controls.Add($lblHotkeyNote)
+    $y += 56
+
     $chkSilent = New-Object System.Windows.Forms.CheckBox
     $chkSilent.Text = T "settings_silent"
     $chkSilent.Location = New-Object System.Drawing.Point(15, $y)
@@ -1999,6 +2087,7 @@ function Show-SettingsForm {
             AutoUpdateEnabled     = $chkAutoUpdate.Checked
             ShowCommandWindow     = $chkShowConsole.Checked
             AutoCloseAfterRun     = $chkAutoClose.Checked
+            ShortcutHotkey        = $(if ($null -ne (ConvertTo-HotkeyText $txtHotkey.Text)) { ConvertTo-HotkeyText $txtHotkey.Text } else { [string]$cfg.ShortcutHotkey })
             ReportEnabled         = $chkReport.Checked
             ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
             CreateRestorePoint    = $chkRestorePoint.Checked
@@ -2020,6 +2109,11 @@ function Show-SettingsForm {
         if ($chkOneDriveDisable.Checked -ne (Test-OneDriveDisabled)) { $odOk = Set-OneDriveDisabled -Disable $chkOneDriveDisable.Checked }
 
         $problems = @()
+        if ($null -eq (ConvertTo-HotkeyText $txtHotkey.Text)) { $problems += (T "err_hotkey") }
+        elseif (Test-InstalledExe) {
+            $sc = Set-ToolShortcut -Hotkey $newCfg.ShortcutHotkey
+            if (-not $sc.Ok) { $problems += ((T "err_hotkey_save") + " " + $sc.Message) }
+        }
         if (-not $startupOk) { $problems += (T "err_startup") }
         if (-not $wuOk)      { $problems += (T "err_wu") }
         if (-not $odOk)      { $problems += (T "err_od") }
@@ -4592,6 +4686,14 @@ function Start-BackgroundUpdateCheck {
 }
 
 function Start-StartupTasks {
+    # v1.13.0：C の exe で動いていれば、スタートメニューのショートカット（キーつき）を作る・直す
+    if (Test-InstalledExe) {
+        $sc = Set-ToolShortcut -Hotkey ([string]$script:config.ShortcutHotkey)
+        if ($sc.Changed) {
+            if ($sc.Hotkey) { Update-Status ("スタートメニューにショートカットを登録しました。" + $sc.Hotkey + " で起動できます") "OK" }
+            else { Update-Status "スタートメニューにショートカットを登録しました（キーなし）" "OK" }
+        } elseif (-not $sc.Ok) { Update-Status ("ショートカットを作れませんでした：" + $sc.Message) "Warn" }
+    }
     if (-not $script:config.GasUrl) {
         Update-Status "送信先URLが入っていません。exe を build.ps1 で作り直すか、設定画面の「送信先URL（上書き）」に入れてください（このままだとPC管理に届きません）" "Error"
         return
