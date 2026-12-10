@@ -4,12 +4,13 @@ param(
     [switch]$Silent,
     [switch]$Installed,  # v1.19.0：USB からインストールした直後の起動（「インストールできました」を出す）
     [switch]$UsbOnce,    # v1.20.0：USB のまま使うと選んだあとの、管理者での起動し直し（確認画面を出さない）
-    [switch]$UsbInstall  # v1.20.0：管理者でないと入れられなかったときの起動し直し（確認画面なしで入れる）
+    [switch]$UsbInstall, # v1.20.0：管理者でないと入れられなかったときの起動し直し（確認画面なしで入れる）
+    [string]$Lang = ''   # v1.24.0：表示言語（ja / ko）。USB の画面で選んだ言語を、起動し直した側へ引き継ぐ
 )
 
 # =====================================================
 # PC情報取得ツール
-# v1.23.0
+# v1.24.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -181,9 +182,13 @@ param(
 #     結果は Logs\maint_日時.log（前の repair_～.log から名前を変えた）。手動のデフラグボタンは今までどおり終わるまで待つ。
 #     韓国語を仕上げた：設定画面・ヘルプ以外の画面（USB インストール、ネットワーク診断、確認メッセージ、進み具合、レポート）も、
 #     表示する直前に日本語の決まり文句を韓国語に置き換える（UiText）。PC管理へ送るデータとログは日本語のまま
+#   【v1.24.0】復元ポイント：作る前と後で一覧を比べ、本当に増えたときだけ「作成した」と出す（Windows は警告だけで作らないことがあった）。
+#     前回、裏で流したデフラグ・DISM・SFC の結果をログから読み、「前回メンテナンス」の後ろに付けて PC管理へ送る（画面にも出す）。
+#     画面を出さない実行の完了ポップアップは、裏の処理が続いているときはそう知らせる（電源を切らないように）。
+#     USB の確認画面で表示言語（日本語／한국어）を選べる。選んだ言語は C に入れたほうにも引き継ぎ、設定に保存する（-Lang ja|ko）
 # =====================================================
 
-$script:AppVersion = "1.23.0"
+$script:AppVersion = "1.24.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -223,10 +228,18 @@ try {
         }
     }
 } catch {}
+# v1.24.0：-Lang で渡された言語を優先する（あとで設定にも保存する）
+$script:LangPicked = ($Lang -eq 'ja' -or $Lang -eq 'ko')
+$script:LangChosen = ''
+if ($script:LangPicked) { $script:CurrentLang = $Lang; $script:LangChosen = $Lang }
 $script:UiJpRx = New-Object System.Text.RegularExpressions.Regex '[぀-ヺー-ヿ一-鿿]'
 $script:UiKoExact = @{ '件' = '건'; '台' = '대'; 'と' = '와'; '個' = '개'; '高' = '높음'; '中' = '중간'; '回' = '회' }
 $script:UiKoCounter = @{ '件' = '건'; '台' = '대'; '個' = '개'; '回' = '회'; '秒' = '초'; '分' = '분' }
 $script:UiKoPairs = @(
+    @('PC情報取得が完了しました。デフラグ・システム修復は裏で続いています（終わるまで電源を切らないでください）。', 'PC 정보 수집이 완료되었습니다. 조각 모음・시스템 복구는 백그라운드에서 계속됩니다（끝날 때까지 전원을 끄지 마세요）.'),
+    @('途中で止まったか、まだ動いています', '도중에 멈췄거나 아직 실행 중입니다'), @('（途中で止まった可能性）', '（도중에 멈췄을 가능성）'),
+    @('前回の裏の処理（', '지난 백그라운드 처리（'), @('裏の処理（', '백그라운드 처리（'),
+    @('要確認（コード ', '확인 필요（코드 '), @('失敗（コード ', '실패（코드 '), @('問題なし', '문제 없음'), @('正常', '정상'), @('修復した', '복구함'),
     @('https で外に出られます', 'https로 외부에 접속할 수 있습니다'),
     @('は先に終わっています。終わるまで、電源を切らずにお待ちください。', '는 먼저 종료되었습니다. 끝날 때까지 전원을 끄지 말고 기다려 주세요.'),
     @('終了コード', '종료 코드'), @('開始>>', '시작>>'), @('終了>>', '종료>>'),
@@ -763,6 +776,8 @@ $script:UiKoPairs = @(
     @('台帳', '대장'),
     @('完了', '완료')
 )
+# 長い言い回しから先に置き換える（短い語が先に長い文の一部を壊さないように）
+$script:UiKoPairs = @($script:UiKoPairs | Sort-Object -Property @{ Expression = { $_[0].Length } } -Descending)
 function UiText([string]$Text) {
     if ($script:CurrentLang -ne 'ko' -or [string]::IsNullOrEmpty($Text) -or -not $script:UiJpRx.IsMatch($Text)) { return $Text }
     if ($script:UiKoExact.ContainsKey($Text)) { return [string]$script:UiKoExact[$Text] }
@@ -971,6 +986,7 @@ function Start-InstalledTool {
     $relaunch = @('-Installed')
     if ($Settings -or $script:OverrideKeyHeld) { $relaunch += '-Settings' }
     if ($Silent) { $relaunch = @('-Silent') }
+    if ($script:LangPicked -and $script:LangChosen) { $relaunch += ('-Lang ' + $script:LangChosen) }
     if ($isAdmin) {
         return (Start-Process -FilePath $DestExe -ArgumentList ($relaunch -join ' ') -WorkingDirectory $script:InstallDir -PassThru -ErrorAction Stop)
     }
@@ -998,8 +1014,28 @@ function Show-UsbInstallDialog {
     $hd.ForeColor = [System.Drawing.Color]::White
     $hd.BackColor = [System.Drawing.Color]::FromArgb(33, 47, 61)
     $hd.TextAlign = 'MiddleLeft'
-    $hd.SetBounds(0, 0, 520, 46)
+    $hd.SetBounds(0, 0, 400, 46)
     $f.Controls.Add($hd)
+    $hdR = New-Object System.Windows.Forms.Label
+    $hdR.BackColor = [System.Drawing.Color]::FromArgb(33, 47, 61)
+    $hdR.SetBounds(400, 0, 120, 46)
+    $f.Controls.Add($hdR)
+
+    # v1.24.0：表示言語をここで選べる（選ぶと画面を出し直し、入れた後の C のほうにも引き継ぐ）
+    $cmbLang = New-Object System.Windows.Forms.ComboBox
+    $cmbLang.DropDownStyle = 'DropDownList'
+    [void]$cmbLang.Items.AddRange(@('日本語', '한국어'))
+    $cmbLang.SelectedIndex = $(if ($script:CurrentLang -eq 'ko') { 1 } else { 0 })
+    $cmbLang.SetBounds(410, 11, 96, 24)
+    $f.Controls.Add($cmbLang)
+    $cmbLang.BringToFront()
+    $f.Add_Shown({
+        $cmbLang.Add_SelectedIndexChanged({
+            $script:CurrentLang = $(if ($cmbLang.SelectedIndex -eq 1) { 'ko' } else { 'ja' })
+            $script:LangPicked = $true; $script:LangChosen = $script:CurrentLang
+            $f.Tag = 'relang'; $f.Close()
+        })
+    })
 
     if ($inst -eq [version]'0.0') {
         $state = 'このPCにはまだ入っていません。'
@@ -1130,7 +1166,8 @@ $script:RunningFromUsbOnce = [bool]$UsbOnce
 $script:ElevateUsbInstall = $false
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $UsbOnce -and -not $Silent -and (Test-RunningFromUsb)) {
-    $choice = if ($UsbInstall) { 'install' } else { Show-UsbInstallDialog }
+    if ($UsbInstall) { $choice = 'install' }
+    else { do { $choice = Show-UsbInstallDialog } while ($choice -eq 'relang') }   # v1.24.0：言語を変えたら出し直す
     if ($choice -eq 'cancel') { exit }
     if ($choice -eq 'install') {
         $r = Invoke-UsbInstallWithProgress
@@ -1157,6 +1194,7 @@ if (-not $isAdmin) {
     if ($script:RunningFromUsbOnce) { $argList += " -UsbOnce" }
     if ($script:ElevateUsbInstall) { $argList += " -UsbInstall" }
     if ($script:OverrideKeyHeld) { $argList += " -Settings" }
+    if ($script:LangPicked -and $script:LangChosen) { $argList += " -Lang $($script:LangChosen)" }
 
     if ($script:AppExePath -and $script:AppExePath -match '\.exe$' -and $script:AppExePath -notmatch '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') {
         # v1.8.2：exe（ps2exe）として動いているときは、exe 自身を管理者で起動し直す（-File に空のパスを渡さない）
@@ -1166,6 +1204,7 @@ if (-not $isAdmin) {
         if ($Installed) { $exeArgs += "-Installed" }
         if ($script:RunningFromUsbOnce) { $exeArgs += "-UsbOnce" }
         if ($script:ElevateUsbInstall) { $exeArgs += "-UsbInstall" }
+        if ($script:LangPicked -and $script:LangChosen) { $exeArgs += "-Lang $($script:LangChosen)" }
         if ($exeArgs.Count) {
             Start-Process -FilePath $script:AppExePath -ArgumentList ($exeArgs -join " ") -Verb RunAs
         } else {
@@ -1585,6 +1624,8 @@ $script:I18N = @{
         log_rp_ok           = "復元ポイントを作成しました（問題があれば、この時点に戻せます）"
         log_rp_recent       = "24時間以内に作られた復元ポイント（{0}）があるため、新しくは作りません"
         log_rp_fail         = "復元ポイントを作成できませんでした（システムの保護が無効の可能性があります）。メンテナンスはこのまま続けます"
+        log_rp_skipped      = "復元ポイントは作られませんでした（Windows の回数の制限か、保存領域の不足）。メンテナンスはこのまま続けます"
+        log_rp_unverified   = "復元ポイントの作成を指示しました（できたかどうかは確認できませんでした）"
         log_rp_disabled     = "このPCは「システムの保護」が無効のため、復元ポイントを作らずに進みます（有効にするには：コントロールパネル →「システム」→「システムの保護」でCドライブを「オン」）"
         settings_report_items = "レポートに載せる項目（チェックを外すと載せません）"
         rpt_sec_attention   = "確認が必要な項目"
@@ -1892,6 +1933,8 @@ $script:I18N = @{
         log_rp_ok           = "복원 지점을 만들었습니다（문제가 생기면 이 시점으로 되돌릴 수 있습니다）"
         log_rp_recent       = "24시간 이내에 만든 복원 지점（{0}）이 있으므로 새로 만들지 않습니다"
         log_rp_fail         = "복원 지점을 만들지 못했습니다（시스템 보호가 꺼져 있을 수 있습니다）. 유지보수는 그대로 계속합니다"
+        log_rp_skipped      = "복원 지점이 만들어지지 않았습니다（Windows의 횟수 제한 또는 저장 공간 부족）. 유지보수는 그대로 계속합니다"
+        log_rp_unverified   = "복원 지점 생성을 요청했습니다（생성되었는지는 확인하지 못했습니다）"
         log_rp_disabled     = "이 PC는 「시스템 보호」가 꺼져 있어 복원 지점을 만들지 않고 진행합니다（켜려면：제어판 → 「시스템」 → 「시스템 보호」에서 C 드라이브를 「켜기」）"
         settings_report_items = "리포트에 넣을 항목（체크를 해제하면 넣지 않습니다）"
         rpt_sec_attention   = "확인이 필요한 항목"
@@ -1941,6 +1984,11 @@ $script:ReportItemKeys = @(
 $script:CurrentLang = (Get-EngrowConfig).Language
 if ([string]::IsNullOrWhiteSpace($script:CurrentLang) -or -not $script:I18N.ContainsKey($script:CurrentLang)) {
     $script:CurrentLang = "ja"
+}
+# v1.24.0：USB の画面や -Lang で選んだ言語を優先し、このPCの設定にも保存する
+if ($script:LangPicked -and $script:I18N.ContainsKey($script:LangChosen) -and $script:CurrentLang -ne $script:LangChosen) {
+    $script:CurrentLang = $script:LangChosen
+    try { $lc = Get-EngrowConfig; $lc['Language'] = $script:LangChosen; Save-EngrowConfig -Config $lc } catch {}
 }
 
 
@@ -3566,6 +3614,36 @@ function Get-CrashDumpStatus {
 }
 
 # ----- 前回メンテナンス実行日時のサマリー -----
+# v1.24.0：前回、裏で流したメンテナンス（デフラグ・DISM・SFC）の結果を、ログから読んで短くまとめる。無ければ空
+function Get-BackgroundMaintResult {
+    try {
+        $lf = Get-ChildItem -Path $script:LogDir -Filter 'maint_*.log' -File -ErrorAction Stop | Sort-Object Name -Descending | Select-Object -First 1
+        if (-not $lf) { return "" }
+        $when = $lf.LastWriteTime.ToString('yyyy/MM/dd HH:mm')
+        if ($lf.BaseName -match '^maint_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})') { $when = "{0}/{1}/{2} {3}:{4}" -f $Matches[1], $Matches[2], $Matches[3], $Matches[4], $Matches[5] }
+        $text = [System.IO.File]::ReadAllText($lf.FullName, [System.Text.Encoding]::UTF8)
+        $names = @{ defrag = 'デフラグ'; dism = 'DISM'; sfc = 'SFC' }
+        $parts = New-Object System.Collections.ArrayList
+        foreach ($m in [regex]::Matches($text, '(?:終了コード|종료 코드)\s*(-?\d+)[^\r\n]*?#(\w+)')) {
+            $code = [int]$m.Groups[1].Value
+            $key = $m.Groups[2].Value
+            $res = if ($key -eq 'sfc') {
+                if ($code -eq 0) { '問題なし' } elseif ($code -eq 1) { '修復した' } else { "要確認（コード $code）" }
+            } elseif ($code -eq 0) { '正常' } else { "失敗（コード $code）" }
+            $nm = if ($names.ContainsKey($key)) { $names[$key] } else { $key }
+            [void]$parts.Add("$nm $res")
+        }
+        $done = $text -match '(?m)\]\s*(終了|종료)\s*$'
+        if ($parts.Count -eq 0) {
+            if ($done) { return "" }
+            return "裏の処理（$when）：途中で止まったか、まだ動いています"
+        }
+        $r = "裏の処理（$when）：" + ($parts -join '、')
+        if (-not $done) { $r += '（途中で止まった可能性）' }
+        return $r
+    } catch { return "" }
+}
+
 function Get-LastMaintenanceSummary {
     $markers = Get-LastRunMarkers
     $labels = [ordered]@{
@@ -3778,6 +3856,7 @@ function Invoke-LongCommand {
 # （デフラグ → DISM → SFC。同時に動かすとディスクを取り合って、かえって遅くなる）。ツールはすぐ終われる。
 # 結果（終了コード）は Logs\maint_日時.log に残る。すでにどれかが動いていれば重ねて始めない。
 $script:BgSteps = New-Object System.Collections.ArrayList
+$script:BgStarted = $false
 function Add-BackgroundStep {
     param([string]$Key, [string]$Name, [string]$Command, [string]$CodeNote)
     [void]$script:BgSteps.Add(@{ Key = $Key; Name = $Name; Command = $Command; Note = $CodeNote })
@@ -3813,7 +3892,7 @@ function Start-BackgroundMaintenance {
         foreach ($st in $steps) {
             $lines += "echo [%date% %time%] $($st.Name) 開始>> `"$log`""
             $lines += $st.Command
-            $lines += "echo [%date% %time%] $($st.Name) 終了コード %ERRORLEVEL%（$($st.Note)）>> `"$log`""
+            $lines += "echo [%date% %time%] $($st.Name) 終了コード %ERRORLEVEL%（$($st.Note)） #$($st.Key)>> `"$log`""
         }
         $lines += "echo [%date% %time%] 終了>> `"$log`""
         if ($visible) {
@@ -3825,6 +3904,7 @@ function Start-BackgroundMaintenance {
         [System.IO.File]::WriteAllText($bat, ((@($lines) | ForEach-Object { UiText $_ }) -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
         $style = if ($visible) { 'Normal' } else { 'Hidden' }
         Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/c `"`"$bat`"`"" -WindowStyle $style -ErrorAction Stop | Out-Null
+        $script:BgStarted = $true
         foreach ($st in $steps) { Save-RunTimestamp -Key $st.Key }
         & $Status ("メンテナンス（" + $names + "）を裏で始めました。ツールは先に終わっても続きます（30分〜1時間ほど。終わるまで電源を切らない）") "OK"
         & $Status ("結果はここに残ります：" + $log) "Info"
@@ -4284,12 +4364,22 @@ function New-MaintenanceRestorePoint {
     }
 
     & $Status (T "log_rp_creating") "Info"
+    # v1.24.0：Windows は条件によって、エラーを出さずに（警告だけで）作らないことがある。
+    #   作る前と後で一覧の最新番号を比べて、本当に増えたときだけ「作成した」とする
     $r = Invoke-WithTimeout -Seconds 300 -Name "復元ポイントの作成" -Default "__fail__" -Script {
-        Checkpoint-Computer -Description "PCInfoTool メンテナンス前" -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
-        "ok"
+        $seq = [int64]-1
+        try { $b = Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber -Descending | Select-Object -First 1; if ($b) { $seq = [int64]$b.SequenceNumber } } catch {}
+        Checkpoint-Computer -Description "PCInfoTool メンテナンス前" -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction SilentlyContinue
+        $a = $null
+        try { $a = Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber -Descending | Select-Object -First 1 } catch {}
+        if ($a -and [int64]$a.SequenceNumber -gt $seq) { "ok" } elseif ($null -eq $a -and $seq -lt 0) { "unknown" } else { "skipped" }
     }
     if ($r -eq "ok") {
         & $Status (T "log_rp_ok") "OK"
+    } elseif ($r -eq "unknown") {
+        & $Status (T "log_rp_unverified") "Info"
+    } elseif ($r -eq "skipped") {
+        & $Status (T "log_rp_skipped") "Warn"
     } else {
         & $Status (T "log_rp_fail") "Warn"
     }
@@ -4715,6 +4805,12 @@ function Invoke-PCInfoCollection {
     & $Status $crashDumpResult.Text $crashDumpResult.Level
 
     $lastMaintenanceInfo = Get-LastMaintenanceSummary
+    # v1.24.0：前回、裏で流したデフラグ・DISM・SFC の結果も PC管理へ送る（「前回メンテナンス」の後ろに付ける）
+    $bgMaint = Get-BackgroundMaintResult
+    if ($bgMaint) {
+        $lastMaintenanceInfo += ' ｜ 前回の' + $bgMaint
+        & $Status ('前回の' + $bgMaint) $(if ($bgMaint -match '失敗|要確認|止まった') { 'Warn' } else { 'OK' })
+    }
     & $Status (T "log_extra_ok") "OK"
 
     # ----- スタートアップアプリ（v1.6.0） -----
@@ -7206,7 +7302,8 @@ if ($isSilent) {
         try {
             $wshell = New-Object -ComObject WScript.Shell
             $timeoutSec = [int]$config.SilentCompletionPopupTimeoutSeconds
-            $wshell.Popup((UiText "PC情報取得・メンテナンス処理が完了しました。"), $timeoutSec, (T "msg_saved_title"), 64) | Out-Null
+            $doneMsg = if ($script:BgStarted) { "PC情報取得が完了しました。デフラグ・システム修復は裏で続いています（終わるまで電源を切らないでください）。" } else { "PC情報取得・メンテナンス処理が完了しました。" }
+            $wshell.Popup((UiText $doneMsg), $timeoutSec, (T "msg_saved_title"), 64) | Out-Null
         } catch {
             Write-EngrowLogLine "完了ポップアップの表示に失敗しました: $($_.Exception.Message)" "Error"
         }
