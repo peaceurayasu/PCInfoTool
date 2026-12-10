@@ -2,12 +2,14 @@
 param(
     [switch]$Settings,
     [switch]$Silent,
-    [switch]$Installed   # v1.19.0：USB からインストールした直後の起動（「インストールできました」を出す）
+    [switch]$Installed,  # v1.19.0：USB からインストールした直後の起動（「インストールできました」を出す）
+    [switch]$UsbOnce,    # v1.20.0：USB のまま使うと選んだあとの、管理者での起動し直し（確認画面を出さない）
+    [switch]$UsbInstall  # v1.20.0：管理者でないと入れられなかったときの起動し直し（確認画面なしで入れる）
 )
 
 # =====================================================
 # PC情報取得ツール
-# v1.19.0
+# v1.20.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -159,9 +161,14 @@ param(
 #     「完了」を出してから C:\PCInfoTool のツールを起動し、そちらでも「インストールできました」と知らせる。
 #     失敗したときは理由を出して、USB のまま続けるか選べる。USB 接続のSSDの見分けを CIM で直接引くようにして速くした。
 #     ログの書き込みを .NET の追記にして軽くした
+#   【v1.20.0】Go！の最後のシステム修復（DISM・SFC）は、別の画面で始めるだけにして終わるのを待たない
+#     （ツールはすぐ終わる。修復は続き、結果は Logs\repair_日時.log に残る。手動の修復ボタンは今までどおり待つ）。
+#     USB からのインストールを速くした：管理者に上げる前に確認画面を出して、USB の exe を2回読まないようにした
+#     （管理者の許可は C のツールを起動するときに1回だけ）。古い版を探すのを名前で絞り、自動起動のタスクの
+#     向け直しはタスクスケジューラを直接使い（モジュールの読み込みをやめた）、わざと入れていた待ち時間を減らした
 # =====================================================
 
-$script:AppVersion = "1.19.0"
+$script:AppVersion = "1.20.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -227,40 +234,6 @@ public class EngrowKeyState {
 }
 $script:OverrideKeyHeld = Get-ShiftKeyHeld
 
-# -----------------------------------------------------
-# 管理者自動昇格（スイッチも引き継いで再起動）
-# -----------------------------------------------------
-$isAdmin = ([Security.Principal.WindowsPrincipal] `
-    [Security.Principal.WindowsIdentity]::GetCurrent()
-).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-
-if (-not $isAdmin) {
-    $argList = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($MyInvocation.MyCommand.Path)`""
-    if ($Settings) { $argList += " -Settings" }
-    if ($Silent)   { $argList += " -Silent" }
-    if ($Installed) { $argList += " -Installed" }
-    if ($script:OverrideKeyHeld) { $argList += " -Settings" }
-
-    if ($script:AppExePath -and $script:AppExePath -match '\.exe$' -and $script:AppExePath -notmatch '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') {
-        # v1.8.2：exe（ps2exe）として動いているときは、exe 自身を管理者で起動し直す（-File に空のパスを渡さない）
-        $exeArgs = @()
-        if ($Settings -or $script:OverrideKeyHeld) { $exeArgs += "-Settings" }
-        if ($Silent) { $exeArgs += "-Silent" }
-        if ($Installed) { $exeArgs += "-Installed" }
-        if ($exeArgs.Count) {
-            Start-Process -FilePath $script:AppExePath -ArgumentList ($exeArgs -join " ") -Verb RunAs
-        } else {
-            Start-Process -FilePath $script:AppExePath -Verb RunAs
-        }
-    } else {
-        Start-Process -FilePath "$PSHOME\powershell.exe" `
-            -ArgumentList $argList `
-            -Verb RunAs `
-            -WindowStyle Hidden
-    }
-    exit
-}
-
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 # -----------------------------------------------------
@@ -309,12 +282,13 @@ function Install-ToolFromUsb {
     $destVer = Get-InstalledToolVersion
     if ($destVer -lt [version]$script:AppVersion) {
         & $Step 2 '動いている古い版があれば止めています'
-        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $destExe } | ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch {} }
+        # v1.20.0：全部のプロセスの場所を調べると遅いので、名前で絞ってから見る
+        Get-Process -Name 'PCInfoTool' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.Path -eq $destExe } | ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch {} }
         & $Step 3 ('ツールをコピーしています（v' + $script:AppVersion + '）')
-        Copy-Item -LiteralPath $script:AppExePath -Destination $destExe -Force -ErrorAction Stop
+        [System.IO.File]::Copy($script:AppExePath, $destExe, $true)
         # コピーできたか確かめる（大きさが同じか）
-        $a = (Get-Item -LiteralPath $script:AppExePath).Length
-        $b = (Get-Item -LiteralPath $destExe).Length
+        $a = (New-Object System.IO.FileInfo $script:AppExePath).Length
+        $b = (New-Object System.IO.FileInfo $destExe).Length
         if ($a -ne $b) { throw "コピーした exe の大きさが合いません（USB：$a バイト / C：$b バイト）" }
     } else {
         & $Step 3 ('同じか新しい版（v' + $destVer + '）が入っているので、上書きしません')
@@ -322,16 +296,37 @@ function Install-ToolFromUsb {
     $seed = Join-Path $script:AppDir 'config.json'
     if (Test-Path -LiteralPath $seed) {
         & $Step 4 '設定の見本（config.json）をコピーしています'
-        Copy-Item -LiteralPath $seed -Destination (Join-Path $script:InstallDir 'config.json') -Force
+        [System.IO.File]::Copy($seed, (Join-Path $script:InstallDir 'config.json'), $true)
     }
     & $Step 5 '自動起動の設定を C:\PCInfoTool に向けています'
+    Set-StartupTaskTarget -Exe $destExe   # 管理者でないと直せないことがある。そのときは起動した C のほうで直す
+    return $destExe
+}
+
+# 自動起動のタスクが別の場所（USB など）を指していたら、この exe に向け直す。
+#   v1.20.0：ScheduledTasks モジュールは読み込みが遅いので、タスクスケジューラの COM を直接使う
+function Set-StartupTaskTarget {
+    param([string]$Exe)
+    try {
+        $svc = New-Object -ComObject Schedule.Service
+        $svc.Connect()
+        $folder = $svc.GetFolder('\')
+        $t = $null
+        try { $t = $folder.GetTask('PCInfoTool_Startup') } catch { return }   # タスクが無い
+        $def = $t.Definition
+        $act = $def.Actions.Item(1)
+        if (([string]$act.Path).Trim('"') -ieq $Exe) { return }
+        $act.Path = $Exe
+        $act.Arguments = '-Silent'
+        [void]$folder.RegisterTaskDefinition('PCInfoTool_Startup', $def, 4, $def.Principal.UserId, $null, $def.Principal.LogonType)
+        return
+    } catch {}
     try {
         $task = Get-ScheduledTask -TaskName 'PCInfoTool_Startup' -ErrorAction SilentlyContinue
-        if ($task -and $task.Actions -and ([string]$task.Actions[0].Execute).Trim('"') -ne $destExe) {
-            Set-ScheduledTask -TaskName 'PCInfoTool_Startup' -Action (New-ScheduledTaskAction -Execute $destExe -Argument '-Silent') | Out-Null
+        if ($task -and $task.Actions -and ([string]$task.Actions[0].Execute).Trim('"') -ne $Exe) {
+            Set-ScheduledTask -TaskName 'PCInfoTool_Startup' -Action (New-ScheduledTaskAction -Execute $Exe -Argument '-Silent') | Out-Null
         }
     } catch {}
-    return $destExe
 }
 
 # C:\PCInfoTool に入っている版（無ければ 0.0）
@@ -339,7 +334,7 @@ function Get-InstalledToolVersion {
     $destExe = Join-Path $script:InstallDir 'PCInfoTool.exe'
     $v = [version]'0.0'
     if (Test-Path -LiteralPath $destExe) {
-        try { $v = [version](Get-Item -LiteralPath $destExe).VersionInfo.FileVersion } catch { $v = [version]'0.0.1' }
+        try { $v = [version]([System.Diagnostics.FileVersionInfo]::GetVersionInfo($destExe).FileVersion) } catch { $v = [version]'0.0.1' }
     }
     return $v
 }
@@ -350,8 +345,11 @@ function Start-InstalledTool {
     $relaunch = @('-Installed')
     if ($Settings -or $script:OverrideKeyHeld) { $relaunch += '-Settings' }
     if ($Silent) { $relaunch = @('-Silent') }
-    $p = Start-Process -FilePath $DestExe -ArgumentList ($relaunch -join ' ') -WorkingDirectory $script:InstallDir -PassThru -ErrorAction Stop
-    return $p
+    if ($isAdmin) {
+        return (Start-Process -FilePath $DestExe -ArgumentList ($relaunch -join ' ') -WorkingDirectory $script:InstallDir -PassThru -ErrorAction Stop)
+    }
+    # v1.20.0：管理者でないまま入れたときは、ここで1回だけ管理者の許可を求めて C のほうを起動する
+    return (Start-Process -FilePath $DestExe -ArgumentList ($relaunch -join ' ') -WorkingDirectory $script:InstallDir -Verb RunAs -PassThru -ErrorAction Stop)
 }
 
 # USB から起動したときの確認画面。戻り値：'install' / 'usb' / 'cancel'
@@ -468,40 +466,99 @@ function Invoke-UsbInstallWithProgress {
         $destExe = Install-ToolFromUsb -Step $step
         & $step 6 'C:\PCInfoTool のツールを起動しています…'
         $p = Start-InstalledTool -DestExe $destExe
-        Start-Sleep -Milliseconds 800
-        if ($p -and $p.HasExited -and $p.ExitCode -ne 0) { throw ("起動した C:\PCInfoTool のツールがすぐ終了しました（終了コード " + $p.ExitCode + "）") }
         $lbl.ForeColor = [System.Drawing.Color]::FromArgb(46, 125, 50)
         $lbl.Font = New-Object System.Drawing.Font('Yu Gothic UI', 10, [System.Drawing.FontStyle]::Bold)
         $lbl.Text = "完了しました。C:\PCInfoTool のツールを起動しました。`nUSBメモリは抜いて大丈夫です。"
         [System.Windows.Forms.Application]::DoEvents()
-        Start-Sleep -Milliseconds 1500
+        Start-Sleep -Milliseconds 600   # v1.20.0：1.5秒→0.6秒（起動した C のほうでも「できました」を出すので）
         $f.Close(); $f.Dispose()
-        return $true
+        return 'done'
     } catch {
-        $err = $_.Exception.Message
+        $ex = $_.Exception
+        $err = $ex.Message
         $f.Close(); $f.Dispose()
+        $w = $ex
+        while ($w -and -not ($w -is [System.ComponentModel.Win32Exception])) { $w = $w.InnerException }
+        if (($w -and $w.NativeErrorCode -eq 1223) -or $err -match 'canceled by the user|キャンセル|取り消') {
+            # 管理者の許可（UAC）で「いいえ」を押された
+            [System.Windows.Forms.MessageBox]::Show("C:\PCInfoTool に入れましたが、管理者の許可が無いので起動しませんでした。`n次からはスタートメニューの「PC情報取得ツール」から起動できます。", 'PC情報取得ツール', 'OK', 'Information') | Out-Null
+            exit
+        }
+        # 管理者でないと書けなかった（古い版が管理者で動いている・フォルダーの権限など）→ 管理者で入れ直す
+        if (-not $isAdmin) { return 'elevate' }
         $ans = [System.Windows.Forms.MessageBox]::Show(
             "インストールできませんでした。`n`n理由：$err`n`nこのまま USB のツールで続けますか？（「いいえ」で終了）",
             'PC情報取得ツール', 'YesNo', 'Warning')
-        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { return $false }
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { return 'usb' }
         exit
     }
 }
 
-if (Test-RunningFromUsb) {
-    if ($Silent) {
-        # バックグラウンド実行のときは画面を出さず、黙って入れて C のほうで動かす（従来どおり）
-        try { $d = Install-ToolFromUsb; Start-InstalledTool -DestExe $d | Out-Null; exit } catch {}
+# v1.20.0：USB から起動したときは、管理者に上げる前に確認画面を出してそのまま入れる。
+#   前は「管理者で USB の exe を起動し直す → 確認画面 → C を起動」で、遅い USB から exe を2回読んでいた。
+#   いまは「確認画面 → C にコピー → 管理者の許可を1回だけ求めて C を起動」。
+#   管理者でないとコピーできなかったときだけ、USB の exe を管理者で起動し直して（確認画面なしで）入れる
+$script:RunningFromUsbOnce = [bool]$UsbOnce
+$script:ElevateUsbInstall = $false
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $UsbOnce -and -not $Silent -and (Test-RunningFromUsb)) {
+    $choice = if ($UsbInstall) { 'install' } else { Show-UsbInstallDialog }
+    if ($choice -eq 'cancel') { exit }
+    if ($choice -eq 'install') {
+        $r = Invoke-UsbInstallWithProgress
+        if ($r -eq 'done') { exit }
+        if ($r -eq 'elevate') { $script:ElevateUsbInstall = $true }
+        else { $script:RunningFromUsbOnce = $true }
     } else {
-        $choice = Show-UsbInstallDialog
-        if ($choice -eq 'cancel') { exit }
-        if ($choice -eq 'install') {
-            if (Invoke-UsbInstallWithProgress) { exit }
-        }
-        # 'usb' またはインストール失敗で続ける → このまま USB で動かす
         $script:RunningFromUsbOnce = $true
     }
 }
+
+# -----------------------------------------------------
+# 管理者自動昇格（スイッチも引き継いで再起動）
+# -----------------------------------------------------
+$isAdmin = ([Security.Principal.WindowsPrincipal] `
+    [Security.Principal.WindowsIdentity]::GetCurrent()
+).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin) {
+    $argList = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($MyInvocation.MyCommand.Path)`""
+    if ($Settings) { $argList += " -Settings" }
+    if ($Silent)   { $argList += " -Silent" }
+    if ($Installed) { $argList += " -Installed" }
+    if ($script:RunningFromUsbOnce) { $argList += " -UsbOnce" }
+    if ($script:ElevateUsbInstall) { $argList += " -UsbInstall" }
+    if ($script:OverrideKeyHeld) { $argList += " -Settings" }
+
+    if ($script:AppExePath -and $script:AppExePath -match '\.exe$' -and $script:AppExePath -notmatch '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') {
+        # v1.8.2：exe（ps2exe）として動いているときは、exe 自身を管理者で起動し直す（-File に空のパスを渡さない）
+        $exeArgs = @()
+        if ($Settings -or $script:OverrideKeyHeld) { $exeArgs += "-Settings" }
+        if ($Silent) { $exeArgs += "-Silent" }
+        if ($Installed) { $exeArgs += "-Installed" }
+        if ($script:RunningFromUsbOnce) { $exeArgs += "-UsbOnce" }
+        if ($script:ElevateUsbInstall) { $exeArgs += "-UsbInstall" }
+        if ($exeArgs.Count) {
+            Start-Process -FilePath $script:AppExePath -ArgumentList ($exeArgs -join " ") -Verb RunAs
+        } else {
+            Start-Process -FilePath $script:AppExePath -Verb RunAs
+        }
+    } else {
+        Start-Process -FilePath "$PSHOME\powershell.exe" `
+            -ArgumentList $argList `
+            -Verb RunAs `
+            -WindowStyle Hidden
+    }
+    exit
+}
+
+# バックグラウンド実行を USB から始めたときは、画面を出さずに入れて C のほうで動かす（従来どおり）
+if ($Silent -and -not $UsbOnce -and (Test-RunningFromUsb)) {
+    try { $d = Install-ToolFromUsb; Start-InstalledTool -DestExe $d | Out-Null; exit } catch {}
+}
+# USB から入れた直後：自動起動のタスクがまだ USB を指していたら、ここ（管理者）で C に向け直す
+if ($Installed -and $script:AppExePath -match '\.exe$') { Set-StartupTaskTarget -Exe $script:AppExePath }
+
 
 
 
@@ -820,7 +877,7 @@ $script:I18N = @{
         sec_safety          = "安全のために"
         sec_cleanup         = "クリーンアップ・最適化"
         sec_repair          = "システム修復（SFC/DISM）"
-        note_repair         = "確認なしで、Go！の最後に DISM → SFC の順で行います。24時間以内に行っていれば飛ばします（手動のボタンはいつでも実行できます）。"
+        note_repair         = "確認なしで、Go！の最後に DISM → SFC の順で裏で始めます（終わるのを待たずにツールは閉じます。結果は Logs の repair_～.log）。24時間以内に行っていれば飛ばします（手動のボタンはいつでも実行でき、終わるまで待ちます）。"
         sec_report          = "お客様向けレポート"
         sec_startup         = "自動実行"
         sec_popup           = "完了のお知らせ"
@@ -1134,7 +1191,7 @@ $script:I18N = @{
         sec_safety          = "안전을 위해"
         sec_cleanup         = "정리・최적화"
         sec_repair          = "시스템 복구（SFC/DISM）"
-        note_repair         = "확인 없이 Go!의 마지막에 DISM → SFC 순서로 실행합니다. 24시간 이내에 실행했다면 건너뜁니다（수동 버튼은 언제든 실행 가능）."
+        note_repair         = "확인 없이 Go!의 마지막에 DISM → SFC 순서로 백그라운드에서 시작합니다（끝날 때까지 기다리지 않고 도구는 닫힙니다. 결과는 Logs 의 repair_～.log）. 24시간 이내에 실행했다면 건너뜁니다（수동 버튼은 언제든 실행 가능）."
         sec_report          = "고객용 리포트"
         sec_startup         = "자동 실행"
         sec_popup           = "완료 알림"
@@ -1710,8 +1767,9 @@ function Show-HelpForm {
 　　① 復元ポイントを作る（何かあっても、この時点に戻せます）
 　　② ディスククリーンアップ　③ メモリの最適化　④ デフラグ
 　　⑤ OneDrive の確認（下で説明）
-　　⑥ システム修復（DISM → SFC）… 確認なしで、いちばん最後に自動で行います。
-　　　 24時間以内に済ませていれば飛ばします。
+　　⑥ システム修復（DISM → SFC）… 確認なしで、いちばん最後に別の画面で始めます。
+　　　 ツールは終わるのを待たずに閉じます（修復は30分〜1時間ほど続くので、電源は切らない）。
+　　　 結果は Logs フォルダーの repair_～.log。24時間以内に済ませていれば飛ばします。
 　　※ ディスクに異常があると、先にバックアップをすすめる確認が出ます。
 　　※ 画面を出さない自動実行では、ディスクに負担のかかる処理は飛ばします。
 4. 結果レポート（HTML）
@@ -1803,7 +1861,7 @@ function Show-HelpForm {
 　　① 복원 지점 만들기（문제가 생겨도 이 시점으로 되돌릴 수 있습니다）
 　　② 디스크 정리　③ 메모리 최적화　④ 디스크 조각 모음
 　　⑤ OneDrive 확인（아래 설명）
-　　⑥ 시스템 복구（DISM → SFC）… 확인 없이 맨 마지막에 자동으로 실행합니다.
+　　⑥ 시스템 복구（DISM → SFC）… 확인 없이 맨 마지막에 별도 창에서 시작합니다（도구는 기다리지 않고 닫힙니다. 결과는 Logs 의 repair_～.log）.
 　　　 24시간 이내에 실행했다면 건너뜁니다.
 　　※ 디스크 이상이 있으면 먼저 백업을 권장하는 확인이 나옵니다.
 　　※ 화면 없이 자동 실행할 때는 디스크에 부담이 큰 작업을 건너뜁니다.
@@ -3040,6 +3098,61 @@ function Invoke-LongCommand {
     }
 }
 
+# ----- システム修復を裏で始める（v1.20.0） -----
+# DISM・SFC は 30分〜1時間かかることがあり、前はツールが終わるのを待っていた。
+# いまは別の cmd で始めるだけにして、ツールはすぐ終われるようにする（ツールが終わっても修復は続く）。
+# 結果（終了コード）は Logs\repair_日時.log に残る。すでに DISM・SFC が動いていれば重ねて始めない。
+function Start-SystemRepairDetached {
+    param([scriptblock]$Status, [bool]$Dism, [bool]$Sfc)
+    if (Get-Process -Name 'sfc', 'DISM' -ErrorAction SilentlyContinue) {
+        & $Status "システム修復はもう動いているので、重ねて始めません" "Info"
+        return
+    }
+    try {
+        if (-not (Test-Path $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
+        $log = Join-Path $script:LogDir ("repair_{0}.log" -f (Get-Date -Format "yyyyMMdd_HHmmss"))
+        $dir = Join-Path $env:ProgramData 'PCInfoTool'
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $bat = Join-Path $dir 'repair_run.cmd'
+        $visible = [bool]$script:ShowConsoleWindow
+        $what = @(); if ($Dism) { $what += 'DISM' }; if ($Sfc) { $what += 'SFC' }
+        $title = 'PC情報取得ツール：システム修復（' + ($what -join ' → ') + '）'
+        $lines = @(
+            '@echo off',
+            'chcp 65001 >nul',
+            "title $title",
+            "echo ===== $title =====",
+            'echo PC情報取得ツールは先に終わっています。修復が終わるまで、電源を切らずにお待ちください。',
+            'echo.',
+            "echo [%date% %time%] 開始>> `"$log`""
+        )
+        if ($Dism) {
+            $lines += 'DISM.exe /Online /Cleanup-Image /RestoreHealth'
+            $lines += "echo [%date% %time%] DISM 終了コード %ERRORLEVEL%（0 なら正常）>> `"$log`""
+        }
+        if ($Sfc) {
+            $lines += 'sfc.exe /scannow'
+            $lines += "echo [%date% %time%] SFC 終了コード %ERRORLEVEL%（0 なら問題なし・1 なら修復した）>> `"$log`""
+        }
+        $lines += "echo [%date% %time%] 終了>> `"$log`""
+        if ($visible) {
+            $lines += 'echo.'
+            $lines += "echo $(T 'console_done')"
+            $lines += 'ping -n 6 127.0.0.1 >nul'
+        }
+        $lines += 'exit 0'
+        [System.IO.File]::WriteAllText($bat, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+        $style = if ($visible) { 'Normal' } else { 'Hidden' }
+        Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/c `"`"$bat`"`"" -WindowStyle $style -ErrorAction Stop | Out-Null
+        if ($Dism) { Save-RunTimestamp -Key "dism" }
+        if ($Sfc)  { Save-RunTimestamp -Key "sfc" }
+        & $Status ("システム修復（" + ($what -join ' → ') + "）を裏で始めました。ツールは先に終わっても、修復は続きます（30分〜1時間ほど。終わるまで電源を切らない）") "OK"
+        & $Status ("修復の結果はここに残ります：" + $log) "Info"
+    } catch {
+        & $Status ("システム修復を始められませんでした：" + $_.Exception.Message) "Warn"
+    }
+}
+
 # ----- 修復機能：SFC と DISM -----
 # -Force（手動ボタン）は24時間スキップ・確認ダイアログを無視して即実行する。
 function Invoke-SystemRepair {
@@ -3049,7 +3162,8 @@ function Invoke-SystemRepair {
         [bool]$DismEnabled,
         [bool]$AutoRun,
         [scriptblock]$ConfirmRepair,
-        [switch]$Force
+        [switch]$Force,
+        [switch]$Detached   # v1.20.0：裏で始めるだけで、終わるのを待たない（Go！・バックグラウンド実行）
     )
 
     if ($Force) {
@@ -3076,6 +3190,11 @@ function Invoke-SystemRepair {
 
     if (-not $proceed) {
         & $Status (T "log_repair_skip") "Info"
+        return
+    }
+
+    if ($Detached) {
+        Start-SystemRepairDetached -Status $Status -Dism $needDism -Sfc $needSfc
         return
     }
 
@@ -4078,7 +4197,7 @@ function Invoke-PCInfoCollection {
         Invoke-SystemRepair -Status $Status `
             -SfcEnabled ([bool]$Config.SfcRepairEnabled) `
             -DismEnabled ([bool]$Config.DismRepairEnabled) `
-            -AutoRun $true -ConfirmRepair { $true }
+            -AutoRun $true -ConfirmRepair { $true } -Detached
     } else {
         & $Status (T "log_repair_skip_diskhealth") "Warn"
     }
@@ -6386,7 +6505,8 @@ function Invoke-LogRotation {
 
     try {
         $cutoff = (Get-Date).AddDays(-$RetentionDays)
-        Get-ChildItem -Path $script:LogDir -Filter "run_*.log" -File -ErrorAction SilentlyContinue |
+        Get-ChildItem -Path $script:LogDir -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'run_*.log' -or $_.Name -like 'repair_*.log' } |
             Where-Object { $_.LastWriteTime -lt $cutoff } |
             Remove-Item -Force -ErrorAction SilentlyContinue
     } catch {}
