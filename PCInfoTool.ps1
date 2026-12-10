@@ -9,7 +9,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.20.0
+# v1.21.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -166,9 +166,14 @@ param(
 #     USB からのインストールを速くした：管理者に上げる前に確認画面を出して、USB の exe を2回読まないようにした
 #     （管理者の許可は C のツールを起動するときに1回だけ）。古い版を探すのを名前で絞り、自動起動のタスクの
 #     向け直しはタスクスケジューラを直接使い（モジュールの読み込みをやめた）、わざと入れていた待ち時間を減らした
+#   【v1.21.0】ショートカットキーの既定を Ctrl+Alt+T に（前の既定 Ctrl+Alt+P のままのPCは一度だけ切り替える）。
+#     ディスクの故障の確認（S.M.A.R.T.・故障イベント）を、Windows の入っていない内蔵ドライブ（D: など）にも広げた
+#     （設定「Windows の入ったドライブだけ」はデフラグだけに効く）。メンテナンスを止めるのは Windows のドライブの異常のときだけ。
+#     不具合の修正：イベントの除外リストに 7 があり、ディスクの不良ブロック（Disk 7）を見落としていた。
+#     故障イベントは出どころ（Disk・Ntfs・ストレージのドライバー）も確かめて、別の仕組みの同じ番号を拾わないようにした
 # =====================================================
 
-$script:AppVersion = "1.20.0"
+$script:AppVersion = "1.21.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -582,7 +587,7 @@ function Get-EngrowConfig {
         DiskAlertThreshold  = 80
         UptimeWarnDays      = 30
         DiskEventLogIncludeExternal = $false
-        DiskSystemDriveOnly = $true     # v1.9.0：ディスクの確認・デフラグは Windows の入った内蔵ドライブだけ
+        DiskSystemDriveOnly = $true     # v1.9.0：デフラグは Windows の入った内蔵ドライブだけ（v1.21.0〜 ディスクの確認は内蔵ドライブ全部）
         DiskEventRetryThreshold = 5
         ScheduledJitterMaxMinutes = 10
         EnableBeep          = $true
@@ -605,7 +610,8 @@ function Get-EngrowConfig {
         ReportHiddenItems = ""
         CreateRestorePoint = $true
         Language = "ja"
-        ShortcutHotkey = "Ctrl+Alt+P"   # v1.13.0：スタートメニューのショートカットに割り当てるキー（空ならキーなし）
+        ShortcutHotkey = "Ctrl+Alt+T"   # v1.13.0：スタートメニューのショートカットに割り当てるキー（空ならキーなし）。v1.21.0 で既定を P → T に
+        HotkeyDefaultT = $false         # v1.21.0：前の既定（Ctrl+Alt+P）のままのPCを、一度だけ Ctrl+Alt+T に変えたか
         NetScanAutoSend = $true         # v1.16.0：機器スキャンが終わったら、結果を PC管理の「ネットワーク機器台帳」へ送る
         NetScanWeekly   = $false        # v1.18.0：バックグラウンド実行のときに、週1回ネットワークをスキャンして台帳へ送る（顧客ごとに1台だけオンにする想定）
         NetScanLastAuto = ""            # v1.18.0：前回の自動スキャンの日時
@@ -628,6 +634,12 @@ function Get-EngrowConfig {
             }
             if ($loaded.GasUrl) { $legacyUrl = ([string]$loaded.GasUrl).Trim() }
         } catch {}
+    }
+    # v1.21.0：ショートカットキーの既定を Ctrl+Alt+P → Ctrl+Alt+T に変えた。前の既定のままのPCだけ一度切り替える
+    #   （設定画面でわざと P にしたあとは HotkeyDefaultT が保存されるので、もう変えない）
+    if (-not [bool]$default.HotkeyDefaultT) {
+        if ([string]$default.ShortcutHotkey -ieq 'Ctrl+Alt+P') { $default.ShortcutHotkey = 'Ctrl+Alt+T' }
+        $default.HotkeyDefaultT = $true
     }
 
     # v1.9.0：送信先は exe に埋め込んだURLを優先する（各PCに残った古いURLで届かなくなるのを防ぐ）
@@ -692,7 +704,7 @@ $script:I18N = @{
         settings_gas_url    = "送信先URL（上書き）：ふだんは空欄（exe に入っているURLを使う）"
         settings_gas_url_builtin = "exe に入っているURL: {0}"
         settings_gas_url_none = "（exe にURLが入っていません。上の欄に入れてください）"
-        settings_disk_system_only = "ディスクの確認とデフラグは、Windows が入っている内蔵ドライブだけにする（既定）"
+        settings_disk_system_only = "デフラグは、Windows が入っている内蔵ドライブだけにする（既定。故障の確認は内蔵ドライブ全部）"
         settings_api_token  = "APIトークン（顧客の受信トークン。空欄だと、PC管理の「トークンなしの仮受付」が開いているときだけ届きます。自動更新はトークンなしでも動きます）"
         settings_days_ago   = "イベントログ取得日数"
         settings_event_critical = "イベントログの「重大」レベルも確認する"
@@ -851,8 +863,8 @@ $script:I18N = @{
         settings_showconsole = "SFC/DISM/デフラグ実行時にコマンドプロンプト画面で進捗を表示する"
         settings_autoclose  = "処理が終わったら、すぐにツールを閉じる（エラーで中断したときは閉じない）"
         settings_hotkey     = "起動のショートカットキー（スタートメニューに登録。空欄でキーなし）"
-        settings_hotkey_note = "例：Ctrl+Alt+P（Ctrl か Alt ＋ 英数字・F1〜F12）"
-        err_hotkey          = "・ショートカットキーの形が違うので、変えませんでした（例：Ctrl+Alt+P）"
+        settings_hotkey_note = "例：Ctrl+Alt+T（Ctrl か Alt ＋ 英数字・F1〜F12）"
+        err_hotkey          = "・ショートカットキーの形が違うので、変えませんでした（例：Ctrl+Alt+T）"
         err_hotkey_save     = "・ショートカットを作れませんでした："
         settings_autoclose_sec = "自動で閉じるまでの秒数"
         tab_general         = "基本"
@@ -1006,7 +1018,7 @@ $script:I18N = @{
         settings_gas_url    = "전송할 URL（덮어쓰기）：보통은 비워 둠（exe에 들어 있는 URL을 사용）"
         settings_gas_url_builtin = "exe에 들어 있는 URL: {0}"
         settings_gas_url_none = "（exe에 URL이 없습니다. 위 칸에 입력하세요）"
-        settings_disk_system_only = "디스크 확인과 조각 모음은 Windows가 설치된 내장 드라이브만（기본값）"
+        settings_disk_system_only = "조각 모음은 Windows가 설치된 내장 드라이브만（기본값. 고장 확인은 내장 드라이브 전체）"
         settings_api_token  = "API 토큰（고객의 수신 토큰. 비워 두면 PC관리의 「토큰 없는 임시 접수」가 열려 있을 때만 전송됨. 자동 업데이트는 토큰 없이도 동작）"
         settings_days_ago   = "이벤트 로그 수집 기간(일)"
         settings_event_critical = "이벤트 로그의 「심각」 수준도 확인"
@@ -1165,8 +1177,8 @@ $script:I18N = @{
         settings_showconsole = "SFC/DISM/조각 모음 실행 시 명령 프롬프트 창에 진행 상황 표시"
         settings_autoclose  = "처리가 끝나면 바로 도구 닫기（오류로 중단된 경우 닫지 않음）"
         settings_hotkey     = "실행 단축키（시작 메뉴에 등록. 비워 두면 단축키 없음）"
-        settings_hotkey_note = "예: Ctrl+Alt+P（Ctrl 또는 Alt ＋ 영문/숫자・F1〜F12）"
-        err_hotkey          = "・단축키 형식이 올바르지 않아 변경하지 않았습니다（예: Ctrl+Alt+P）"
+        settings_hotkey_note = "예: Ctrl+Alt+T（Ctrl 또는 Alt ＋ 영문/숫자・F1〜F12）"
+        err_hotkey          = "・단축키 형식이 올바르지 않아 변경하지 않았습니다（예: Ctrl+Alt+T）"
         err_hotkey_save     = "・바로 가기를 만들지 못했습니다:"
         settings_autoclose_sec = "자동으로 닫히기까지의 시간（초）"
         tab_general         = "기본"
@@ -1403,7 +1415,7 @@ function Test-InstalledExe {
 function Set-ToolShortcut {
     param([string]$Hotkey)
     $hk = ConvertTo-HotkeyText $Hotkey
-    if ($null -eq $hk) { return @{ Ok = $false; Changed = $false; Hotkey = ""; Message = "ショートカットキーの形が違います（例：Ctrl+Alt+P）" } }
+    if ($null -eq $hk) { return @{ Ok = $false; Changed = $false; Hotkey = ""; Message = "ショートカットキーの形が違います（例：Ctrl+Alt+T）" } }
     if (-not (Test-InstalledExe)) { return @{ Ok = $false; Changed = $false; Hotkey = $hk; Message = "C ドライブの exe で動いていないので、ショートカットは作りません" } }
     try {
         $wsh = New-Object -ComObject WScript.Shell
@@ -1814,7 +1826,7 @@ function Show-HelpForm {
 ・USBメモリから起動すると、確認画面が出ます。「インストールして起動」を押すと
 　C:\PCInfoTool に入れて、そちらで動きます（終わると「インストールできました」と出ます。
 　USB を抜いても、自動実行・自動更新はそのまま動きます）。入れずに USB のまま使うこともできます。
-・キーボードの Ctrl + Alt + P で起動できます（キーは 設定 →「基本」で変更）。
+・キーボードの Ctrl + Alt + T で起動できます（キーは 設定 →「基本」で変更）。
 ・Shift キーを押したまま起動すると、設定画面が開きます。
 
 ■ 画面のボタン
@@ -1897,7 +1909,7 @@ function Show-HelpForm {
 ■ 실행 방법
 ・USB 메모리에서 실행하면 확인 화면이 나옵니다.「インストールして起動」을 누르면
 　C:\PCInfoTool 에 설치해서 그쪽에서 실행됩니다（끝나면 완료 메시지가 나옵니다）. USB 그대로 쓸 수도 있습니다.
-・키보드 Ctrl + Alt + P 로 실행할 수 있습니다（키는 설정 →「기본」에서 변경）.
+・키보드 Ctrl + Alt + T 로 실행할 수 있습니다（키는 설정 →「기본」에서 변경）.
 ・Shift 키를 누른 채로 실행하면 설정 화면이 열립니다.
 
 ■ 화면 버튼
@@ -2268,6 +2280,7 @@ function Show-SettingsForm {
             NetScanWeekly         = $chkNetWeekly.Checked
             NetScanLastAuto       = [string]$cfg.NetScanLastAuto
             ShortcutHotkey        = $(if ($hotkeyOk) { ConvertTo-HotkeyText $txtHotkey.Text } else { [string]$cfg.ShortcutHotkey })
+            HotkeyDefaultT        = $true
             ReportEnabled         = $chkReport.Checked
             ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
             CreateRestorePoint    = $chkRestorePoint.Checked
@@ -2632,17 +2645,25 @@ function Get-DiskEventLogAlerts {
 
     # 独自にイベントログへ問い合わせず、イベント要約（Level 1,2）で取得済みの
     # 生イベントから対象IDだけを抜き出す（集計範囲を完全に一致させるため）
-    $events = @($Events) | Where-Object { $targetIds -contains $_.Id }
+    # v1.21.0：同じ番号を別の仕組みも使うので、出どころも確かめる
+    #   7・11・15・51・157 は Disk、55・57・98 は Ntfs。129・153 はストレージのドライバー（storahci・stornvme・iaStor など）
+    $events = @($Events) | Where-Object {
+        $id = $_.Id; $pv = [string]$_.ProviderName
+        if (-not ($targetIds -contains $id)) { $false }
+        elseif (@(7, 11, 15, 51, 157) -contains $id) { $pv -ieq 'disk' }
+        elseif (@(55, 57, 98) -contains $id) { $pv -match '(?i)ntfs' }
+        else { $true }
+    }
 
     if (-not $events -or $events.Count -eq 0) {
-        return @{ Text = "なし"; Alert = $false; Count = 0 }
+        return @{ Text = "なし"; Alert = $false; SystemAlert = $false; Count = 0 }
     }
 
     $busTypeMap = @{}
     try {
         Get-PhysicalDiskCached | ForEach-Object { $busTypeMap[[string]$_.DeviceId] = $_.BusType }
     } catch {}
-    $sysNo = if ($SystemDriveOnly) { Get-SystemDiskNumber } else { $null }
+    $sysNo = Get-SystemDiskNumber
     $sysLetter = $env:SystemDrive.TrimEnd(':').ToUpper()
 
     $driveLetterMap = @{}
@@ -2680,7 +2701,14 @@ function Get-DiskEventLogAlerts {
             }
         }
 
+        # Windows の入ったドライブか（どのドライブか分からないものは、安全側で「入ったドライブ」とみなす）
+        $isSys = $true
+        if ($diskNum -and $null -ne $sysNo) { $isSys = ([int]$diskNum -eq $sysNo) }
+        elseif (-not $diskNum -and $msg -match '(?i)(?:volume|ボリューム|볼륨)\s*"?([A-Z]):') { $isSys = ($Matches[1].ToUpper() -eq $sysLetter) }
+        if (-not $isSys -and -not $isExternal) { $driveLabel += "・Windows 以外" }
+
         $candidates += [PSCustomObject]@{
+            IsSys   = $isSys
             Id      = $e.Id
             Time    = $e.TimeCreated
             Drive   = $driveLabel
@@ -2689,7 +2717,7 @@ function Get-DiskEventLogAlerts {
     }
 
     if ($candidates.Count -eq 0) {
-        return @{ Text = "なし"; Alert = $false; Count = 0 }
+        return @{ Text = "なし"; Alert = $false; SystemAlert = $false; Count = 0 }
     }
 
     $retryCount = ($candidates | Where-Object { $retryIds -contains $_.Id }).Count
@@ -2700,9 +2728,9 @@ function Get-DiskEventLogAlerts {
     if ($matched.Count -eq 0) {
         if ($retryCount -gt 0) {
             $text = "重大な異常はなし（リセット/再試行イベントを ${retryCount} 件検出。しきい値 ${RetryEventThreshold} 件未満のため今回は経過観察）"
-            return @{ Text = $text; Alert = $false; Count = 0 }
+            return @{ Text = $text; Alert = $false; SystemAlert = $false; Count = 0 }
         }
-        return @{ Text = "なし"; Alert = $false; Count = 0 }
+        return @{ Text = "なし"; Alert = $false; SystemAlert = $false; Count = 0 }
     }
 
     $lines = foreach ($m in ($matched | Sort-Object Time -Descending | Select-Object -First 10)) {
@@ -2711,7 +2739,8 @@ function Get-DiskEventLogAlerts {
     $omitted = $matched.Count - [Math]::Min($matched.Count, 10)
     if ($omitted -gt 0) { $lines += "…ほか ${omitted} 件"}
 
-    return @{ Text = ($lines -join "`n`n"); Alert = $true; Count = $matched.Count }
+    $sysAlert = [bool](@($matched | Where-Object { $_.IsSys }).Count)
+    return @{ Text = ($lines -join "`n`n"); Alert = $true; SystemAlert = $sysAlert; Count = $matched.Count }
 }
 
 # v1.9.0：重大(1)とエラー(2)を1回の読み込みでまとめて取る（前は2回ログ全体を読んでいた）。
@@ -4013,23 +4042,29 @@ function Invoke-PCInfoCollection {
         $criticalEvents = @{ Count = 0; Log = "確認していません（設定で無効）" }
     }
     $errorEvents = Get-EventSummary -Level 2 -Events $rawSystemEvents -ExcludedIds $excludedEventIds -TopN $eventTopN
+    # v1.21.0：ディスクの故障イベントは、除外リストを通す前のものから拾う（除外リストに 7 があり、
+    #   ディスクの「不良ブロック」（Disk 7）まで見落としていた）
+    $diskEventIds = @(7, 11, 15, 51, 55, 57, 98, 129, 153, 157)
+    $diskSourceEvents = @($rawSystemEvents | Where-Object { $_ -and $diskEventIds -contains $_.Id })
     $rawSystemEvents = $null
     & $Status ((T "log_event_ok") + "（重大: $($criticalEvents.Count)件 / エラー: $($errorEvents.Count)件）") "OK"
 
     & $Progress 3 "[3/13] ディスク・S.M.A.R.T.情報"
-    $smartResult = Get-SmartStatus -Status $Status -AlertThreshold ([int]$Config.DiskAlertThreshold) -SystemDriveOnly ([bool]$Config.DiskSystemDriveOnly)
+    # v1.21.0：故障の確認は、D: など Windows の入っていない内蔵ドライブも見る（読むだけなので負担はない。デフラグは今までどおり設定に従う）
+    $smartResult = Get-SmartStatus -Status $Status -AlertThreshold ([int]$Config.DiskAlertThreshold) -SystemDriveOnly $false
     $smartInfo = $smartResult.Text
     if ($smartResult.Alert -and $Config.EnableBeep) { [console]::Beep(1500, 800) }
 
-    $combinedEventsForDiskCheck = @($criticalEvents.RawEvents) + @($errorEvents.RawEvents)
-    $diskEventResult = Get-DiskEventLogAlerts -Status $Status -Events $combinedEventsForDiskCheck -IncludeExternal ([bool]$Config.DiskEventLogIncludeExternal) -RetryEventThreshold ([int]$Config.DiskEventRetryThreshold) -SystemDriveOnly ([bool]$Config.DiskSystemDriveOnly)
+    $diskEventResult = Get-DiskEventLogAlerts -Status $Status -Events $diskSourceEvents -IncludeExternal ([bool]$Config.DiskEventLogIncludeExternal) -RetryEventThreshold ([int]$Config.DiskEventRetryThreshold) -SystemDriveOnly $false
     if ($diskEventResult.Alert) {
         & $Status ((T "log_diskevent_found") + " $($diskEventResult.Count)件") "Warn"
     } else {
         & $Status (T "log_diskevent_none") "OK"
     }
     # バックアップ推奨警告は、イベントログでの実際の異常検出のみを判定基準にする
-    $diskHealthAlertCombined = $diskEventResult.Alert
+    # v1.21.0：メンテナンスを止めるのは Windows の入ったドライブ（か、どのドライブか分からないもの）の異常のときだけ。
+    #   D: などの異常は報告・警告するが、C のクリーンアップや修復までは止めない
+    $diskHealthAlertCombined = [bool]$diskEventResult.SystemAlert
 
     & $Progress 4 "[4/13] BitLocker暗号化状況"
     $bitlockerInfo = Get-BitLockerStatus -Status $Status
