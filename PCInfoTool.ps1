@@ -9,7 +9,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.21.0
+# v1.22.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -24,7 +24,7 @@ param(
 #     推奨確認（データ保護のため、この確認はタイムアウトでの自動スキップなし）
 #   ・システム修復チェック（SFC / DISM）
 #   ・ディスククリーンアップ（Windows標準、cleanmgr /sagerun。ごみ箱を含む）
-#   ・メモリ最適化、ディスク最適化（デフラグ）
+#   ・ディスク最適化（デフラグ）（メモリ最適化は v1.22.0 でやめた）
 #   ・Windows標準メモリ診断（mdsched.exe）の起動
 #   ・Windows Update状況の確認、Windows Updateの無効化（一時対処用）
 #   ・OneDriveの確認（サインイン済み＝同期設定済みの場合は自動で手を出さず、
@@ -171,9 +171,15 @@ param(
 #     （設定「Windows の入ったドライブだけ」はデフラグだけに効く）。メンテナンスを止めるのは Windows のドライブの異常のときだけ。
 #     不具合の修正：イベントの除外リストに 7 があり、ディスクの不良ブロック（Disk 7）を見落としていた。
 #     故障イベントは出どころ（Disk・Ntfs・ストレージのドライバー）も確かめて、別の仕組みの同じ番号を拾わないようにした
+#   【v1.22.0】メモリの最適化をやめた（使っていないメモリを追い出すだけで、直後にかえって重くなるため。設定・ボタンも外した）。
+#     Go！の進み具合は 9 復元ポイント → 10 クリーンアップ → 11 デフラグ（前は 9 が2回出ていた）。
+#     DISM・SFC の間隔を設定できるようにし、既定を 30日にした（前は24時間＝ほぼ毎回）。
+#     「直近の適用」は Windows Update の履歴から出す（Get-HotFix は遅く、最近の累積更新を拾えないことがあった。Defender の定義は除く）。
+#     ディスクの確認を速くした（パーティションは1回だけ読む、容量は .NET で読む、ディスク番号は DeviceId から）。
+#     稼働時間は基本情報で読んだ値を使い回す。更新の確認で、試すたびに作っていた通信の部品を片付けるようにした
 # =====================================================
 
-$script:AppVersion = "1.21.0"
+$script:AppVersion = "1.22.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -594,9 +600,9 @@ function Get-EngrowConfig {
         SilentMode          = $false
         SfcRepairEnabled    = $true
         DismRepairEnabled   = $true
+        RepairIntervalDays  = 30        # v1.22.0：DISM・SFC の間隔（日）。前は毎日（24時間）
         DiskCleanupEnabled  = $false
         DiskCleanupIntervalDays = 7
-        MemoryOptimizeEnabled = $true
         DefragEnabled       = $false
         DefragIntervalDays  = 7
         WindowsUpdateCheckEnabled = $false
@@ -689,7 +695,6 @@ $script:I18N = @{
         manual_run_label    = "個別に手動実行:"
         btn_repair          = "修復(SFC/DISM)"
         btn_diskcleanup     = "ディスククリーンアップ"
-        btn_memopt          = "メモリ最適化"
         btn_memdiag         = "メモリ診断"
         btn_defrag          = "デフラグ"
         btn_winupdate       = "Windows Update確認"
@@ -722,7 +727,7 @@ $script:I18N = @{
         settings_repair_timeout = "表示モードでの修復確認タイムアウト（秒。0で無制限に待機）"
         settings_diskcleanup = "ディスククリーンアップ（Windows標準・ごみ箱を含む）を自動実行する"
         settings_diskcleanup_interval = "ディスククリーンアップの実行間隔（日）※前回実行からこの日数以内はスキップ"
-        settings_memopt     = "メモリの最適化を行う"
+        settings_repair_interval = "DISM・SFC の実行間隔（日）※既定 30日。前回からこの日数以内は飛ばす"
         settings_defrag     = "ディスク最適化（デフラグ）を自動実行する"
         settings_defrag_interval = "デフラグの実行間隔（日）※前回実行からこの日数以内はスキップ"
         settings_winupdate_check = "Windows Update状況を確認する（保留中の更新確認に時間がかかる場合あり）"
@@ -768,7 +773,7 @@ $script:I18N = @{
         log_winupdate_disabled_skip = "Windows Update状況確認は設定で無効になっています"
         log_repair_section  = "--- システム修復チェック ---"
         log_repair_disabled = "システム修復チェックは設定で無効になっています"
-        log_repair_skip_both = "SFC/DISMともに24時間以内に実行済みのためスキップします"
+        log_repair_skip_both = "SFC/DISMは前回から設定の日数（間隔）がたっていないので飛ばします"
         log_repair_skip     = "システム修復チェックをスキップしました"
         log_sfc_running     = "SFCスキャンを実行中...（完了までしばらくお待ちください）"
         log_sfc_ok          = "SFC完了：問題は検出されませんでした"
@@ -783,8 +788,6 @@ $script:I18N = @{
         log_cleanup_ok      = "ディスククリーンアップが完了しました"
         log_cleanup_fail    = "ディスククリーンアップの実行に失敗しました"
         log_cleanup_disabled = "ディスククリーンアップは設定で無効になっています"
-        log_memopt_section  = "--- メモリの最適化 ---"
-        log_memopt_disabled = "メモリの最適化は設定で無効になっています"
         log_memdiag_section = "--- Windows メモリ診断 ---"
         log_memdiag_started = "Windowsメモリ診断を起動しました。画面の案内に従って「今すぐ再起動」または「次回起動時に確認」を選択してください。"
         log_memdiag_fail    = "メモリ診断の起動に失敗しました"
@@ -814,10 +817,6 @@ $script:I18N = @{
         log_dism_warn       = "DISM完了：終了コード"
         log_dism_warn2      = "（要確認）"
         log_defrag_warn     = "ディスク最適化完了（終了コード"
-        log_memopt_ok       = "メモリの最適化完了"
-        log_memopt_proc     = "個のプロセスを対象、約"
-        log_memopt_proc2    = "個のプロセスを対象"
-        log_freed_mb        = "MB 解放"
         log_wu_summary      = "Windows Update：直近の適用"
         log_wu_pending      = "保留中"
         log_wu_count        = "件"
@@ -885,11 +884,11 @@ $script:I18N = @{
         sec_eventlog        = "イベントログ"
         sec_disk            = "ディスク"
         sec_other_checks    = "そのほかの確認"
-        note_maint_order    = "Go！の順番：情報の収集 → 送信 → 復元ポイント → クリーンアップ → メモリ → デフラグ → OneDrive → システム修復（いちばん最後）"
+        note_maint_order    = "Go！の順番：情報の収集 → 送信 → 復元ポイント → クリーンアップ → デフラグ → OneDrive → システム修復（いちばん最後）"
         sec_safety          = "安全のために"
         sec_cleanup         = "クリーンアップ・最適化"
         sec_repair          = "システム修復（SFC/DISM）"
-        note_repair         = "確認なしで、Go！の最後に DISM → SFC の順で裏で始めます（終わるのを待たずにツールは閉じます。結果は Logs の repair_～.log）。24時間以内に行っていれば飛ばします（手動のボタンはいつでも実行でき、終わるまで待ちます）。"
+        note_repair         = "確認なしで、Go！の最後に DISM → SFC の順で裏で始めます（終わるのを待たずにツールは閉じます。結果は Logs の repair_～.log）。前回から設定の日数（既定 30日）がたっていなければ飛ばします（手動のボタンはいつでも実行でき、終わるまで待ちます）。"
         sec_report          = "お客様向けレポート"
         sec_startup         = "自動実行"
         sec_popup           = "完了のお知らせ"
@@ -919,8 +918,8 @@ $script:I18N = @{
         step_6  = "プリンター"
         step_7  = "セキュリティ・バッテリー等"
         step_8  = "サーバーへ送信"
-        step_9  = "ディスククリーンアップ"
-        step_10 = "メモリの最適化"
+        step_9  = "復元ポイント"
+        step_10 = "ディスククリーンアップ"
         step_11 = "デフラグ"
         step_12 = "OneDrive確認"
         step_13 = "システム修復（SFC/DISM）"
@@ -1003,7 +1002,6 @@ $script:I18N = @{
         manual_run_label    = "개별 수동 실행:"
         btn_repair          = "복구(SFC/DISM)"
         btn_diskcleanup     = "디스크 정리"
-        btn_memopt          = "메모리 최적화"
         btn_memdiag         = "메모리 진단"
         btn_defrag          = "디스크 조각 모음"
         btn_winupdate       = "Windows Update 확인"
@@ -1036,7 +1034,7 @@ $script:I18N = @{
         settings_repair_timeout = "화면 표시 모드에서 복구 확인 대기 시간（초. 0이면 무제한 대기）"
         settings_diskcleanup = "디스크 정리（Windows 표준・휴지통 포함）자동 실행"
         settings_diskcleanup_interval = "디스크 정리 실행 간격（일）※마지막 실행 후 이 일수 이내면 건너뜀"
-        settings_memopt     = "메모리 최적화 실행"
+        settings_repair_interval = "DISM・SFC 실행 간격（일）※기본 30일. 마지막 실행 후 이 일수 이내면 건너뜀"
         settings_defrag     = "디스크 조각 모음 자동 실행"
         settings_defrag_interval = "디스크 조각 모음 실행 간격（일）※마지막 실행 후 이 일수 이내면 건너뜀"
         settings_winupdate_check = "Windows Update 상태 확인（보류 중인 업데이트 확인에 시간이 걸릴 수 있음）"
@@ -1082,7 +1080,7 @@ $script:I18N = @{
         log_winupdate_disabled_skip = "Windows Update 상태 확인은 설정에서 비활성화되어 있습니다"
         log_repair_section  = "--- 시스템 복구 검사 ---"
         log_repair_disabled = "시스템 복구 검사는 설정에서 비활성화되어 있습니다"
-        log_repair_skip_both = "SFC/DISM 모두 24시간 이내에 실행됐으므로 건너뜁니다"
+        log_repair_skip_both = "SFC/DISM은 마지막 실행 후 설정한 일수（간격）가 지나지 않아 건너뜁니다"
         log_repair_skip     = "시스템 복구 검사를 건너뛰었습니다"
         log_sfc_running     = "SFC 스캔을 실행 중...（완료될 때까지 잠시 기다려 주세요）"
         log_sfc_ok          = "SFC 완료：문제가 감지되지 않았습니다"
@@ -1097,8 +1095,6 @@ $script:I18N = @{
         log_cleanup_ok      = "디스크 정리가 완료되었습니다"
         log_cleanup_fail    = "디스크 정리 실행 실패"
         log_cleanup_disabled = "디스크 정리는 설정에서 비활성화되어 있습니다"
-        log_memopt_section  = "--- 메모리 최적화 ---"
-        log_memopt_disabled = "메모리 최적화는 설정에서 비활성화되어 있습니다"
         log_memdiag_section = "--- Windows 메모리 진단 ---"
         log_memdiag_started = "Windows 메모리 진단을 시작했습니다. 화면의 안내에 따라 「지금 다시 시작」 또는 「다음 시작 시 확인」을 선택해 주세요."
         log_memdiag_fail    = "메모리 진단 시작 실패"
@@ -1128,10 +1124,6 @@ $script:I18N = @{
         log_dism_warn       = "DISM 완료：종료 코드"
         log_dism_warn2      = "（확인 필요）"
         log_defrag_warn     = "디스크 최적화 완료（종료 코드"
-        log_memopt_ok       = "메모리 최적화 완료"
-        log_memopt_proc     = "개의 프로세스 대상, 약"
-        log_memopt_proc2    = "개의 프로세스 대상"
-        log_freed_mb        = "MB 확보"
         log_wu_summary      = "Windows Update：최근 적용"
         log_wu_pending      = "보류 중"
         log_wu_count        = "건"
@@ -1199,11 +1191,11 @@ $script:I18N = @{
         sec_eventlog        = "이벤트 로그"
         sec_disk            = "디스크"
         sec_other_checks    = "기타 확인"
-        note_maint_order    = "Go!의 순서: 정보 수집 → 전송 → 복원 지점 → 정리 → 메모리 → 조각 모음 → OneDrive → 시스템 복구（맨 마지막）"
+        note_maint_order    = "Go!의 순서: 정보 수집 → 전송 → 복원 지점 → 정리 → 조각 모음 → OneDrive → 시스템 복구（맨 마지막）"
         sec_safety          = "안전을 위해"
         sec_cleanup         = "정리・최적화"
         sec_repair          = "시스템 복구（SFC/DISM）"
-        note_repair         = "확인 없이 Go!의 마지막에 DISM → SFC 순서로 백그라운드에서 시작합니다（끝날 때까지 기다리지 않고 도구는 닫힙니다. 결과는 Logs 의 repair_～.log）. 24시간 이내에 실행했다면 건너뜁니다（수동 버튼은 언제든 실행 가능）."
+        note_repair         = "확인 없이 Go!의 마지막에 DISM → SFC 순서로 백그라운드에서 시작합니다（끝날 때까지 기다리지 않고 도구는 닫힙니다. 결과는 Logs 의 repair_～.log）. 마지막 실행 후 설정한 일수（기본 30일）가 지나지 않았으면 건너뜁니다（수동 버튼은 언제든 실행 가능）."
         sec_report          = "고객용 리포트"
         sec_startup         = "자동 실행"
         sec_popup           = "완료 알림"
@@ -1233,8 +1225,8 @@ $script:I18N = @{
         step_6  = "프린터"
         step_7  = "보안・배터리 등"
         step_8  = "서버로 전송"
-        step_9  = "디스크 정리"
-        step_10 = "메모리 최적화"
+        step_9  = "복원 지점"
+        step_10 = "디스크 정리"
         step_11 = "디스크 조각 모음"
         step_12 = "OneDrive 확인"
         step_13 = "시스템 복구（SFC/DISM）"
@@ -1777,11 +1769,11 @@ function Show-HelpForm {
 　　届かないときは3回まで送り直し、だめなら保存して次の起動で送ります。
 3. メンテナンス（設定でオンにしたものだけ）
 　　① 復元ポイントを作る（何かあっても、この時点に戻せます）
-　　② ディスククリーンアップ　③ メモリの最適化　④ デフラグ
-　　⑤ OneDrive の確認（下で説明）
-　　⑥ システム修復（DISM → SFC）… 確認なしで、いちばん最後に別の画面で始めます。
+　　② ディスククリーンアップ　③ デフラグ
+　　④ OneDrive の確認（下で説明）
+　　⑤ システム修復（DISM → SFC）… 確認なしで、いちばん最後に別の画面で始めます。
 　　　 ツールは終わるのを待たずに閉じます（修復は30分〜1時間ほど続くので、電源は切らない）。
-　　　 結果は Logs フォルダーの repair_～.log。24時間以内に済ませていれば飛ばします。
+　　　 結果は Logs フォルダーの repair_～.log。前回から30日（設定で変更）たっていなければ飛ばします。
 　　※ ディスクに異常があると、先にバックアップをすすめる確認が出ます。
 　　※ 画面を出さない自動実行では、ディスクに負担のかかる処理は飛ばします。
 4. 結果レポート（HTML）
@@ -1832,7 +1824,7 @@ function Show-HelpForm {
 ■ 画面のボタン
 ・Go！ …………… 全部を順番に実行
 ・進行状況 ……… 終わった項目に ✓、実行中の項目に ▶
-・個別に手動実行 … 1つの処理だけをすぐ実行（修復は24時間以内でも実行できます）
+・個別に手動実行 … 1つの処理だけをすぐ実行（修復は間隔の日数以内でも実行できます）
 ・ログフォルダー … ログとレポートの保存場所を開く
 ・結果をコピー …… 画面のログをコピー（チャットやメールに貼れます）
 ・設定 …………… 下のタブで分かれています
@@ -1841,7 +1833,7 @@ function Show-HelpForm {
 ・基本 ……… 表示言語、ショートカットキー、終わったら閉じる、自動更新、ログの保存日数
 ・送信先 …… 送信先URL（ふつうは空のまま。exe に入っています）、APIトークン（ふつうは空）
 ・情報収集 … イベントログの日数・除外ID、ディスクの警告ライン、連続稼働の警告日数
-・メンテナンス … 復元ポイント、クリーンアップ・デフラグ（と間隔）、メモリ、DISM・SFC
+・メンテナンス … 復元ポイント、クリーンアップ・デフラグ（と間隔）、DISM・SFC（と間隔）
 ・レポート … レポートを作るか、載せる項目
 ・自動実行 … ログオン時に画面を出さずに実行するか、終わったときの通知
 ・一時対処 … Windows Update・OneDrive を止める（お客様に確認してから）
@@ -1871,10 +1863,10 @@ function Show-HelpForm {
 　　실패하면 3번까지 다시 보내고, 그래도 안 되면 저장해 두었다가 다음 실행 시 보냅니다.
 3. 유지보수（설정에서 켠 것만）
 　　① 복원 지점 만들기（문제가 생겨도 이 시점으로 되돌릴 수 있습니다）
-　　② 디스크 정리　③ 메모리 최적화　④ 디스크 조각 모음
-　　⑤ OneDrive 확인（아래 설명）
-　　⑥ 시스템 복구（DISM → SFC）… 확인 없이 맨 마지막에 별도 창에서 시작합니다（도구는 기다리지 않고 닫힙니다. 결과는 Logs 의 repair_～.log）.
-　　　 24시간 이내에 실행했다면 건너뜁니다.
+　　② 디스크 정리　③ 디스크 조각 모음
+　　④ OneDrive 확인（아래 설명）
+　　⑤ 시스템 복구（DISM → SFC）… 확인 없이 맨 마지막에 별도 창에서 시작합니다（도구는 기다리지 않고 닫힙니다. 결과는 Logs 의 repair_～.log）.
+　　　 마지막 실행 후 30일（설정에서 변경）이 지나지 않았으면 건너뜁니다.
 　　※ 디스크 이상이 있으면 먼저 백업을 권장하는 확인이 나옵니다.
 　　※ 화면 없이 자동 실행할 때는 디스크에 부담이 큰 작업을 건너뜁니다.
 4. 결과 리포트（HTML）
@@ -1915,7 +1907,7 @@ function Show-HelpForm {
 ■ 화면 버튼
 ・Go！ …………… 모든 처리를 순서대로 실행
 ・진행 상황 ……… 끝난 항목에 ✓, 실행 중인 항목에 ▶
-・개별 수동 실행 … 하나의 처리만 바로 실행（복구는 24시간 이내라도 실행 가능）
+・개별 수동 실행 … 하나의 처리만 바로 실행（복구는 간격 일수 이내라도 실행 가능）
 ・로그 폴더 …… 로그와 리포트 저장 위치를 엽니다
 ・결과 복사 …… 화면의 로그를 복사（채팅이나 메일에 붙여넣기 가능）
 ・설정 …………… 아래 탭으로 나뉘어 있습니다
@@ -1924,7 +1916,7 @@ function Show-HelpForm {
 ・기본 ……… 표시 언어, 단축키, 끝나면 닫기, 자동 업데이트, 로그 보관 일수
 ・전송 대상 … 전송 URL（보통은 비워 둠. exe에 들어 있음）, API 토큰（보통은 비워 둠）
 ・정보 수집 … 이벤트 로그 일수・제외 ID, 디스크 경고 기준, 연속 가동 경고 일수
-・유지보수 … 복원 지점, 정리・조각 모음（와 간격）, 메모리, DISM・SFC
+・유지보수 … 복원 지점, 정리・조각 모음（와 간격）, DISM・SFC（와 간격）
 ・리포트 … 리포트를 만들지, 넣을 항목
 ・자동 실행 … 로그온 시 화면 없이 실행할지, 끝났을 때 알림
 ・임시 조치 … Windows Update・OneDrive 중지（고객에게 확인 후）
@@ -2159,12 +2151,12 @@ function Show-SettingsForm {
     Add-Section (T "sec_cleanup")
     $chkDiskCleanup = Add-Check (T "settings_diskcleanup") ([bool]$cfg.DiskCleanupEnabled)
     $numDiskCleanupInterval = Add-Num (T "settings_diskcleanup_interval") $cfg.DiskCleanupIntervalDays 1 90 20
-    $chkMemOpt = Add-Check (T "settings_memopt") ([bool]$cfg.MemoryOptimizeEnabled)
     $chkDefrag = Add-Check (T "settings_defrag") ([bool]$cfg.DefragEnabled)
     $numDefragInterval = Add-Num (T "settings_defrag_interval") $cfg.DefragIntervalDays 1 90 20
     Add-Section (T "sec_repair")
     $chkDismEnabled = Add-Check (T "settings_dism") ([bool]$cfg.DismRepairEnabled)
     $chkSfcEnabled = Add-Check (T "settings_sfc") ([bool]$cfg.SfcRepairEnabled)
+    $numRepairInterval = Add-Num (T "settings_repair_interval") $cfg.RepairIntervalDays 1 180 20
     [void](Add-Note (T "note_repair") 34)
     # 間隔は、そのメンテナンスをオンにしているときだけ触れるようにする
     $numDiskCleanupInterval.Enabled = $chkDiskCleanup.Checked
@@ -2286,9 +2278,9 @@ function Show-SettingsForm {
             CreateRestorePoint    = $chkRestorePoint.Checked
             SfcRepairEnabled      = $chkSfcEnabled.Checked
             DismRepairEnabled     = $chkDismEnabled.Checked
+            RepairIntervalDays    = [int]$numRepairInterval.Value
             DiskCleanupEnabled    = $chkDiskCleanup.Checked
             DiskCleanupIntervalDays = [int]$numDiskCleanupInterval.Value
-            MemoryOptimizeEnabled = $chkMemOpt.Checked
             DefragEnabled         = $chkDefrag.Checked
             DefragIntervalDays    = [int]$numDefragInterval.Value
             WindowsUpdateCheckEnabled = $chkWinUpdate.Checked
@@ -2482,11 +2474,23 @@ function Get-PhysicalDiskCached {
 }
 
 # Windows（システムドライブ）が入っているディスクの番号。分からなければ $null
-function Get-SystemDiskNumber {
+# v1.22.0：ドライブ文字のあるパーティションを1回だけ読んで使い回す（前はディスクごと・呼ばれるたびに Get-Partition を読んでいた）
+#   戻り値：@( @{ Disk = ディスク番号; Letter = 'C' } ... )
+$script:PartitionCache = $null
+function Get-LetterPartitionsCached {
+    if ($null -ne $script:PartitionCache) { return $script:PartitionCache }
+    $list = @()
     try {
-        $p = Get-Partition -DriveLetter ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop | Select-Object -First 1
-        if ($null -ne $p.DiskNumber) { return [int]$p.DiskNumber }
+        $list = @(Get-Partition -ErrorAction Stop | Where-Object { $_.DriveLetter -and [int][char]$_.DriveLetter -ne 0 } |
+            ForEach-Object { @{ Disk = [int]$_.DiskNumber; Letter = ([string]$_.DriveLetter).ToUpper() } })
     } catch {}
+    $script:PartitionCache = $list
+    return $list
+}
+
+function Get-SystemDiskNumber {
+    $sys = $env:SystemDrive.TrimEnd(':').ToUpper()
+    foreach ($p in @(Get-LetterPartitionsCached)) { if ($p.Letter -eq $sys) { return $p.Disk } }
     return $null
 }
 
@@ -2509,9 +2513,12 @@ function Get-SmartStatus {
 
         # v1.9.0：ディスク番号を先に調べ、既定では Windows の入ったディスクだけを見る。
         #   記憶域スペース・RAID などで見分けられないときは、内蔵ドライブ全部に戻す
+        # v1.22.0：ディスク番号は PhysicalDisk の DeviceId（＝番号）から取る。数字でないときだけ Get-Disk に聞く
         $numbered = foreach ($d in $internal) {
             $n = $null
-            try { $n = ($d | Get-Disk -ErrorAction Stop).Number } catch {}
+            $dv = [string]$d.DeviceId
+            if ($dv -match '^\d+$') { $n = [int]$dv }
+            else { try { $n = ($d | Get-Disk -ErrorAction Stop).Number } catch {} }
             [PSCustomObject]@{ Disk = $d; Number = $n }
         }
         $numbered = @($numbered)
@@ -2551,17 +2558,19 @@ function Get-SmartStatus {
             try {
                 $diskNumber = $nd.Number
                 if ($null -eq $diskNumber) { throw "no disk number" }
-                $partitions = Get-Partition -DiskNumber $diskNumber -ErrorAction SilentlyContinue |
-                    Where-Object { $_.DriveLetter }
+                $letters = @(Get-LetterPartitionsCached | Where-Object { $_.Disk -eq $diskNumber } | ForEach-Object { $_.Letter })
 
                 # OS（システムドライブ）が含まれるディスクかどうかを判定
-                $systemDriveLetter = [char]($env:SystemDrive.TrimEnd(':'))
-                if ($partitions.DriveLetter -contains $systemDriveLetter) { $isSystemDisk = $true }
+                if ($letters -contains $env:SystemDrive.TrimEnd(':').ToUpper()) { $isSystemDisk = $true }
 
-                $volumes = $partitions | ForEach-Object { Get-Volume -Partition $_ -ErrorAction SilentlyContinue }
-
-                $volTotal = ($volumes | Measure-Object Size -Sum).Sum
-                $volFree  = ($volumes | Measure-Object SizeRemaining -Sum).Sum
+                # v1.22.0：容量・空きは .NET で直接読む（Get-Volume はパーティションごとに遅い）
+                $volTotal = 0; $volFree = 0
+                foreach ($lt in $letters) {
+                    try {
+                        $di = New-Object System.IO.DriveInfo ($lt + ':\')
+                        if ($di.IsReady) { $volTotal += $di.TotalSize; $volFree += $di.TotalFreeSpace }
+                    } catch {}
+                }
 
                 if ($volTotal -gt 0) {
                     $volTotalGB = [math]::Round($volTotal / 1GB, 1)
@@ -2667,15 +2676,9 @@ function Get-DiskEventLogAlerts {
     $sysLetter = $env:SystemDrive.TrimEnd(':').ToUpper()
 
     $driveLetterMap = @{}
-    try {
-        Get-Disk -ErrorAction Stop | ForEach-Object {
-            $diskNum = [string]$_.Number
-            $letters = Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue |
-                Where-Object { $_.DriveLetter } |
-                ForEach-Object { "$($_.DriveLetter):" }
-            if ($letters) { $driveLetterMap[$diskNum] = ($letters -join ", ") }
-        }
-    } catch {}
+    foreach ($g in @(Get-LetterPartitionsCached | Group-Object { $_.Disk })) {
+        $driveLetterMap[[string]$g.Name] = ((@($g.Group) | ForEach-Object { $_.Letter + ':' }) -join ", ")
+    }
 
     $candidates = @()
     foreach ($e in $events) {
@@ -2913,7 +2916,7 @@ function Get-BatteryHealth {
 function Get-UptimeStatus {
     param([int]$WarnDays = 30)
     try {
-        $os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop
+        $os = Get-CimCached Win32_OperatingSystem     # v1.22.0：基本情報で読んだものを使い回す
         $lastBoot = $os.LastBootUpTime
         $days = [math]::Round(((Get-Date) - $lastBoot).TotalDays, 1)
         $level = if ($days -ge $WarnDays) { "Warn" } else { "OK" }
@@ -2976,12 +2979,35 @@ function Get-WindowsUpdateStatus {
     } catch {}
 
     $lastInstalled = "不明"
+    # v1.22.0：Get-HotFix（WMI）は遅く（10〜30秒）、最近の累積更新を拾えないことがある。
+    #   Windows Update の履歴（このPCの中だけを読む。ネットにはつながない）から、最後に入った更新を出す。
+    #   毎日入る Defender の定義ファイルは除く
     try {
-        $lastHotfix = Invoke-WithTimeout -Seconds 60 -Name "適用済みの更新プログラム" -Script { Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending | Select-Object -First 1 HotFixID, InstalledOn }
-        if ($lastHotfix -and $lastHotfix.InstalledOn) {
-            $lastInstalled = "$($lastHotfix.HotFixID)（$($lastHotfix.InstalledOn.ToString('yyyy/MM/dd'))）"
+        $hist = Invoke-WithTimeout -Seconds 30 -Name "更新の履歴" -Script {
+            $sr = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+            $n = $sr.GetTotalHistoryCount()
+            if ($n -le 0) { return $null }
+            foreach ($e in $sr.QueryHistory(0, [Math]::Min($n, 100))) {
+                if ($e.Operation -ne 1 -or $e.ResultCode -ne 2) { continue }          # インストールが成功したものだけ
+                $t = [string]$e.Title
+                if ($t -match '(?i)defender|security intelligence|定義|malicious software|悪意のあるソフトウェア') { continue }
+                if ($t -match '(KB\d+)') { $kb = $Matches[1] }
+                else { $kb = ($t -replace '\s*\(.*$', ''); if ($kb.Length -gt 40) { $kb = $kb.Substring(0, 40) } }
+                return ($kb + "（" + ([datetime]$e.Date).ToLocalTime().ToString('yyyy/MM/dd') + "）")
+            }
+            return $null
         }
+        if ($hist -is [string] -and $hist) { $lastInstalled = $hist }
     } catch {}
+    if ($lastInstalled -eq "不明") {
+        # 履歴が読めないPCだけ、前の方法で調べる
+        try {
+            $lastHotfix = Invoke-WithTimeout -Seconds 60 -Name "適用済みの更新プログラム" -Script { Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending | Select-Object -First 1 HotFixID, InstalledOn }
+            if ($lastHotfix -and $lastHotfix.InstalledOn) {
+                $lastInstalled = "$($lastHotfix.HotFixID)（$($lastHotfix.InstalledOn.ToString('yyyy/MM/dd'))）"
+            }
+        } catch {}
+    }
 
     $pendingCount = "取得失敗"
     try {
@@ -3192,7 +3218,8 @@ function Invoke-SystemRepair {
         [bool]$AutoRun,
         [scriptblock]$ConfirmRepair,
         [switch]$Force,
-        [switch]$Detached   # v1.20.0：裏で始めるだけで、終わるのを待たない（Go！・バックグラウンド実行）
+        [switch]$Detached,  # v1.20.0：裏で始めるだけで、終わるのを待たない（Go！・バックグラウンド実行）
+        [int]$IntervalDays = 30   # v1.22.0：前回からこの日数がたっていなければ飛ばす
     )
 
     if ($Force) {
@@ -3207,8 +3234,9 @@ function Invoke-SystemRepair {
 
     & $Status (T "log_repair_section") "Info"
 
-    $needSfc  = $SfcEnabled  -and ($Force -or -not (Test-RecentRun -Key "sfc"))
-    $needDism = $DismEnabled -and ($Force -or -not (Test-RecentRun -Key "dism"))
+    $hours = [Math]::Max(1, [int]$IntervalDays) * 24
+    $needSfc  = $SfcEnabled  -and ($Force -or -not (Test-RecentRun -Key "sfc" -Hours $hours))
+    $needDism = $DismEnabled -and ($Force -or -not (Test-RecentRun -Key "dism" -Hours $hours))
 
     if (-not $needSfc -and -not $needDism) {
         & $Status (T "log_repair_skip_both") "Info"
@@ -3320,51 +3348,6 @@ function Invoke-DiskCleanup {
     }
 }
 
-# ----- メモリの最適化（各プロセスのワーキングセットをトリミング） -----
-function Invoke-MemoryOptimization {
-    param([scriptblock]$Status)
-
-    & $Status (T "log_memopt_section") "Info"
-
-    $before = $null
-    try { $before = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop).FreePhysicalMemory } catch {}
-
-    # v1.9.0：前は MinWorkingSet に同じ値を入れ直していただけで、実際には何も減っていなかった。
-    #   Windows の EmptyWorkingSet で、各プロセスの使っていないメモリを手放させる
-    if (-not ('EngrowPsApi' -as [type])) {
-        Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class EngrowPsApi {
-    [DllImport("psapi.dll", SetLastError = true)]
-    public static extern bool EmptyWorkingSet(IntPtr hProcess);
-}
-"@
-    }
-    $count = 0
-    foreach ($proc in [System.Diagnostics.Process]::GetProcesses()) {
-        try {
-            if ($proc.Id -le 4) { continue }      # System Idle / System
-            if ([EngrowPsApi]::EmptyWorkingSet($proc.Handle)) { $count++ }
-            if ($count % 20 -eq 0) { [System.Windows.Forms.Application]::DoEvents() }
-        } catch {} finally {
-            $proc.Dispose()
-        }
-    }
-
-    Start-Sleep -Milliseconds 800
-    $after = $null
-    try { $after = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop).FreePhysicalMemory } catch {}
-
-    if ($before -and $after) {
-        $freedMB = [math]::Round(($after - $before) / 1024, 1)
-        & $Status ((T "log_memopt_ok") + "（$count " + (T "log_memopt_proc") + " ${freedMB}" + (T "log_freed_mb") + "）") "OK"
-    } else {
-        & $Status ((T "log_memopt_ok") + "（$count " + (T "log_memopt_proc2") + "）") "OK"
-    }
-}
-
-# ----- Windows標準のメモリ診断（mdsched.exe）を起動 -----
 function Invoke-MemoryDiagnostic {
     param([scriptblock]$Status)
 
@@ -4019,6 +4002,7 @@ function Invoke-PCInfoCollection {
     & $Progress 1 "[1/13] 基本情報"
     $script:CimCache = @{}      # 実行のたびに取り直す
     $script:PhysicalDiskCache = $null
+    $script:PartitionCache = $null
     $serialNumber = Get-SerialNumberSafe
     $manufacturer = Get-ManufacturerSafe
     $computerName = $env:COMPUTERNAME
@@ -4179,8 +4163,8 @@ function Invoke-PCInfoCollection {
 
     # ----- メンテナンスの前に復元ポイント（v1.6.0） -----
     $maintWillRun = [bool]$Config.SfcRepairEnabled -or [bool]$Config.DismRepairEnabled -or [bool]$Config.DiskCleanupEnabled -or [bool]$Config.DefragEnabled
+    & $Progress 9 "[9/13] システムの復元ポイント"
     if ($diskMaintenanceAllowed -and $maintWillRun -and [bool]$Config.CreateRestorePoint) {
-        & $Progress 9 "[9/13] システムの復元ポイント"
         New-MaintenanceRestorePoint -Status $Status
     }
 
@@ -4189,20 +4173,13 @@ function Invoke-PCInfoCollection {
     $freeSpaceAfterGB = $null
     $spaceReportNeeded = $diskMaintenanceAllowed -and ([bool]$Config.DiskCleanupEnabled -or [bool]$Config.DefragEnabled)
 
-    & $Progress 9 "[9/13] ディスククリーンアップ"
+    & $Progress 10 "[10/13] ディスククリーンアップ"
     if (-not $diskMaintenanceAllowed) {
         & $Status (T "log_cleanup_skip_diskhealth") "Warn"
     } elseif ($Config.DiskCleanupEnabled) {
         Invoke-DiskCleanup -Status $Status -IntervalDays ([int]$Config.DiskCleanupIntervalDays)
     } else {
         & $Status (T "log_cleanup_disabled") "Info"
-    }
-
-    & $Progress 10 "[10/13] メモリの最適化"
-    if ($Config.MemoryOptimizeEnabled) {
-        Invoke-MemoryOptimization -Status $Status
-    } else {
-        & $Status (T "log_memopt_disabled") "Info"
     }
 
     & $Progress 11 "[11/13] ディスク最適化（デフラグ）"
@@ -4232,7 +4209,7 @@ function Invoke-PCInfoCollection {
         Invoke-SystemRepair -Status $Status `
             -SfcEnabled ([bool]$Config.SfcRepairEnabled) `
             -DismEnabled ([bool]$Config.DismRepairEnabled) `
-            -AutoRun $true -ConfirmRepair { $true } -Detached
+            -AutoRun $true -ConfirmRepair { $true } -Detached -IntervalDays ([int]$Config.RepairIntervalDays)
     } else {
         & $Status (T "log_repair_skip_diskhealth") "Warn"
     }
@@ -6832,20 +6809,18 @@ $form.Controls.Add($toolsFlow)
 
 $btnRunRepair      = New-FlatButton (T "btn_repair")
 $btnRunDiskCleanup = New-FlatButton (T "btn_diskcleanup")
-$btnRunMemOpt      = New-FlatButton (T "btn_memopt")
 $btnRunDefrag      = New-FlatButton (T "btn_defrag")
 $btnRunWinUpdate   = New-FlatButton (T "btn_winupdate")
 $btnRunMemDiag     = New-FlatButton (T "btn_memdiag")
 $btnRunSmb         = New-FlatButton (T "btn_smb")
 $btnRunNetwork     = New-FlatButton (T "btn_network")   # v1.15.0：ネットワーク診断（テスト・機器スキャン・ping）
 $btnRunNetwork.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
-foreach ($b in @($btnRunNetwork, $btnRunRepair, $btnRunDiskCleanup, $btnRunMemOpt, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb)) {
+foreach ($b in @($btnRunNetwork, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb)) {
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
 $btnRunRepair.Visible      = $true   # v1.11.0：Go！では毎回自動で最後に行う。手動はいつでもやり直せるように
 $btnRunDiskCleanup.Visible = -not [bool]$config.DiskCleanupEnabled
-$btnRunMemOpt.Visible      = -not [bool]$config.MemoryOptimizeEnabled
 $btnRunDefrag.Visible      = -not [bool]$config.DefragEnabled
 $btnRunWinUpdate.Visible   = -not [bool]$config.WindowsUpdateCheckEnabled
 
@@ -6911,7 +6886,6 @@ $btnSettings.Add_Click({
     }
     # 設定画面で変更された内容（各「自動実行/有効」の有無）を反映するため再読込
     $script:config = Get-EngrowConfig
-    $btnRunMemOpt.Visible  = -not [bool]$script:config.MemoryOptimizeEnabled
     $btnRunDefrag.Visible  = -not [bool]$script:config.DefragEnabled
     $btnRunWinUpdate.Visible = -not [bool]$script:config.WindowsUpdateCheckEnabled
     $btnRunDiskCleanup.Visible = -not [bool]$script:config.DiskCleanupEnabled
@@ -6964,7 +6938,6 @@ function Set-Progress {
 function Set-ToolbarEnabled {
     param([bool]$Enabled)
     $btnRunRepair.Enabled     = $Enabled
-    $btnRunMemOpt.Enabled     = $Enabled
     $btnRunMemDiag.Enabled    = $Enabled
     $btnRunDefrag.Enabled     = $Enabled
     $btnRunWinUpdate.Enabled  = $Enabled
@@ -7003,15 +6976,6 @@ $btnRunRepair.Add_Click({
             -SfcEnabled ([bool]$config.SfcRepairEnabled) `
             -DismEnabled ([bool]$config.DismRepairEnabled) `
             -AutoRun $true -ConfirmRepair { $true } -Force
-    } finally {
-        Set-ToolbarEnabled $true
-    }
-})
-
-$btnRunMemOpt.Add_Click({
-    Set-ToolbarEnabled $false
-    try {
-        Invoke-MemoryOptimization -Status $statusCb
     } finally {
         Set-ToolbarEnabled $true
     }
@@ -7143,6 +7107,8 @@ function Start-NextUpdateAttempt {
         $a = $script:UpdQueue[0]
         $script:UpdQueue.RemoveAt(0)
         try {
+            # v1.22.0：前の試しの WebClient を片付けてから次を作る（前は作りっぱなしだった）
+            try { if ($script:UpdWc) { $script:UpdWc.Dispose() } } catch {}
             $wc = New-Object System.Net.WebClient
             $wc.Encoding = [System.Text.Encoding]::UTF8
             $script:UpdWc    = $wc
