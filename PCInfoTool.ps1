@@ -1,12 +1,13 @@
 ﻿#requires -Version 5.0
 param(
     [switch]$Settings,
-    [switch]$Silent
+    [switch]$Silent,
+    [switch]$Installed   # v1.19.0：USB からインストールした直後の起動（「インストールできました」を出す）
 )
 
 # =====================================================
 # PC情報取得ツール
-# v1.18.0
+# v1.19.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -153,9 +154,14 @@ param(
 #     PC管理の台帳で付けた名前・直した種類を、一覧と図に出す。設定「週に1回ネットワークをスキャンして台帳へ送る」
 #     （バックグラウンド実行のとき。新しい機器・見つからなくなった機器は PC管理の要対応に出る。PC管理 v0.165.0〜）。
 #     ネットワーク診断の関数を、バックグラウンド実行からも使えるようにファイルの前のほうへ移した
+#   【v1.19.0】USB メモリから起動したときは、黙ってコピーせず確認画面を出す（インストールして起動／
+#     USB のまま使う／やめる。入っている版との比較も出す）。インストール中は進み具合を見せ、終わったら
+#     「完了」を出してから C:\PCInfoTool のツールを起動し、そちらでも「インストールできました」と知らせる。
+#     失敗したときは理由を出して、USB のまま続けるか選べる。USB 接続のSSDの見分けを CIM で直接引くようにして速くした。
+#     ログの書き込みを .NET の追記にして軽くした
 # =====================================================
 
-$script:AppVersion = "1.18.0"
+$script:AppVersion = "1.19.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -232,6 +238,7 @@ if (-not $isAdmin) {
     $argList = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($MyInvocation.MyCommand.Path)`""
     if ($Settings) { $argList += " -Settings" }
     if ($Silent)   { $argList += " -Silent" }
+    if ($Installed) { $argList += " -Installed" }
     if ($script:OverrideKeyHeld) { $argList += " -Settings" }
 
     if ($script:AppExePath -and $script:AppExePath -match '\.exe$' -and $script:AppExePath -notmatch '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') {
@@ -239,6 +246,7 @@ if (-not $isAdmin) {
         $exeArgs = @()
         if ($Settings -or $script:OverrideKeyHeld) { $exeArgs += "-Settings" }
         if ($Silent) { $exeArgs += "-Silent" }
+        if ($Installed) { $exeArgs += "-Installed" }
         if ($exeArgs.Count) {
             Start-Process -FilePath $script:AppExePath -ArgumentList ($exeArgs -join " ") -Verb RunAs
         } else {
@@ -274,49 +282,227 @@ function Test-RunningFromUsb {
         if ($drive.DriveType -eq [System.IO.DriveType]::Removable) { return $true }  # USBメモリ・SDカード
         if ($drive.DriveType -eq [System.IO.DriveType]::Fixed) {
             # USB接続のSSD/HDD は「固定ドライブ」と見えるので、つながり方で見分ける（内蔵の D: などはコピーしない）
+            #   v1.19.0：Get-Partition / Get-Disk は Storage モジュールの読み込みで遅いので、CIM を直接引く
             try {
-                $bus = (Get-Partition -DriveLetter $root.Substring(0, 1) -ErrorAction Stop | Get-Disk -ErrorAction Stop).BusType
-                return ([string]$bus -eq 'USB')
+                $ns = 'root/Microsoft/Windows/Storage'
+                $part = Get-CimInstance -Namespace $ns -ClassName MSFT_Partition -Filter ("DriveLetter='" + $root.Substring(0, 1) + "'") -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+                if (-not $part) { return $false }
+                $disk = Get-CimInstance -Namespace $ns -ClassName MSFT_Disk -Filter ("Number=" + [int]$part.DiskNumber) -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+                return ([int]$disk.BusType -eq 7)   # 7 = USB
             } catch { return $false }
         }
     } catch {}
     return $false
 }
 
-if (Test-RunningFromUsb) {
+# v1.19.0：WinForms を先に読み込む（USB から起動したときの確認画面で使う）
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+# C:\PCInfoTool に入れる（コピー・古い版の停止・設定の見本・自動起動の向け直し）。$Step は進み具合の表示用
+function Install-ToolFromUsb {
+    param([scriptblock]$Step)
+    if (-not $Step) { $Step = { param($n, $t) } }
+    $destExe = Join-Path $script:InstallDir 'PCInfoTool.exe'
+    & $Step 1 'フォルダーを用意しています（C:\PCInfoTool）'
+    if (-not (Test-Path $script:InstallDir)) { New-Item -ItemType Directory -Path $script:InstallDir -Force -ErrorAction Stop | Out-Null }
+    $destVer = Get-InstalledToolVersion
+    if ($destVer -lt [version]$script:AppVersion) {
+        & $Step 2 '動いている古い版があれば止めています'
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $destExe } | ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch {} }
+        & $Step 3 ('ツールをコピーしています（v' + $script:AppVersion + '）')
+        Copy-Item -LiteralPath $script:AppExePath -Destination $destExe -Force -ErrorAction Stop
+        # コピーできたか確かめる（大きさが同じか）
+        $a = (Get-Item -LiteralPath $script:AppExePath).Length
+        $b = (Get-Item -LiteralPath $destExe).Length
+        if ($a -ne $b) { throw "コピーした exe の大きさが合いません（USB：$a バイト / C：$b バイト）" }
+    } else {
+        & $Step 3 ('同じか新しい版（v' + $destVer + '）が入っているので、上書きしません')
+    }
+    $seed = Join-Path $script:AppDir 'config.json'
+    if (Test-Path -LiteralPath $seed) {
+        & $Step 4 '設定の見本（config.json）をコピーしています'
+        Copy-Item -LiteralPath $seed -Destination (Join-Path $script:InstallDir 'config.json') -Force
+    }
+    & $Step 5 '自動起動の設定を C:\PCInfoTool に向けています'
     try {
-        $destExe = Join-Path $script:InstallDir 'PCInfoTool.exe'
-        if (-not (Test-Path $script:InstallDir)) { New-Item -ItemType Directory -Path $script:InstallDir -Force | Out-Null }
-        $destVer = [version]'0.0'
-        if (Test-Path -LiteralPath $destExe) {
-            try { $destVer = [version](Get-Item -LiteralPath $destExe).VersionInfo.FileVersion } catch {}
+        $task = Get-ScheduledTask -TaskName 'PCInfoTool_Startup' -ErrorAction SilentlyContinue
+        if ($task -and $task.Actions -and ([string]$task.Actions[0].Execute).Trim('"') -ne $destExe) {
+            Set-ScheduledTask -TaskName 'PCInfoTool_Startup' -Action (New-ScheduledTaskAction -Execute $destExe -Argument '-Silent') | Out-Null
         }
-        if ($destVer -lt [version]$script:AppVersion) {
-            # 古い版が動いていたら止めてから上書きする
-            Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $destExe } | ForEach-Object { try { $_.Kill(); $_.WaitForExit(5000) | Out-Null } catch {} }
-            Copy-Item -LiteralPath $script:AppExePath -Destination $destExe -Force
-        }
-        $seed = Join-Path $script:AppDir 'config.json'
-        if (Test-Path -LiteralPath $seed) { Copy-Item -LiteralPath $seed -Destination (Join-Path $script:InstallDir 'config.json') -Force }
-        try {
-            $task = Get-ScheduledTask -TaskName 'PCInfoTool_Startup' -ErrorAction SilentlyContinue
-            if ($task -and $task.Actions -and ([string]$task.Actions[0].Execute).Trim('"') -ne $destExe) {
-                Set-ScheduledTask -TaskName 'PCInfoTool_Startup' -Action (New-ScheduledTaskAction -Execute $destExe -Argument '-Silent') | Out-Null
-            }
-        } catch {}
-        $relaunch = @()
-        if ($Settings -or $script:OverrideKeyHeld) { $relaunch += '-Settings' }
-        if ($Silent) { $relaunch += '-Silent' }
-        if ($relaunch.Count) { Start-Process -FilePath $destExe -ArgumentList ($relaunch -join ' ') -WorkingDirectory $script:InstallDir }
-        else { Start-Process -FilePath $destExe -WorkingDirectory $script:InstallDir }
-        exit
+    } catch {}
+    return $destExe
+}
+
+# C:\PCInfoTool に入っている版（無ければ 0.0）
+function Get-InstalledToolVersion {
+    $destExe = Join-Path $script:InstallDir 'PCInfoTool.exe'
+    $v = [version]'0.0'
+    if (Test-Path -LiteralPath $destExe) {
+        try { $v = [version](Get-Item -LiteralPath $destExe).VersionInfo.FileVersion } catch { $v = [version]'0.0.1' }
+    }
+    return $v
+}
+
+# C の exe を起動する（-Installed を付けて、起動した側で「インストールできました」を出す）
+function Start-InstalledTool {
+    param([string]$DestExe)
+    $relaunch = @('-Installed')
+    if ($Settings -or $script:OverrideKeyHeld) { $relaunch += '-Settings' }
+    if ($Silent) { $relaunch = @('-Silent') }
+    $p = Start-Process -FilePath $DestExe -ArgumentList ($relaunch -join ' ') -WorkingDirectory $script:InstallDir -PassThru -ErrorAction Stop
+    return $p
+}
+
+# USB から起動したときの確認画面。戻り値：'install' / 'usb' / 'cancel'
+function Show-UsbInstallDialog {
+    $cur = [version]$script:AppVersion
+    $inst = Get-InstalledToolVersion
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'PC情報取得ツール のインストール'
+    $f.ClientSize = New-Object System.Drawing.Size(520, 330)
+    $f.StartPosition = 'CenterScreen'
+    $f.FormBorderStyle = 'FixedDialog'
+    $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.TopMost = $true
+    $f.BackColor = [System.Drawing.Color]::White
+    $f.Font = New-Object System.Drawing.Font('Yu Gothic UI', 10)
+
+    $hd = New-Object System.Windows.Forms.Label
+    $hd.Text = '  USBメモリから起動しています（v' + $script:AppVersion + '）'
+    $hd.Font = New-Object System.Drawing.Font('Yu Gothic UI', 12, [System.Drawing.FontStyle]::Bold)
+    $hd.ForeColor = [System.Drawing.Color]::White
+    $hd.BackColor = [System.Drawing.Color]::FromArgb(33, 47, 61)
+    $hd.TextAlign = 'MiddleLeft'
+    $hd.SetBounds(0, 0, 520, 46)
+    $f.Controls.Add($hd)
+
+    if ($inst -eq [version]'0.0') {
+        $state = 'このPCにはまだ入っていません。'
+        $btnText = 'インストールして起動'
+    } elseif ($inst -lt $cur) {
+        $state = ('このPCには古い版（v' + $inst + '）が入っています。v' + $script:AppVersion + ' に更新します。')
+        $btnText = '更新して起動'
+    } elseif ($inst -eq $cur) {
+        $state = ('このPCには同じ版（v' + $inst + '）がもう入っています。')
+        $btnText = '入っているほうで起動'
+    } else {
+        $state = ('このPCにはもっと新しい版（v' + $inst + '）が入っています。上書きはしません。')
+        $btnText = '入っているほうで起動'
+    }
+    $msg = New-Object System.Windows.Forms.Label
+    $msg.Text = "このPCの C:\PCInfoTool にインストールして、そちらで動かします。`n`n" +
+        "・USBメモリを抜いても使えます（スタートメニュー「PC情報取得ツール」から起動）`n" +
+        "・自動実行・自動更新は C:\PCInfoTool のほうで動きます`n" +
+        "・USB に設定の見本（config.json）があれば一緒にコピーします"
+    $msg.SetBounds(20, 60, 480, 120)
+    $f.Controls.Add($msg)
+
+    $st = New-Object System.Windows.Forms.Label
+    $st.Text = $state
+    $st.Font = New-Object System.Drawing.Font('Yu Gothic UI', 10, [System.Drawing.FontStyle]::Bold)
+    $st.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
+    $st.SetBounds(20, 185, 480, 44)
+    $f.Controls.Add($st)
+
+    $f.Tag = 'cancel'
+    $b1 = New-Object System.Windows.Forms.Button
+    $b1.Text = $btnText
+    $b1.SetBounds(20, 250, 190, 52)
+    $b1.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71)
+    $b1.ForeColor = [System.Drawing.Color]::White
+    $b1.FlatStyle = 'Flat'
+    $b1.Font = New-Object System.Drawing.Font('Yu Gothic UI', 10, [System.Drawing.FontStyle]::Bold)
+    $b1.Add_Click({ $f.Tag = 'install'; $f.Close() })
+    $f.Controls.Add($b1)
+
+    $b2 = New-Object System.Windows.Forms.Button
+    $b2.Text = "インストールせず`nUSBのまま使う"
+    $b2.SetBounds(222, 250, 160, 52)
+    $b2.Add_Click({ $f.Tag = 'usb'; $f.Close() })
+    $f.Controls.Add($b2)
+
+    $b3 = New-Object System.Windows.Forms.Button
+    $b3.Text = 'やめる'
+    $b3.SetBounds(394, 250, 106, 52)
+    $b3.Add_Click({ $f.Tag = 'cancel'; $f.Close() })
+    $f.Controls.Add($b3)
+
+    $f.AcceptButton = $b1
+    $f.CancelButton = $b3
+    $f.Add_Shown({ $f.Activate(); $b1.Focus() })
+    [void]$f.ShowDialog()
+    $r = [string]$f.Tag
+    $f.Dispose()
+    return $r
+}
+
+# インストール中の進み具合を見せる小さな画面（終わったら「完了」を出して C のツールを起動する）
+function Invoke-UsbInstallWithProgress {
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'PC情報取得ツール のインストール'
+    $f.ClientSize = New-Object System.Drawing.Size(460, 150)
+    $f.StartPosition = 'CenterScreen'
+    $f.FormBorderStyle = 'FixedDialog'
+    $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ControlBox = $false
+    $f.TopMost = $true
+    $f.BackColor = [System.Drawing.Color]::White
+    $f.Font = New-Object System.Drawing.Font('Yu Gothic UI', 10)
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.SetBounds(20, 20, 420, 50)
+    $lbl.Text = 'インストールを始めます…'
+    $f.Controls.Add($lbl)
+    $bar = New-Object System.Windows.Forms.ProgressBar
+    $bar.SetBounds(20, 80, 420, 22)
+    $bar.Maximum = 6
+    $f.Controls.Add($bar)
+    $f.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+    $step = {
+        param($n, $t)
+        $lbl.Text = $t
+        $bar.Value = [Math]::Min([int]$n, $bar.Maximum)
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    try {
+        $destExe = Install-ToolFromUsb -Step $step
+        & $step 6 'C:\PCInfoTool のツールを起動しています…'
+        $p = Start-InstalledTool -DestExe $destExe
+        Start-Sleep -Milliseconds 800
+        if ($p -and $p.HasExited -and $p.ExitCode -ne 0) { throw ("起動した C:\PCInfoTool のツールがすぐ終了しました（終了コード " + $p.ExitCode + "）") }
+        $lbl.ForeColor = [System.Drawing.Color]::FromArgb(46, 125, 50)
+        $lbl.Font = New-Object System.Drawing.Font('Yu Gothic UI', 10, [System.Drawing.FontStyle]::Bold)
+        $lbl.Text = "完了しました。C:\PCInfoTool のツールを起動しました。`nUSBメモリは抜いて大丈夫です。"
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 1500
+        $f.Close(); $f.Dispose()
+        return $true
     } catch {
-        # コピーできなかったときは、そのまま USB で動かす（使えなくなるよりよい）
+        $err = $_.Exception.Message
+        $f.Close(); $f.Dispose()
+        $ans = [System.Windows.Forms.MessageBox]::Show(
+            "インストールできませんでした。`n`n理由：$err`n`nこのまま USB のツールで続けますか？（「いいえ」で終了）",
+            'PC情報取得ツール', 'YesNo', 'Warning')
+        if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { return $false }
+        exit
     }
 }
 
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
+if (Test-RunningFromUsb) {
+    if ($Silent) {
+        # バックグラウンド実行のときは画面を出さず、黙って入れて C のほうで動かす（従来どおり）
+        try { $d = Install-ToolFromUsb; Start-InstalledTool -DestExe $d | Out-Null; exit } catch {}
+    } else {
+        $choice = Show-UsbInstallDialog
+        if ($choice -eq 'cancel') { exit }
+        if ($choice -eq 'install') {
+            if (Invoke-UsbInstallWithProgress) { exit }
+        }
+        # 'usb' またはインストール失敗で続ける → このまま USB で動かす
+        $script:RunningFromUsbOnce = $true
+    }
+}
+
 
 
 # =====================================================
@@ -1567,8 +1753,9 @@ function Show-HelpForm {
 　※ ウイルス対策・UTM がポートの確認に反応することがあります。お客様に一言伝えてから使ってください。
 
 ■ 起動のしかた
-・USBメモリから起動すると、C:\PCInfoTool にコピーしてそちらで動きます
-　（USB を抜いても、自動実行・自動更新はそのまま動きます）。
+・USBメモリから起動すると、確認画面が出ます。「インストールして起動」を押すと
+　C:\PCInfoTool に入れて、そちらで動きます（終わると「インストールできました」と出ます。
+　USB を抜いても、自動実行・自動更新はそのまま動きます）。入れずに USB のまま使うこともできます。
 ・キーボードの Ctrl + Alt + P で起動できます（キーは 設定 →「基本」で変更）。
 ・Shift キーを押したまま起動すると、設定画面が開きます。
 
@@ -1650,7 +1837,8 @@ function Show-HelpForm {
 　※ 이 화면은 일본어로만 표시됩니다.
 
 ■ 실행 방법
-・USB 메모리에서 실행하면 C:\PCInfoTool 로 복사해서 그쪽에서 실행됩니다.
+・USB 메모리에서 실행하면 확인 화면이 나옵니다.「インストールして起動」을 누르면
+　C:\PCInfoTool 에 설치해서 그쪽에서 실행됩니다（끝나면 완료 메시지가 나옵니다）. USB 그대로 쓸 수도 있습니다.
 ・키보드 Ctrl + Alt + P 로 실행할 수 있습니다（키는 설정 →「기본」에서 변경）.
 ・Shift 키를 누른 채로 실행하면 설정 화면이 열립니다.
 
@@ -6206,11 +6394,13 @@ function Invoke-LogRotation {
 Invoke-LogRotation -RetentionDays ([int]$config.LogRetentionDays)
 
 $script:LogFile = Join-Path $script:LogDir ("run_{0}.log" -f (Get-Date -Format "yyyyMMdd_HHmmss"))
+$script:LogEncoding = New-Object System.Text.UTF8Encoding($true)
 
 function Write-EngrowLogLine {
     param([string]$Text, [string]$Level = "Info")
+    # v1.19.0：Out-File は1行ごとに重いので、.NET で直接追記する（BOM つき UTF-8 はファイルを作るときだけ付く）
     try {
-        "$(Get-Date -Format 'HH:mm:ss') [$Level] $Text" | Out-File -FilePath $script:LogFile -Append -Encoding UTF8
+        [System.IO.File]::AppendAllText($script:LogFile, ((Get-Date).ToString('HH:mm:ss') + " [$Level] $Text`r`n"), $script:LogEncoding)
     } catch {}
 }
 
@@ -6891,6 +7081,18 @@ function Start-StartupTasks {
             if ($sc.Hotkey) { Update-Status ("スタートメニューにショートカットを登録しました。" + $sc.Hotkey + " で起動できます") "OK" }
             else { Update-Status "スタートメニューにショートカットを登録しました（キーなし）" "OK" }
         } elseif (-not $sc.Ok) { Update-Status ("ショートカットを作れませんでした：" + $sc.Message) "Warn" }
+    }
+    # v1.19.0：USB からインストールした直後なら、ちゃんと入ったことを知らせる
+    if ($Installed -and (Test-InstalledExe)) {
+        $hkNow = [string]$script:config.ShortcutHotkey
+        Update-Status ("インストールできました（v" + $script:AppVersion + "・" + $script:AppDir + "）。USBメモリは抜いて大丈夫です") "OK"
+        $how = 'スタートメニューの「PC情報取得ツール」'
+        if ($hkNow) { $how += '、または ' + $hkNow }
+        [System.Windows.Forms.MessageBox]::Show($script:MainForm,
+            ("インストールできました（v" + $script:AppVersion + "）。`n`n場所：" + $script:AppDir + "`nUSBメモリは抜いて大丈夫です。`n`n次からは " + $how + " で起動できます。"),
+            'PC情報取得ツール', 'OK', 'Information') | Out-Null
+    } elseif ($script:RunningFromUsbOnce) {
+        Update-Status "USBメモリのまま動いています（インストールしていません）。自動実行・自動更新を使うなら、もう一度起動して「インストールして起動」を選んでください" "Warn"
     }
     if (-not $script:config.GasUrl) {
         Update-Status "送信先URLが入っていません。exe を build.ps1 で作り直すか、設定画面の「送信先URL（上書き）」に入れてください（このままだとPC管理に届きません）" "Error"
