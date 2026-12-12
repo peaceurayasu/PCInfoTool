@@ -1,0 +1,1220 @@
+﻿# =====================================================
+# PC 回復ツール（WinPE 上で動くメニュー）
+# =====================================================
+# Windows が起動しなくなった PC を、USB から起動した WinPE の中で直すための画面。
+# Build-RecoveryUsb.ps1 が WinPE の X:\Recovery に入れ、startnet.cmd から起動する。
+#
+# できること（左のボタン）
+#   1. おまかせ修復 … 2 → 4 → 5（標準）→ 6 の順にまとめて実行
+#   2. 途中で止まった更新を取り消す（DISM /RevertPendingActions）
+#   3. 最近の更新プログラムを選んで外す（DISM /Remove-Package）
+#   4. 起動の仕組みを作り直す（EFI / システムパーティションに bcdboot）
+#   5. ディスクのエラーチェック（chkdsk /f、念入りなら /r）
+#   6. システムファイルの修復（DISM /RestoreHealth → SFC。USB の install.wim を材料に使う）
+#   7. セーフモードの切り替え（次回の起動から／元に戻す）
+#   8. データを退避する（ユーザーのフォルダーを robocopy でコピー）
+#   9. ログを保存する（失敗の原因が分かるログを USB に集める）
+#  10. 純正の回復環境（WinRE）で再起動（スタートアップ修復・復元ポイントなど）
+#
+# やったことは USB の PCRecoveryLogs と、直した PC の ProgramData\PCInfoTool に残す。
+# 次に Windows が起動して PCInfoTool が動くと、その記録を PC管理へ送る。
+#
+# WinPE は PowerShell 5.1（.NET Framework）。PS7 の書き方は使わない。
+# =====================================================
+
+$ErrorActionPreference = 'Continue'
+$script:RecVersion = '1.0.0'
+$script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $script:Here) { $script:Here = 'X:\Recovery' }
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+# -----------------------------------------------------
+# 表示言語（ja / ko）。X:\Recovery\lang.txt が既定。画面の右上で切り替えられる
+# -----------------------------------------------------
+$script:Lang = 'ja'
+try {
+    $lf = Join-Path $script:Here 'lang.txt'
+    if (Test-Path -LiteralPath $lf) {
+        $v = ([System.IO.File]::ReadAllText($lf)).Trim()
+        if ($v -eq 'ko' -or $v -eq 'ja') { $script:Lang = $v }
+    }
+} catch {}
+
+$script:Str = @{
+    ja = @{
+        title           = 'PC 回復ツール'
+        target          = '直す Windows：'
+        rescan          = '探し直す'
+        unlock          = 'BitLocker 解除'
+        no_windows      = '（Windows が見つかりません）'
+        locked_suffix   = '【BitLocker でロック中】'
+        b1              = '1. おまかせ修復（おすすめ）'
+        b2              = '2. 途中で止まった更新を取り消す'
+        b3              = '3. 最近の更新プログラムを外す'
+        b4              = '4. 起動の仕組みを作り直す'
+        b5              = '5. ディスクのエラーチェック'
+        b6              = '6. システムファイルの修復'
+        b7              = '7. セーフモードの切り替え'
+        b8              = '8. データを退避する'
+        b9              = '9. ログを保存する'
+        b10             = '10. 純正の回復環境で再起動'
+        t1              = '2 → 4 → 5（標準）→ 6 の順にまとめて行います。更新に失敗して起動しないときは、まずこれ。'
+        t2              = 'Windows Update が途中で止まり、起動のたびに失敗→元に戻すを繰り返すときに効きます。'
+        t3              = '最近入った更新プログラムを一覧から選んで外します。特定の更新のあとから起動しないときに。'
+        t4              = 'ブート領域（BCD）を作り直します。「ブート構成データがありません」等のエラーのときに。'
+        t5              = 'ディスクのファイルシステムの傷を直します。念入り（/r）は数時間かかることがあります。'
+        t6              = 'DISM で部品を直してから、SFC でシステムファイルを確かめます。USB の install.wim を使います。'
+        t7              = '次の起動からセーフモードにする／通常の起動に戻します。'
+        t8              = '直す前に、デスクトップ・ドキュメント・写真などを USB や外付けディスクにコピーします。'
+        t9              = '失敗の原因が分かるログを USB に集めます（CBS.log・SrtTrail.txt・イベントログなど）。'
+        t10             = 'USB の中の純正の回復環境で起動し直します（スタートアップ修復・システムの復元など）。'
+        cmd             = 'コマンドプロンプト'
+        reboot          = '再起動'
+        shutdown        = '電源を切る'
+        ready           = '準備ができました。上で直す Windows を確かめてから、左のボタンを押してください。'
+        found_win       = 'Windows を見つけました：{0}'
+        found_none      = 'Windows が見つかりませんでした。BitLocker でロックされていないか、ディスクが認識されているかを確かめてください。'
+        found_locked    = 'BitLocker でロックされたドライブがあります：{0}（「BitLocker 解除」で回復キーを入れてください）'
+        data_part       = 'データ用のパーティション：{0}（ログ・退避先・修復用イメージ）'
+        data_none       = 'USB のデータ用パーティションが見つかりません。ログは一時的に X: に置きます（再起動で消えます）。'
+        busy            = '処理中です。終わるまでお待ちください。'
+        need_target     = '直す Windows を選んでください。'
+        need_unlock     = 'このドライブは BitLocker でロックされています。先に「BitLocker 解除」をしてください。'
+        confirm_title   = '確認'
+        done_title      = '完了'
+        err_title       = 'エラー'
+        c1              = '次の順にまとめて行います（30分〜2時間ほど）。`n`n・途中で止まった更新を取り消す`n・起動の仕組みを作り直す`n・ディスクのエラーチェック（標準）`n・システムファイルの修復（DISM → SFC）`n`n始めますか？'
+        c2              = '途中で止まった更新を取り消します。始めますか？'
+        c4              = '起動の仕組み（BCD）を作り直します。今の BCD は USB に保存してから行います。始めますか？'
+        c5              = 'ディスクのエラーチェックの方法を選んでください。`n`n［はい］標準（/f）… 数分〜数十分`n［いいえ］念入り（/r）… 不良セクターも調べる。数時間かかることがあります`n［キャンセル］やめる'
+        c6              = 'システムファイルの修復（DISM → SFC）を行います。1時間ほどかかることがあります。始めますか？'
+        c6_nosrc        = 'USB に修復用イメージ（install.wim）がありません。PC の中の部品だけで直すので、直せないことがあります。続けますか？'
+        c6_mismatch     = 'USB の install.wim（ビルド {0}）と、この PC の Windows（ビルド {1}）の版が違います。材料として合わないことがあります。続けますか？'
+        c7_on           = '次の起動からセーフモード（ネットワークあり）にしますか？`n（直ったら、もう一度このボタンで通常の起動に戻してください）'
+        c7_off          = '今はセーフモードで起動する設定です。通常の起動に戻しますか？'
+        c10             = 'USB の中の純正の回復環境で再起動します。USB は抜かないでください。続けますか？'
+        c_esp_format    = '起動の仕組みを作れませんでした（コード {0}）。EFI システムパーティションが壊れている可能性があります。`n`nEFI システムパーティションをフォーマットしてから作り直しますか？（このパーティションの中身だけが消えます。Windows やデータは消えません）'
+        s_start         = '=== {0} を始めます ==='
+        s_end_ok        = '=== {0}：完了しました ==='
+        s_end_ng        = '=== {0}：うまくいきませんでした（コード {1}）==='
+        s_code          = '終わりました（コード {0}）'
+        s_pending_bak   = 'pending.xml を残っていたので名前を変えました：{0}'
+        s_pkg_loading   = '更新プログラムの一覧を読んでいます…（1〜3分）'
+        s_pkg_none      = '外せる更新プログラムが見つかりませんでした。'
+        s_pkg_perm      = 'この更新は外せない種類です（0x800f0825 など）。2 の「途中で止まった更新を取り消す」か、純正の回復環境の「最新の品質更新プログラムをアンインストール」を試してください。'
+        s_fw            = '起動の方式：{0}'
+        s_sys_part      = '起動用のパーティション：ディスク {0} のパーティション {1}（{2} に割り当て）'
+        s_sys_none      = '起動用のパーティション（EFI / システム）が見つかりません。'
+        s_bcd_saved     = '今の BCD を保存しました：{0}'
+        s_src           = '修復用イメージ：{0}（ビルド {1}）'
+        s_chk_codes     = 'chkdsk の結果：0＝問題なし／1＝直した／2＝片付けをした／3＝直せなかった'
+        s_sfc_codes     = 'SFC の結果は上のメッセージを見てください（直したときは「修復しました」と出ます）'
+        s_safe_on       = '次の起動からセーフモード（ネットワークあり）になります'
+        s_safe_off      = '通常の起動に戻しました'
+        s_backup_ok     = '退避しました：{0}'
+        s_backup_ng     = '退避の途中で問題がありました（robocopy コード {0}）。ログを確かめてください'
+        s_logs_ok       = 'ログを保存しました：{0}'
+        s_marker        = '直した PC に作業の記録を残しました（次に PCInfoTool が動くと PC管理へ送ります）'
+        s_winre_none    = 'USB の中に純正の回復環境が見つかりません（ISO から作ったときや、作成時に省いたとき）。'
+        s_unlock_ok     = '{0} のロックを解除しました'
+        s_unlock_ng     = '{0} のロックを解除できませんでした（回復キーを確かめてください）'
+        s_progress      = '進み具合：{0}'
+        u_title         = 'BitLocker の解除'
+        u_drive         = 'ドライブ：'
+        u_keyid         = '回復キー ID（Microsoft アカウントや管理者に、この ID のキーを聞いてください）：'
+        u_key           = '回復キー（48 桁の数字）：'
+        ok              = 'OK'
+        cancel          = 'キャンセル'
+        p_title         = '外す更新プログラムを選ぶ'
+        p_hint          = '新しい順に並んでいます。起動しなくなる前に入ったものにチェックを付けてください。'
+        p_when          = '入った日時'
+        p_type          = '種類'
+        p_name          = 'パッケージ名'
+        p_state         = '状態'
+        p_remove        = 'チェックしたものを外す'
+        k_title         = 'データを退避する'
+        k_user          = 'ユーザー：'
+        k_dest          = '退避先：'
+        k_free          = '空き {0} GB'
+        k_folders       = 'コピーするもの：'
+        k_start         = '退避を始める'
+        k_bookmarks     = 'ブラウザーのお気に入り（Edge・Chrome）'
+        k_onedrive      = 'OneDrive フォルダー（クラウドだけのファイルはコピーできません）'
+        k_no_dest       = '退避先にできるドライブが見つかりません。USB のデータ用パーティションか、外付けディスクをつないでください。'
+        k_same          = '退避先が直す Windows と同じドライブです。別のドライブを選んでください。'
+        fw_uefi         = 'UEFI'
+        fw_bios         = 'BIOS（レガシー）'
+    }
+    ko = @{
+        title           = 'PC 복구 도구'
+        target          = '복구할 Windows：'
+        rescan          = '다시 찾기'
+        unlock          = 'BitLocker 해제'
+        no_windows      = '（Windows를 찾을 수 없습니다）'
+        locked_suffix   = '【BitLocker로 잠김】'
+        b1              = '1. 자동 복구（추천）'
+        b2              = '2. 중단된 업데이트 취소'
+        b3              = '3. 최근 업데이트 제거'
+        b4              = '4. 부팅 구성 다시 만들기'
+        b5              = '5. 디스크 오류 검사'
+        b6              = '6. 시스템 파일 복구'
+        b7              = '7. 안전 모드 전환'
+        b8              = '8. 데이터 백업'
+        b9              = '9. 로그 저장'
+        b10             = '10. 기본 복구 환경으로 재시작'
+        t1              = '2 → 4 → 5（표준）→ 6 순서로 한 번에 실행합니다. 업데이트 실패로 부팅되지 않을 때는 먼저 이것을.'
+        t2              = 'Windows Update가 도중에 멈춰 부팅할 때마다 실패→되돌리기를 반복할 때 효과가 있습니다.'
+        t3              = '최근 설치된 업데이트를 목록에서 골라 제거합니다. 특정 업데이트 이후 부팅되지 않을 때.'
+        t4              = '부팅 영역（BCD）을 다시 만듭니다. 「부팅 구성 데이터가 없습니다」등의 오류일 때.'
+        t5              = '디스크의 파일 시스템 손상을 복구합니다. 정밀（/r）은 몇 시간 걸릴 수 있습니다.'
+        t6              = 'DISM으로 구성 요소를 복구한 뒤 SFC로 시스템 파일을 확인합니다. USB의 install.wim을 사용합니다.'
+        t7              = '다음 부팅부터 안전 모드로 하거나 일반 부팅으로 되돌립니다.'
+        t8              = '복구 전에 바탕 화면・문서・사진 등을 USB나 외장 디스크에 복사합니다.'
+        t9              = '실패 원인을 알 수 있는 로그를 USB에 모읍니다（CBS.log・SrtTrail.txt・이벤트 로그 등）.'
+        t10             = 'USB 안의 기본 복구 환경으로 다시 시작합니다（시동 복구・시스템 복원 등）.'
+        cmd             = '명령 프롬프트'
+        reboot          = '다시 시작'
+        shutdown        = '전원 끄기'
+        ready           = '준비되었습니다. 위에서 복구할 Windows를 확인한 뒤 왼쪽 버튼을 누르세요.'
+        found_win       = 'Windows를 찾았습니다：{0}'
+        found_none      = 'Windows를 찾지 못했습니다. BitLocker로 잠겨 있지 않은지, 디스크가 인식되는지 확인하세요.'
+        found_locked    = 'BitLocker로 잠긴 드라이브가 있습니다：{0}（「BitLocker 해제」에서 복구 키를 입력하세요）'
+        data_part       = '데이터용 파티션：{0}（로그・백업 위치・복구용 이미지）'
+        data_none       = 'USB의 데이터용 파티션을 찾을 수 없습니다. 로그는 임시로 X:에 둡니다（다시 시작하면 사라집니다）.'
+        busy            = '처리 중입니다. 끝날 때까지 기다려 주세요.'
+        need_target     = '복구할 Windows를 선택하세요.'
+        need_unlock     = '이 드라이브는 BitLocker로 잠겨 있습니다. 먼저「BitLocker 해제」를 하세요.'
+        confirm_title   = '확인'
+        done_title      = '완료'
+        err_title       = '오류'
+        c1              = '다음 순서로 한 번에 실행합니다（30분～2시간 정도）.`n`n・중단된 업데이트 취소`n・부팅 구성 다시 만들기`n・디스크 오류 검사（표준）`n・시스템 파일 복구（DISM → SFC）`n`n시작하시겠습니까？'
+        c2              = '중단된 업데이트를 취소합니다. 시작하시겠습니까？'
+        c4              = '부팅 구성（BCD）을 다시 만듭니다. 현재 BCD는 USB에 저장한 뒤 진행합니다. 시작하시겠습니까？'
+        c5              = '디스크 오류 검사 방법을 선택하세요.`n`n［예］표준（/f）… 몇 분～수십 분`n［아니요］정밀（/r）… 불량 섹터도 검사. 몇 시간 걸릴 수 있습니다`n［취소］그만두기'
+        c6              = '시스템 파일 복구（DISM → SFC）를 실행합니다. 1시간 정도 걸릴 수 있습니다. 시작하시겠습니까？'
+        c6_nosrc        = 'USB에 복구용 이미지（install.wim）가 없습니다. PC 안의 구성 요소만으로 복구하므로 복구되지 않을 수 있습니다. 계속하시겠습니까？'
+        c6_mismatch     = 'USB의 install.wim（빌드 {0}）과 이 PC의 Windows（빌드 {1}）의 버전이 다릅니다. 재료로 맞지 않을 수 있습니다. 계속하시겠습니까？'
+        c7_on           = '다음 부팅부터 안전 모드（네트워크 사용）로 하시겠습니까？`n（복구되면 이 버튼으로 다시 일반 부팅으로 되돌리세요）'
+        c7_off          = '현재 안전 모드로 부팅하도록 설정되어 있습니다. 일반 부팅으로 되돌리시겠습니까？'
+        c10             = 'USB 안의 기본 복구 환경으로 다시 시작합니다. USB를 빼지 마세요. 계속하시겠습니까？'
+        c_esp_format    = '부팅 구성을 만들지 못했습니다（코드 {0}）. EFI 시스템 파티션이 손상되었을 수 있습니다.`n`nEFI 시스템 파티션을 포맷한 뒤 다시 만드시겠습니까？（이 파티션의 내용만 지워집니다. Windows와 데이터는 지워지지 않습니다）'
+        s_start         = '=== {0} 시작 ==='
+        s_end_ok        = '=== {0}：완료되었습니다 ==='
+        s_end_ng        = '=== {0}：잘 되지 않았습니다（코드 {1}）==='
+        s_code          = '끝났습니다（코드 {0}）'
+        s_pending_bak   = 'pending.xml이 남아 있어 이름을 바꿨습니다：{0}'
+        s_pkg_loading   = '업데이트 목록을 읽는 중…（1～3분）'
+        s_pkg_none      = '제거할 수 있는 업데이트를 찾지 못했습니다.'
+        s_pkg_perm      = '이 업데이트는 제거할 수 없는 종류입니다（0x800f0825 등）. 2의「중단된 업데이트 취소」나 기본 복구 환경의「최신 품질 업데이트 제거」를 시도하세요.'
+        s_fw            = '부팅 방식：{0}'
+        s_sys_part      = '부팅용 파티션：디스크 {0}의 파티션 {1}（{2}에 할당）'
+        s_sys_none      = '부팅용 파티션（EFI / 시스템）을 찾을 수 없습니다.'
+        s_bcd_saved     = '현재 BCD를 저장했습니다：{0}'
+        s_src           = '복구용 이미지：{0}（빌드 {1}）'
+        s_chk_codes     = 'chkdsk 결과：0＝문제 없음／1＝복구함／2＝정리함／3＝복구하지 못함'
+        s_sfc_codes     = 'SFC 결과는 위의 메시지를 확인하세요（복구한 경우「복구했습니다」라고 표시됩니다）'
+        s_safe_on       = '다음 부팅부터 안전 모드（네트워크 사용）가 됩니다'
+        s_safe_off      = '일반 부팅으로 되돌렸습니다'
+        s_backup_ok     = '백업했습니다：{0}'
+        s_backup_ng     = '백업 도중 문제가 있었습니다（robocopy 코드 {0}）. 로그를 확인하세요'
+        s_logs_ok       = '로그를 저장했습니다：{0}'
+        s_marker        = '복구한 PC에 작업 기록을 남겼습니다（다음에 PCInfoTool이 실행되면 PC 관리로 보냅니다）'
+        s_winre_none    = 'USB 안에서 기본 복구 환경을 찾을 수 없습니다（ISO로 만들었거나 만들 때 생략한 경우）.'
+        s_unlock_ok     = '{0}의 잠금을 해제했습니다'
+        s_unlock_ng     = '{0}의 잠금을 해제하지 못했습니다（복구 키를 확인하세요）'
+        s_progress      = '진행 상황：{0}'
+        u_title         = 'BitLocker 해제'
+        u_drive         = '드라이브：'
+        u_keyid         = '복구 키 ID（Microsoft 계정이나 관리자에게 이 ID의 키를 문의하세요）：'
+        u_key           = '복구 키（48자리 숫자）：'
+        ok              = '확인'
+        cancel          = '취소'
+        p_title         = '제거할 업데이트 선택'
+        p_hint          = '최신 순으로 정렬되어 있습니다. 부팅되지 않기 전에 설치된 것에 체크하세요.'
+        p_when          = '설치 일시'
+        p_type          = '종류'
+        p_name          = '패키지 이름'
+        p_state         = '상태'
+        p_remove        = '체크한 항목 제거'
+        k_title         = '데이터 백업'
+        k_user          = '사용자：'
+        k_dest          = '백업 위치：'
+        k_free          = '여유 {0} GB'
+        k_folders       = '복사할 항목：'
+        k_start         = '백업 시작'
+        k_bookmarks     = '브라우저 즐겨찾기（Edge・Chrome）'
+        k_onedrive      = 'OneDrive 폴더（클라우드에만 있는 파일은 복사할 수 없습니다）'
+        k_no_dest       = '백업 위치로 쓸 드라이브를 찾을 수 없습니다. USB의 데이터용 파티션이나 외장 디스크를 연결하세요.'
+        k_same          = '백업 위치가 복구할 Windows와 같은 드라이브입니다. 다른 드라이브를 선택하세요.'
+        fw_uefi         = 'UEFI'
+        fw_bios         = 'BIOS（레거시）'
+    }
+}
+
+function L([string]$Key) {
+    $t = $script:Str[$script:Lang][$Key]
+    if ($null -eq $t) { $t = $script:Str['ja'][$Key] }
+    if ($null -eq $t) { return $Key }
+    return ([string]$t).Replace('`n', "`n")
+}
+
+# 作業の名前（ログ・PC管理への記録用。こちらは日本語で固定）
+$script:ActNames = @{
+    auto = 'おまかせ修復'; revert = '途中の更新の取り消し'; removepkg = '更新プログラムの削除'; boot = '起動の仕組みの再作成'
+    chkdsk = 'ディスクのエラーチェック'; repair = 'システムファイルの修復'; safe = 'セーフモードの切り替え'
+    backup = 'データの退避'; logs = 'ログの保存'; unlock = 'BitLocker の解除'
+}
+
+# -----------------------------------------------------
+# USB のパーティション（データ用・起動用）とログの置き場所
+# -----------------------------------------------------
+function Find-TaggedDrive([string]$Tag) {
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if (-not $d.IsReady) { continue }
+            if (Test-Path -LiteralPath (Join-Path $d.RootDirectory.FullName $Tag)) { return $d.Name.Substring(0, 2) }
+        } catch {}
+    }
+    return $null
+}
+$script:DataDrive = Find-TaggedDrive 'PCRecoveryData.tag'
+$script:BootDrive = Find-TaggedDrive 'PCRecoveryBoot.tag'
+$script:SessionStamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+$logRoot = if ($script:DataDrive) { Join-Path $script:DataDrive 'PCRecoveryLogs' } else { 'X:\PCRecoveryLogs' }
+$script:SessionDir = Join-Path $logRoot $script:SessionStamp
+try { New-Item -ItemType Directory -Path $script:SessionDir -Force | Out-Null } catch {}
+$script:ActionLogFile = Join-Path $script:SessionDir 'actions.log'
+$script:Actions = New-Object System.Collections.ArrayList   # PC管理へ送る短い記録（日本語）
+$script:Busy = $false
+
+# -----------------------------------------------------
+# 画面へのログ
+# -----------------------------------------------------
+$script:LogBox = $null
+$script:ProgressLabel = $null
+function Write-Act {
+    param([string]$Text, [string]$Level = 'Info')
+    $line = '[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $Text
+    try { Add-Content -LiteralPath $script:ActionLogFile -Value $line -Encoding UTF8 } catch {}
+    if ($script:LogBox) {
+        $color = switch ($Level) {
+            'OK'    { [System.Drawing.Color]::ForestGreen }
+            'Warn'  { [System.Drawing.Color]::DarkOrange }
+            'Error' { [System.Drawing.Color]::Firebrick }
+            'Cmd'   { [System.Drawing.Color]::SteelBlue }
+            'Out'   { [System.Drawing.Color]::DimGray }
+            default { [System.Drawing.Color]::Black }
+        }
+        $script:LogBox.SelectionStart = $script:LogBox.TextLength
+        $script:LogBox.SelectionLength = 0
+        $script:LogBox.SelectionColor = $color
+        $script:LogBox.AppendText($line + "`n")
+        $script:LogBox.ScrollToCaret()
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+}
+function Set-ProgressText([string]$Text) {
+    if ($script:ProgressLabel) { $script:ProgressLabel.Text = $Text; [System.Windows.Forms.Application]::DoEvents() }
+}
+function Add-ActionRecord([string]$Key, [string]$Result) {
+    [void]$script:Actions.Add(('{0}：{1}' -f $script:ActNames[$Key], $Result))
+}
+
+function Show-Msg([string]$Text, [string]$TitleKey = 'done_title', [string]$Icon = 'Information', [string]$Buttons = 'OK') {
+    return [System.Windows.Forms.MessageBox]::Show($script:MainForm, $Text, (L $TitleKey), $Buttons, $Icon)
+}
+function Confirm-Yes([string]$Text) {
+    return ((Show-Msg $Text 'confirm_title' 'Question' 'YesNo') -eq [System.Windows.Forms.DialogResult]::Yes)
+}
+
+# -----------------------------------------------------
+# 外部コマンドを動かし、出力を画面に流す（画面は固まらないように少しずつ読む）
+# -----------------------------------------------------
+$script:OemEnc = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
+function Invoke-Tool {
+    param(
+        [string]$File,
+        [string]$Arguments,
+        [System.Text.Encoding]$Encoding = $script:OemEnc,
+        [string]$LogArguments = $null    # 回復キーなど、ログに残さない引数のときに代わりの文字を渡す
+    )
+    $shown = if ($null -ne $LogArguments) { $LogArguments } else { $Arguments }
+    Write-Act ('> {0} {1}' -f $File, $shown) 'Cmd'
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $File
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = $Encoding
+    $psi.StandardErrorEncoding = $Encoding
+    try { $p = [System.Diagnostics.Process]::Start($psi) } catch {
+        Write-Act ('起動できませんでした：' + $_.Exception.Message) 'Error'
+        return -1
+    }
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $task = $p.StandardOutput.ReadLineAsync()
+    $lastProgress = ''
+    while ($true) {
+        if ($task.IsCompleted) {
+            $line = $task.Result
+            if ($null -eq $line) { break }
+            $line = $line.Replace([string][char]0, '').TrimEnd()
+            if ($line.Trim()) {
+                # 「45.3%」のような進み具合の行は、ログに流さず下の1行だけ書き換える
+                if ($line.Length -lt 140 -and $line -match '\d+(\.\d+)?\s*%') {
+                    $t = $line.Trim()
+                    if ($t -ne $lastProgress) { Set-ProgressText ((L 's_progress') -f $t); $lastProgress = $t }
+                } else {
+                    Write-Act ('  ' + $line.Trim()) 'Out'
+                }
+            }
+            $task = $p.StandardOutput.ReadLineAsync()
+        } else {
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 40
+        }
+    }
+    $p.WaitForExit()
+    try {
+        $err = ([string]$errTask.Result).Replace([string][char]0, '').Trim()
+        if ($err) { foreach ($l in ($err -split "`r?`n")) { if ($l.Trim()) { Write-Act ('  ' + $l.Trim()) 'Warn' } } }
+    } catch {}
+    Set-ProgressText ''
+    $code = $p.ExitCode
+    Write-Act ((L 's_code') -f $code) $(if ($code -eq 0) { 'OK' } else { 'Warn' })
+    return $code
+}
+
+# -----------------------------------------------------
+# 直す Windows を探す（WinPE ではドライブ文字がずれるので、中身で見分ける）
+# -----------------------------------------------------
+function Get-RegValueFromHive([string]$Hive, [string]$SubKey, [string]$Name) {
+    try {
+        $out = & reg.exe query ("{0}\{1}" -f $Hive, $SubKey) /v $Name 2>$null
+        foreach ($l in $out) {
+            if ($l -match ('^\s*' + [regex]::Escape($Name) + '\s+(REG_\w+)\s+(.*)$')) {
+                $type = $Matches[1]; $val = $Matches[2].Trim()
+                if ($type -eq 'REG_DWORD' -and $val -match '^0x([0-9a-fA-F]+)$') { return [string][Convert]::ToInt64($Matches[1], 16) }
+                return $val
+            }
+        }
+    } catch {}
+    return $null
+}
+
+function Get-OfflineWindowsInfo([string]$Letter) {
+    $info = @{ Letter = $Letter; Product = 'Windows'; Build = ''; BuildNum = 0; Name = ''; Locked = $false; SizeGB = 0 }
+    try {
+        $di = New-Object System.IO.DriveInfo($Letter)
+        $info.SizeGB = [Math]::Round($di.TotalSize / 1GB)
+    } catch {}
+    $hs = 'HKLM\PCR_SOFT'
+    $hy = 'HKLM\PCR_SYS'
+    try {
+        & reg.exe load $hs (Join-Path $Letter 'Windows\System32\config\SOFTWARE') 2>$null | Out-Null
+        $cv = 'Microsoft\Windows NT\CurrentVersion'
+        $pn = Get-RegValueFromHive $hs $cv 'ProductName'
+        $dv = Get-RegValueFromHive $hs $cv 'DisplayVersion'
+        $cb = Get-RegValueFromHive $hs $cv 'CurrentBuild'
+        $ubr = Get-RegValueFromHive $hs $cv 'UBR'
+        if ($cb) {
+            $info.BuildNum = [int]$cb
+            $info.Build = $(if ($ubr) { "$cb.$ubr" } else { $cb })
+        }
+        if ($pn) {
+            # Windows 11 でもレジストリには「Windows 10」と書かれているので直す
+            if ($info.BuildNum -ge 22000) { $pn = $pn -replace 'Windows 10', 'Windows 11' }
+            $info.Product = $pn + $(if ($dv) { " $dv" } else { '' })
+        }
+    } catch {} finally { & reg.exe unload $hs 2>$null | Out-Null }
+    try {
+        & reg.exe load $hy (Join-Path $Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
+        $cur = Get-RegValueFromHive $hy 'Select' 'Current'
+        $cs = if ($cur) { 'ControlSet{0:D3}' -f [int]$cur } else { 'ControlSet001' }
+        $nm = Get-RegValueFromHive $hy "$cs\Control\ComputerName\ComputerName" 'ComputerName'
+        if ($nm) { $info.Name = $nm }
+    } catch {} finally { & reg.exe unload $hy 2>$null | Out-Null }
+    return $info
+}
+
+function Get-LockedVolumes {
+    $list = @()
+    try {
+        $vols = Get-CimInstance -Namespace 'root/cimv2/Security/MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -ErrorAction Stop
+        foreach ($v in $vols) {
+            if (-not $v.DriveLetter) { continue }
+            try {
+                $r = Invoke-CimMethod -InputObject $v -MethodName GetLockStatus -ErrorAction Stop
+                if ([int]$r.LockStatus -eq 1) { $list += [string]$v.DriveLetter }
+            } catch {}
+        }
+    } catch {}
+    return $list
+}
+
+$script:Targets = @()
+$script:LastTarget = $null   # 最後に作業した Windows（作業の記録はここに残す）
+function Find-Targets {
+    $found = @()
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        $letter = $d.Name.Substring(0, 2)
+        if ($letter -eq 'X:') { continue }
+        try {
+            if (-not $d.IsReady) { continue }
+            if (Test-Path -LiteralPath (Join-Path $letter 'Windows\System32\config\SYSTEM')) { $found += (Get-OfflineWindowsInfo $letter) }
+        } catch {}
+    }
+    foreach ($lk in (Get-LockedVolumes)) {
+        if (@($found | Where-Object { $_.Letter -eq $lk }).Count -eq 0) {
+            $found += @{ Letter = $lk; Product = ''; Build = ''; BuildNum = 0; Name = ''; Locked = $true; SizeGB = 0 }
+        }
+    }
+    $script:Targets = @($found)
+}
+
+function Format-Target($T) {
+    if ($T.Locked) { return ('{0}  {1}' -f $T.Letter, (L 'locked_suffix')) }
+    $s = '{0}  {1}' -f $T.Letter, $T.Product
+    if ($T.Build) { $s += " ($($T.Build))" }
+    if ($T.Name) { $s += "  [$($T.Name)]" }
+    if ($T.SizeGB) { $s += "  $($T.SizeGB) GB" }
+    return $s
+}
+
+function Get-SelectedTarget {
+    if (-not $script:CmbTarget -or $script:CmbTarget.SelectedIndex -lt 0 -or $script:CmbTarget.SelectedIndex -ge $script:Targets.Count) {
+        Show-Msg (L 'need_target') 'err_title' 'Warning' | Out-Null
+        return $null
+    }
+    $t = $script:Targets[$script:CmbTarget.SelectedIndex]
+    $script:LastTarget = $t
+    if ($t.Locked) { Show-Msg (L 'need_unlock') 'err_title' 'Warning' | Out-Null; return $null }
+    return $t
+}
+
+# DISM の作業場所（WinPE のメモリは小さいので、USB のデータ用か直す側のドライブに置く）
+function Get-ScratchDir($T) {
+    $base = if ($script:DataDrive) { Join-Path $script:DataDrive 'scratch' } else { Join-Path $T.Letter 'PCRecScratch' }
+    try { New-Item -ItemType Directory -Path $base -Force | Out-Null } catch {}
+    return $base
+}
+
+# -----------------------------------------------------
+# 起動用のパーティション（UEFI＝EFI システム、BIOS＝アクティブ）を探して、文字を割り当てる
+# -----------------------------------------------------
+function Get-FirmwareType {
+    try {
+        $v = (Get-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control' -Name PEFirmwareType -ErrorAction Stop).PEFirmwareType
+        if ([int]$v -eq 2) { return 'UEFI' }
+        return 'BIOS'
+    } catch { return 'UEFI' }
+}
+
+function Get-FreeLetter {
+    $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() })
+    foreach ($c in @('S', 'T', 'R', 'Q', 'P', 'O', 'N', 'M', 'L', 'K')) { if ($used -notcontains $c) { return $c } }
+    return $null
+}
+
+function Mount-SystemPartition($T) {
+    $fw = Get-FirmwareType
+    $winPart = $null
+    try { $winPart = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop } catch {}
+    $disks = @()
+    if ($winPart) { $disks += $winPart.DiskNumber }
+    try { $disks += @(Get-Disk -ErrorAction Stop | Where-Object { $disks -notcontains $_.Number } | ForEach-Object { $_.Number }) } catch {}
+    $sys = $null
+    foreach ($dn in $disks) {
+        $parts = @()
+        try { $parts = @(Get-Partition -DiskNumber $dn -ErrorAction Stop) } catch { continue }
+        if ($fw -eq 'UEFI') {
+            $sys = $parts | Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -or $_.MbrType -eq 239 } | Select-Object -First 1
+        } else {
+            $sys = $parts | Where-Object { $_.IsActive } | Select-Object -First 1
+        }
+        if ($sys) { break }
+    }
+    if (-not $sys -and $fw -eq 'BIOS' -and $winPart) { $sys = $winPart }   # システム予約が無い PC は Windows のパーティションそのもの
+    if (-not $sys) { return $null }
+    $letter = $null
+    $existing = @($sys.AccessPaths | Where-Object { $_ -match '^[A-Z]:\\$' })
+    if ($existing.Count) {
+        $letter = $existing[0].Substring(0, 2); $added = $false
+    } else {
+        $c = Get-FreeLetter
+        if (-not $c) { return $null }
+        try {
+            Add-PartitionAccessPath -DiskNumber $sys.DiskNumber -PartitionNumber $sys.PartitionNumber -AccessPath "$($c):\" -ErrorAction Stop
+            $letter = "$($c):"; $added = $true
+        } catch { return $null }
+    }
+    return @{ Firmware = $fw; Letter = $letter; Disk = $sys.DiskNumber; Part = $sys.PartitionNumber; Added = $added; Partition = $sys }
+}
+
+function Dismount-SystemPartition($S) {
+    if ($S -and $S.Added) {
+        try { Remove-PartitionAccessPath -DiskNumber $S.Disk -PartitionNumber $S.Part -AccessPath "$($S.Letter)\" -ErrorAction Stop } catch {}
+    }
+}
+
+function Get-BcdStorePath($S) {
+    if ($S.Firmware -eq 'UEFI') { return (Join-Path $S.Letter 'EFI\Microsoft\Boot\BCD') }
+    return (Join-Path $S.Letter 'Boot\BCD')
+}
+
+# =====================================================
+# 各作業
+# =====================================================
+
+# ----- 2. 途中で止まった更新を取り消す -----
+function Invoke-RevertPending($T) {
+    $img = $T.Letter + '\'
+    $scr = Get-ScratchDir $T
+    $code = Invoke-Tool 'dism.exe' ('/Image:{0} /ScratchDir:"{1}" /Cleanup-Image /RevertPendingActions' -f $img, $scr)
+    $pending = Join-Path $T.Letter 'Windows\WinSxS\pending.xml'
+    if (Test-Path -LiteralPath $pending) {
+        $bak = $pending + '.bak_' + (Get-Date -Format 'yyyyMMddHHmmss')
+        try { Rename-Item -LiteralPath $pending -NewName (Split-Path $bak -Leaf) -ErrorAction Stop; Write-Act ((L 's_pending_bak') -f $bak) 'Info' } catch {}
+    }
+    if ($code -eq 0) { Add-ActionRecord 'revert' '正常' }
+    else { Add-ActionRecord 'revert' ("失敗（コード $code）") }
+    return $code
+}
+
+# ----- 3. 最近の更新プログラムを外す -----
+function Show-PackagePicker($Pkgs) {
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'p_title'; $d.ClientSize = New-Object System.Drawing.Size(860, 500); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $hint = New-Object System.Windows.Forms.Label
+    $hint.Text = L 'p_hint'; $hint.SetBounds(12, 10, 836, 22)
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = 'Details'; $lv.CheckBoxes = $true; $lv.FullRowSelect = $true; $lv.GridLines = $true
+    $lv.SetBounds(12, 36, 836, 404)
+    [void]$lv.Columns.Add((L 'p_when'), 140); [void]$lv.Columns.Add((L 'p_type'), 110)
+    [void]$lv.Columns.Add((L 'p_name'), 470); [void]$lv.Columns.Add((L 'p_state'), 100)
+    foreach ($p in $Pkgs) {
+        $it = New-Object System.Windows.Forms.ListViewItem([string]$p.When)
+        [void]$it.SubItems.Add([string]$p.Type); [void]$it.SubItems.Add([string]$p.Name); [void]$it.SubItems.Add([string]$p.State)
+        $it.Tag = [string]$p.Name
+        [void]$lv.Items.Add($it)
+    }
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = L 'p_remove'; $ok.SetBounds(560, 452, 180, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button
+    $cn.Text = L 'cancel'; $cn.SetBounds(748, 452, 100, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($hint, $lv, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $sel = @()
+    if ($d.ShowDialog($script:MainForm) -eq [System.Windows.Forms.DialogResult]::OK) {
+        $sel = @($lv.CheckedItems | ForEach-Object { [string]$_.Tag })
+    }
+    $d.Dispose()
+    return $sel
+}
+
+function Invoke-RemoveUpdates($T) {
+    $img = $T.Letter + '\'
+    $scr = Get-ScratchDir $T
+    Write-Act (L 's_pkg_loading') 'Info'
+    [System.Windows.Forms.Application]::DoEvents()
+    $pkgs = @()
+    try {
+        $all = Get-WindowsPackage -Path $img -ScratchDirectory $scr -ErrorAction Stop
+        foreach ($p in $all) {
+            $rt = [string]$p.ReleaseType
+            if ($rt -notmatch 'Update|Hotfix|ServicePack|Security') { continue }
+            $st = [string]$p.PackageState
+            if ($st -notmatch 'Installed|InstallPending|Staged') { continue }
+            $when = ''; $sortKey = [datetime]::MinValue
+            try { if ($p.InstallTime) { $sortKey = [datetime]$p.InstallTime; $when = $sortKey.ToString('yyyy/MM/dd HH:mm') } } catch {}
+            $pkgs += [pscustomobject]@{ Name = [string]$p.PackageName; Type = $rt; State = $st; When = $when; Sort = $sortKey }
+        }
+    } catch {
+        Write-Act ('一覧を読めませんでした：' + $_.Exception.Message) 'Error'
+        Add-ActionRecord 'removepkg' '一覧を読めず'
+        return 1
+    }
+    $pkgs = @($pkgs | Sort-Object Sort -Descending | Select-Object -First 40)
+    if ($pkgs.Count -eq 0) { Write-Act (L 's_pkg_none') 'Warn'; Show-Msg (L 's_pkg_none') 'done_title' 'Information' | Out-Null; return 0 }
+    $sel = Show-PackagePicker $pkgs
+    if ($sel.Count -eq 0) { return 0 }
+    $worst = 0
+    foreach ($name in $sel) {
+        $code = Invoke-Tool 'dism.exe' ('/Image:{0} /ScratchDir:"{1}" /Remove-Package /PackageName:{2}' -f $img, $scr, $name)
+        $short = ($name -split '~')[0]
+        if ($code -eq 0) { Add-ActionRecord 'removepkg' ("$short 削除") }
+        else {
+            Add-ActionRecord 'removepkg' ("$short 失敗（コード $code）"); $worst = $code
+            if ($code -eq -2146498523 -or $code -eq 2148468773) { Write-Act (L 's_pkg_perm') 'Warn' }
+        }
+    }
+    return $worst
+}
+
+# ----- 4. 起動の仕組みを作り直す -----
+function Invoke-RebuildBoot($T, [switch]$NoAsk) {
+    $S = Mount-SystemPartition $T
+    if (-not $S) { Write-Act (L 's_sys_none') 'Error'; Add-ActionRecord 'boot' '起動用パーティションが見つからない'; return 1 }
+    try {
+        Write-Act ((L 's_fw') -f $(if ($S.Firmware -eq 'UEFI') { L 'fw_uefi' } else { L 'fw_bios' })) 'Info'
+        Write-Act ((L 's_sys_part') -f $S.Disk, $S.Part, $S.Letter) 'Info'
+        # 今の BCD を残してから作り直す
+        $bcd = Get-BcdStorePath $S
+        if (Test-Path -LiteralPath $bcd) {
+            $save = Join-Path $script:SessionDir ('BCD_backup_' + (Get-Date -Format 'HHmmss'))
+            try { & bcdedit.exe /export $save 2>$null | Out-Null } catch {}
+            try { Copy-Item -LiteralPath $bcd -Destination ($save + '_file') -Force -ErrorAction Stop } catch {}
+            try { (& bcdedit.exe /store $bcd /enum all 2>&1) | Out-File -FilePath ($save + '.txt') -Encoding UTF8 } catch {}
+            Write-Act ((L 's_bcd_saved') -f $save) 'Info'
+        }
+        $loc = ''
+        foreach ($c in @('ja-JP', 'ko-KR', 'en-US')) { if (Test-Path -LiteralPath (Join-Path $T.Letter "Windows\Boot\EFI\$c")) { $loc = " /l $($c.ToLower())"; break } }
+        $fwArg = if ($S.Firmware -eq 'UEFI') { 'UEFI' } else { 'BIOS' }
+        $code = Invoke-Tool 'bcdboot.exe' ('{0}\Windows /s {1} /f {2}{3}' -f $T.Letter, $S.Letter, $fwArg, $loc)
+        if ($code -ne 0 -and $S.Firmware -eq 'UEFI' -and -not $NoAsk) {
+            if (Confirm-Yes ((L 'c_esp_format') -f $code)) {
+                try {
+                    Write-Act ('> Format-Volume ' + $S.Letter + ' FAT32') 'Cmd'
+                    Format-Volume -DriveLetter $S.Letter.Substring(0, 1) -FileSystem FAT32 -NewFileSystemLabel 'SYSTEM' -Force -Confirm:$false -ErrorAction Stop | Out-Null
+                    $code = Invoke-Tool 'bcdboot.exe' ('{0}\Windows /s {1} /f UEFI{2}' -f $T.Letter, $S.Letter, $loc)
+                } catch { Write-Act ('フォーマットできませんでした：' + $_.Exception.Message) 'Error' }
+            }
+        }
+        if ($code -eq 0 -and $S.Firmware -eq 'BIOS') {
+            $bs = Join-Path $script:Here 'bin\bootsect.exe'
+            if (Test-Path -LiteralPath $bs) { [void](Invoke-Tool $bs ('/nt60 {0} /mbr /force' -f $S.Letter)) }
+        }
+        Add-ActionRecord 'boot' $(if ($code -eq 0) { '正常' } else { "失敗（コード $code）" })
+        return $code
+    } finally { Dismount-SystemPartition $S }
+}
+
+# ----- 5. ディスクのエラーチェック -----
+function Invoke-DiskCheck($T, [bool]$Thorough) {
+    $arg = if ($Thorough) { '/r /x' } else { '/f /x' }
+    $code = Invoke-Tool 'chkdsk.exe' ('{0} {1}' -f $T.Letter, $arg)
+    Write-Act (L 's_chk_codes') 'Info'
+    $res = switch ($code) { 0 { '問題なし' } 1 { '直した' } 2 { '片付けをした' } default { "直せなかった（コード $code）" } }
+    Add-ActionRecord 'chkdsk' ($res + $(if ($Thorough) { '（念入り）' } else { '' }))
+    if ($code -le 2) { return 0 }
+    return $code
+}
+
+# ----- 6. システムファイルの修復（DISM → SFC） -----
+function Get-RepairSource {
+    if (-not $script:DataDrive) { return $null }
+    foreach ($n in @('sources\install.wim', 'sources\install.esd')) {
+        $p = Join-Path $script:DataDrive $n
+        if (Test-Path -LiteralPath $p) {
+            $build = 0
+            try { $img = Get-WindowsImage -ImagePath $p -Index 1 -ErrorAction Stop; $build = [int]([version]$img.Version).Build } catch {}
+            return @{ Path = $p; Kind = $(if ($n -like '*.esd') { 'esd' } else { 'wim' }); Build = $build }
+        }
+    }
+    return $null
+}
+
+function Invoke-SystemFileRepair($T, [switch]$NoAsk) {
+    $src = Get-RepairSource
+    if (-not $NoAsk) {
+        if (-not $src) { if (-not (Confirm-Yes (L 'c6_nosrc'))) { return 0 } }
+        elseif ($src.Build -and $T.BuildNum -and $src.Build -ne $T.BuildNum) {
+            if (-not (Confirm-Yes ((L 'c6_mismatch') -f $src.Build, $T.BuildNum))) { return 0 }
+        }
+    }
+    $img = $T.Letter + '\'
+    $scr = Get-ScratchDir $T
+    $srcArg = ''
+    if ($src) {
+        Write-Act ((L 's_src') -f $src.Path, $src.Build) 'Info'
+        $srcArg = ' /Source:{0}:"{1}":1 /LimitAccess' -f $src.Kind, $src.Path
+    }
+    $c1 = Invoke-Tool 'dism.exe' ('/Image:{0} /ScratchDir:"{1}" /Cleanup-Image /RestoreHealth{2}' -f $img, $scr, $srcArg)
+    $c2 = Invoke-Tool 'sfc.exe' ('/scannow /offbootdir={0}\ /offwindir={0}\Windows' -f $T.Letter) -Encoding ([System.Text.Encoding]::Unicode)
+    Write-Act (L 's_sfc_codes') 'Info'
+    Add-ActionRecord 'repair' ('DISM ' + $(if ($c1 -eq 0) { '正常' } else { "失敗（コード $c1）" }) + '・SFC ' + $(if ($c2 -eq 0) { '終了' } else { "コード $c2" }))
+    if ($c1 -ne 0) { return $c1 }
+    return $c2
+}
+
+# ----- 7. セーフモードの切り替え -----
+function Invoke-SafeModeToggle($T) {
+    $S = Mount-SystemPartition $T
+    if (-not $S) { Write-Act (L 's_sys_none') 'Error'; return 1 }
+    try {
+        $bcd = Get-BcdStorePath $S
+        $cur = (& bcdedit.exe /store $bcd /enum '{default}' 2>&1) -join "`n"
+        $on = $cur -match '(?im)^\s*safeboot\s+'
+        if ($on) {
+            if (-not (Confirm-Yes (L 'c7_off'))) { return 0 }
+            $code = Invoke-Tool 'bcdedit.exe' ('/store "{0}" /deletevalue {{default}} safeboot' -f $bcd)
+            if ($code -eq 0) { Write-Act (L 's_safe_off') 'OK'; Add-ActionRecord 'safe' '通常の起動に戻した' }
+        } else {
+            if (-not (Confirm-Yes (L 'c7_on'))) { return 0 }
+            $code = Invoke-Tool 'bcdedit.exe' ('/store "{0}" /set {{default}} safeboot network' -f $bcd)
+            if ($code -eq 0) { Write-Act (L 's_safe_on') 'OK'; Add-ActionRecord 'safe' 'セーフモードにした' }
+        }
+        return $code
+    } finally { Dismount-SystemPartition $S }
+}
+
+# ----- 8. データを退避する -----
+function Get-BackupDestinations([string]$Exclude) {
+    $list = @()
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if (-not $d.IsReady) { continue }
+            $l = $d.Name.Substring(0, 2)
+            if ($l -eq 'X:' -or $l -eq $Exclude -or $l -eq $script:BootDrive) { continue }
+            if ($d.DriveType -ne 'Fixed' -and $d.DriveType -ne 'Removable') { continue }
+            $list += @{ Letter = $l; FreeGB = [Math]::Round($d.AvailableFreeSpace / 1GB, 1); Label = $d.VolumeLabel }
+        } catch {}
+    }
+    # USB のデータ用パーティションを先頭に
+    return @($list | Sort-Object @{ Expression = { if ($_.Letter -eq $script:DataDrive) { 0 } else { 1 } } }, @{ Expression = { $_.Letter } })
+}
+
+function Invoke-Backup($T) {
+    $users = @()
+    try {
+        $users = @(Get-ChildItem -LiteralPath (Join-Path $T.Letter 'Users') -Directory -Force -ErrorAction Stop |
+            Where-Object { $_.Name -notin @('Public', 'Default', 'Default User', 'All Users', 'defaultuser0', 'WDAGUtilityAccount') -and -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } |
+            ForEach-Object { $_.Name })
+    } catch {}
+    $dests = Get-BackupDestinations $T.Letter
+    if ($dests.Count -eq 0) { Show-Msg (L 'k_no_dest') 'err_title' 'Warning' | Out-Null; return 1 }
+
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'k_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 430); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.FormBorderStyle = 'FixedDialog'
+    $l1 = New-Object System.Windows.Forms.Label; $l1.Text = L 'k_user'; $l1.SetBounds(16, 18, 120, 24)
+    $cu = New-Object System.Windows.Forms.ComboBox; $cu.DropDownStyle = 'DropDownList'; $cu.SetBounds(140, 14, 400, 26)
+    foreach ($u in $users) { [void]$cu.Items.Add($u) }
+    if ($cu.Items.Count) { $cu.SelectedIndex = 0 }
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'k_dest'; $l2.SetBounds(16, 56, 120, 24)
+    $cd = New-Object System.Windows.Forms.ComboBox; $cd.DropDownStyle = 'DropDownList'; $cd.SetBounds(140, 52, 400, 26)
+    foreach ($x in $dests) { [void]$cd.Items.Add(('{0}  {1}  （{2}）' -f $x.Letter, $x.Label, ((L 'k_free') -f $x.FreeGB))) }
+    $cd.SelectedIndex = 0
+    $l3 = New-Object System.Windows.Forms.Label; $l3.Text = L 'k_folders'; $l3.SetBounds(16, 96, 300, 24)
+    $folders = @('Desktop', 'Documents', 'Pictures', 'Downloads', 'Videos', 'Music', 'Favorites', 'Contacts')
+    $checks = @{}
+    $y = 122
+    $i = 0
+    foreach ($fo in $folders) {
+        $cb = New-Object System.Windows.Forms.CheckBox
+        $cb.Text = $fo; $cb.Checked = ($fo -notin @('Videos', 'Music'))
+        $cb.SetBounds((30 + ($i % 2) * 250), $y, 240, 24)
+        $d.Controls.Add($cb); $checks[$fo] = $cb
+        if ($i % 2 -eq 1) { $y += 28 }
+        $i++
+    }
+    $y += 6
+    $cbBm = New-Object System.Windows.Forms.CheckBox; $cbBm.Text = L 'k_bookmarks'; $cbBm.Checked = $true; $cbBm.SetBounds(30, $y, 500, 24); $y += 28
+    $cbOd = New-Object System.Windows.Forms.CheckBox; $cbOd.Text = L 'k_onedrive'; $cbOd.Checked = $false; $cbOd.SetBounds(30, $y, 500, 24)
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'k_start'; $ok.SetBounds(300, 380, 140, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 380, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($l1, $cu, $l2, $cd, $l3, $cbBm, $cbOd, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $res = $d.ShowDialog($script:MainForm)
+    $user = [string]$cu.SelectedItem
+    $dest = $dests[$cd.SelectedIndex]
+    $selFolders = @($folders | Where-Object { $checks[$_].Checked })
+    $wantBm = $cbBm.Checked; $wantOd = $cbOd.Checked
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $user) { return 0 }
+    if ($dest.Letter -eq $T.Letter) { Show-Msg (L 'k_same') 'err_title' 'Warning' | Out-Null; return 1 }
+
+    $pcName = if ($T.Name) { $T.Name } else { 'PC' }
+    $root = Join-Path $dest.Letter ('Backup\{0}_{1}\{2}' -f $pcName, (Get-Date -Format 'yyyyMMdd_HHmm'), $user)
+    $src = Join-Path $T.Letter ('Users\' + $user)
+    $rlog = Join-Path $script:SessionDir ('robocopy_' + $user + '.log')
+    $worst = 0
+    $items = @()
+    foreach ($fo in $selFolders) { $items += @{ S = (Join-Path $src $fo); D = (Join-Path $root $fo) } }
+    if ($wantOd) {
+        foreach ($od in @(Get-ChildItem -LiteralPath $src -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'OneDrive*' })) {
+            $items += @{ S = $od.FullName; D = (Join-Path $root $od.Name) }
+        }
+    }
+    foreach ($it in $items) {
+        if (-not (Test-Path -LiteralPath $it.S)) { continue }
+        $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" /E /XJ /R:1 /W:1 /MT:8 /NP /NFL /NDL /COPY:DAT /DCOPY:T /TEE /LOG+:"{2}"' -f $it.S, $it.D, $rlog)
+        if ($code -ge 8 -and $code -gt $worst) { $worst = $code }
+    }
+    if ($wantBm) {
+        $bmDir = Join-Path $root 'Bookmarks'
+        $bms = @(
+            @{ N = 'Edge'; P = 'AppData\Local\Microsoft\Edge\User Data' },
+            @{ N = 'Chrome'; P = 'AppData\Local\Google\Chrome\User Data' }
+        )
+        foreach ($b in $bms) {
+            $ud = Join-Path $src $b.P
+            if (-not (Test-Path -LiteralPath $ud)) { continue }
+            foreach ($prof in @(Get-ChildItem -LiteralPath $ud -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+                $f = Join-Path $prof.FullName 'Bookmarks'
+                if (Test-Path -LiteralPath $f) {
+                    $to = Join-Path $bmDir ('{0}_{1}' -f $b.N, ($prof.Name -replace '\s', ''))
+                    try { New-Item -ItemType Directory -Path $to -Force | Out-Null; Copy-Item -LiteralPath $f -Destination $to -Force -ErrorAction Stop } catch {}
+                }
+            }
+        }
+    }
+    if ($worst -ge 8) {
+        Write-Act ((L 's_backup_ng') -f $worst) 'Warn'
+        Add-ActionRecord 'backup' ("$user → $($dest.Letter) 一部失敗（robocopy $worst）")
+    } else {
+        Write-Act ((L 's_backup_ok') -f $root) 'OK'
+        Add-ActionRecord 'backup' ("$user → $root")
+    }
+    return $(if ($worst -ge 8) { $worst } else { 0 })
+}
+
+# ----- 9. ログを保存する -----
+function Invoke-CollectLogs($T) {
+    $pcName = if ($T.Name) { $T.Name } else { 'PC' }
+    $dst = Join-Path $script:SessionDir ('logs_' + $pcName)
+    try { New-Item -ItemType Directory -Path $dst -Force | Out-Null } catch {}
+    $W = $T.Letter
+    $files = @(
+        'Windows\Logs\CBS\CBS.log', 'Windows\Logs\DISM\dism.log', 'Windows\System32\LogFiles\Srt\SrtTrail.txt',
+        'Windows\Panther\setupact.log', 'Windows\Panther\setuperr.log', 'Windows\INF\setupapi.dev.log',
+        'Windows\SoftwareDistribution\ReportingEvents.log', '$WINDOWS.~BT\Sources\Panther\setupact.log',
+        '$WINDOWS.~BT\Sources\Panther\setuperr.log', 'Windows\System32\winevt\Logs\System.evtx',
+        'Windows\System32\winevt\Logs\Setup.evtx', 'Windows\System32\winevt\Logs\Application.evtx',
+        'Windows\System32\winevt\Logs\Microsoft-Windows-WindowsUpdateClient%4Operational.evtx'
+    )
+    foreach ($f in $files) {
+        $p = Join-Path $W $f
+        if (Test-Path -LiteralPath $p) {
+            $name = ($f -replace '[\\$~%]', '_')
+            try { Copy-Item -LiteralPath $p -Destination (Join-Path $dst $name) -Force -ErrorAction Stop } catch { Write-Act ('コピーできませんでした：' + $f) 'Warn' }
+        }
+    }
+    # 古い CBS ログ・ミニダンプは新しいものから少しだけ
+    foreach ($g in @(@{ D = 'Windows\Logs\CBS'; F = 'CbsPersist_*.log'; N = 3 }, @{ D = 'Windows\Minidump'; F = '*.dmp'; N = 5 })) {
+        try {
+            Get-ChildItem -LiteralPath (Join-Path $W $g.D) -Filter $g.F -File -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First $g.N |
+                ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $dst $_.Name) -Force -ErrorAction SilentlyContinue }
+        } catch {}
+    }
+    # ディスク・パーティション・起動の構成
+    try {
+        $sb = New-Object System.Text.StringBuilder
+        [void]$sb.AppendLine('===== Disk ====='); [void]$sb.AppendLine((Get-Disk | Format-Table -AutoSize Number, FriendlyName, PartitionStyle, OperationalStatus, HealthStatus, @{ N = 'GB'; E = { [Math]::Round($_.Size / 1GB) } } | Out-String -Width 200))
+        [void]$sb.AppendLine('===== Partition ====='); [void]$sb.AppendLine((Get-Partition | Format-Table -AutoSize DiskNumber, PartitionNumber, DriveLetter, Type, GptType, IsActive, @{ N = 'GB'; E = { [Math]::Round($_.Size / 1GB, 1) } } | Out-String -Width 250))
+        [void]$sb.AppendLine('===== Volume ====='); [void]$sb.AppendLine((Get-Volume | Format-Table -AutoSize DriveLetter, FileSystemLabel, FileSystem, HealthStatus, @{ N = 'FreeGB'; E = { [Math]::Round($_.SizeRemaining / 1GB, 1) } } | Out-String -Width 200))
+        [System.IO.File]::WriteAllText((Join-Path $dst 'disk_layout.txt'), $sb.ToString(), (New-Object System.Text.UTF8Encoding($true)))
+    } catch {}
+    $S = Mount-SystemPartition $T
+    if ($S) {
+        try { (& bcdedit.exe /store (Get-BcdStorePath $S) /enum all 2>&1) | Out-File -FilePath (Join-Path $dst 'bcd.txt') -Encoding UTF8 } catch {}
+        Dismount-SystemPartition $S
+    }
+    Write-Act ((L 's_logs_ok') -f $dst) 'OK'
+    Add-ActionRecord 'logs' $dst
+    return 0
+}
+
+# ----- 10. 純正の回復環境で再起動 -----
+function Invoke-BootWinRE {
+    if (-not $script:BootDrive) { Show-Msg (L 's_winre_none') 'err_title' 'Warning' | Out-Null; return }
+    $idFile = Join-Path $script:BootDrive 'PCRecoveryWinRE.txt'
+    if (-not (Test-Path -LiteralPath $idFile)) { Show-Msg (L 's_winre_none') 'err_title' 'Warning' | Out-Null; return }
+    if (-not (Confirm-Yes (L 'c10'))) { return }
+    $ids = @{}
+    foreach ($l in [System.IO.File]::ReadAllLines($idFile)) { if ($l -match '^(\w+)=(\{[0-9a-fA-F-]+\})') { $ids[$Matches[1]] = $Matches[2] } }
+    $fw = Get-FirmwareType
+    $store = if ($fw -eq 'UEFI') { Join-Path $script:BootDrive 'EFI\Microsoft\Boot\BCD' } else { Join-Path $script:BootDrive 'Boot\BCD' }
+    $id = if ($fw -eq 'UEFI') { $ids['UEFI'] } else { $ids['BIOS'] }
+    if (-not $id) { Show-Msg (L 's_winre_none') 'err_title' 'Warning' | Out-Null; return }
+    $code = Invoke-Tool 'bcdedit.exe' ('/store "{0}" /bootsequence {1}' -f $store, $id)
+    if ($code -eq 0) { Complete-Session; & wpeutil.exe reboot }
+}
+
+# ----- BitLocker の解除 -----
+function Invoke-Unlock {
+    $locked = @(Get-LockedVolumes)
+    if ($locked.Count -eq 0) { Find-Targets; Update-TargetList; return }
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'u_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 260); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $l1 = New-Object System.Windows.Forms.Label; $l1.Text = L 'u_drive'; $l1.SetBounds(16, 18, 120, 24)
+    $cv = New-Object System.Windows.Forms.ComboBox; $cv.DropDownStyle = 'DropDownList'; $cv.SetBounds(140, 14, 120, 26)
+    foreach ($v in $locked) { [void]$cv.Items.Add($v) }
+    $cv.SelectedIndex = 0
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'u_keyid'; $l2.SetBounds(16, 54, 530, 40)
+    $tid = New-Object System.Windows.Forms.TextBox; $tid.ReadOnly = $true; $tid.SetBounds(16, 96, 528, 26)
+    $l3 = New-Object System.Windows.Forms.Label; $l3.Text = L 'u_key'; $l3.SetBounds(16, 134, 530, 24)
+    $tk = New-Object System.Windows.Forms.TextBox; $tk.SetBounds(16, 160, 528, 26); $tk.Font = New-Object System.Drawing.Font('Consolas', 11)
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'ok'; $ok.SetBounds(336, 208, 100, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(444, 208, 100, 36); $cn.DialogResult = 'Cancel'
+    $showId = {
+        $tid.Text = ''
+        try {
+            $out = & manage-bde.exe -protectors -get $cv.SelectedItem -Type RecoveryPassword 2>&1
+            $ids = @($out | ForEach-Object { if ($_ -match '(\{[0-9A-Fa-f-]{36}\})') { $Matches[1] } } | Select-Object -Unique)
+            $tid.Text = ($ids -join '  ')
+        } catch {}
+    }
+    $cv.Add_SelectedIndexChanged($showId)
+    $d.Controls.AddRange(@($l1, $cv, $l2, $tid, $l3, $tk, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $d.Add_Shown($showId)
+    $res = $d.ShowDialog($script:MainForm)
+    $drive = [string]$cv.SelectedItem
+    $key = ($tk.Text -replace '[^\d-]', '').Trim()
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $key) { return }
+    $code = Invoke-Tool 'manage-bde.exe' ('-unlock {0} -RecoveryPassword {1}' -f $drive, $key) -LogArguments ('-unlock {0} -RecoveryPassword ******' -f $drive)
+    if ($code -eq 0) { Write-Act ((L 's_unlock_ok') -f $drive) 'OK'; Add-ActionRecord 'unlock' "$drive 解除" }
+    else { Write-Act ((L 's_unlock_ng') -f $drive) 'Error' }
+    Find-Targets; Update-TargetList
+}
+
+# -----------------------------------------------------
+# 作業の記録を、直した PC に残す（次に PCInfoTool が動くと PC管理へ送る）
+# -----------------------------------------------------
+$script:SessionCompleted = $false
+function Complete-Session {
+    if ($script:SessionCompleted) { return }
+    $script:SessionCompleted = $true
+    if ($script:Actions.Count -eq 0) { return }
+    $marks = @()
+    if ($script:LastTarget -and -not $script:LastTarget.Locked) { $marks = @($script:LastTarget) }
+    foreach ($t in $marks) {
+        try {
+            $dir = Join-Path $t.Letter 'ProgramData\PCInfoTool'
+            $ldir = Join-Path $dir 'Logs'
+            New-Item -ItemType Directory -Path $ldir -Force | Out-Null
+            $summary = '回復USB（{0}）：{1}' -f (Get-Date -Format 'yyyy/MM/dd HH:mm'), ($script:Actions -join '、')
+            [System.IO.File]::WriteAllText((Join-Path $dir 'recovery_last.txt'), $summary, (New-Object System.Text.UTF8Encoding($true)))
+            if (Test-Path -LiteralPath $script:ActionLogFile) {
+                Copy-Item -LiteralPath $script:ActionLogFile -Destination (Join-Path $ldir ('recovery_{0}.log' -f $script:SessionStamp)) -Force -ErrorAction SilentlyContinue
+            }
+            Write-Act (L 's_marker') 'Info'
+        } catch {}
+    }
+    # DISM の作業場所を片付ける
+    foreach ($t in $script:Targets) { try { $p = Join-Path $t.Letter 'PCRecScratch'; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } } catch {} }
+}
+
+# =====================================================
+# 画面
+# =====================================================
+function Get-UiFontName {
+    $names = @()
+    try { $names = @((New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }) } catch {}
+    $prefer = if ($script:Lang -eq 'ko') { @('Malgun Gothic', 'Gulim', 'Meiryo UI', 'Yu Gothic UI', 'Segoe UI') } else { @('Yu Gothic UI', 'Meiryo UI', 'MS UI Gothic', 'Meiryo', 'Segoe UI') }
+    foreach ($p in $prefer) { if ($names -contains $p) { return $p } }
+    return 'Segoe UI'
+}
+
+$script:MainForm = $null
+$script:CmbTarget = $null
+$script:ActionButtons = @()
+
+function Update-TargetList {
+    if (-not $script:CmbTarget) { return }
+    $script:CmbTarget.Items.Clear()
+    foreach ($t in $script:Targets) { [void]$script:CmbTarget.Items.Add((Format-Target $t)) }
+    if ($script:Targets.Count) {
+        $first = 0
+        for ($i = 0; $i -lt $script:Targets.Count; $i++) { if (-not $script:Targets[$i].Locked) { $first = $i; break } }
+        $script:CmbTarget.SelectedIndex = $first
+        foreach ($t in $script:Targets) {
+            if ($t.Locked) { Write-Act ((L 'found_locked') -f $t.Letter) 'Warn' } else { Write-Act ((L 'found_win') -f (Format-Target $t)) 'OK' }
+        }
+    } else {
+        [void]$script:CmbTarget.Items.Add((L 'no_windows'))
+        $script:CmbTarget.SelectedIndex = 0
+        Write-Act (L 'found_none') 'Warn'
+    }
+    $script:BtnUnlock.Visible = (@($script:Targets | Where-Object { $_.Locked }).Count -gt 0)
+}
+
+function Set-Busy([bool]$On) {
+    $script:Busy = $On
+    foreach ($b in $script:ActionButtons) { $b.Enabled = -not $On }
+    $script:CmbTarget.Enabled = -not $On
+    $script:BtnRescan.Enabled = -not $On
+    $script:BtnUnlock.Enabled = -not $On
+    $script:CmbLang.Enabled = -not $On
+    $script:MainForm.Cursor = $(if ($On) { [System.Windows.Forms.Cursors]::WaitCursor } else { [System.Windows.Forms.Cursors]::Default })
+}
+
+# ボタンから作業を動かす共通の入口（確認 → 実行 → 結果）
+function Start-Action([string]$Key, [scriptblock]$Body) {
+    if ($script:Busy) { Show-Msg (L 'busy') 'err_title' 'Warning' | Out-Null; return }
+    Set-Busy $true
+    try {
+        Write-Act ((L 's_start') -f $script:ActNames[$Key]) 'Info'
+        $code = & $Body
+        if ($null -eq $code) { $code = 0 }
+        $code = @($code)[-1]
+        if ([int]$code -eq 0) { Write-Act ((L 's_end_ok') -f $script:ActNames[$Key]) 'OK' }
+        else { Write-Act ((L 's_end_ng') -f $script:ActNames[$Key], $code) 'Warn' }
+    } catch {
+        Write-Act ('エラー：' + $_.Exception.Message) 'Error'
+    } finally {
+        Set-Busy $false
+        Set-ProgressText ''
+    }
+}
+
+function New-MainForm {
+    $fontName = Get-UiFontName
+    $script:UiFont = New-Object System.Drawing.Font($fontName, 10)
+    $fontBold = New-Object System.Drawing.Font($fontName, 10, [System.Drawing.FontStyle]::Bold)
+
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = '{0}  v{1}' -f (L 'title'), $script:RecVersion
+    $f.ClientSize = New-Object System.Drawing.Size(1000, 700)
+    $f.StartPosition = 'CenterScreen'
+    $f.Font = $script:UiFont
+    $f.BackColor = [System.Drawing.Color]::White
+    $f.FormBorderStyle = 'FixedSingle'; $f.MaximizeBox = $false
+    $script:MainForm = $f
+
+    $hd = New-Object System.Windows.Forms.Label
+    $hd.Text = '  ' + (L 'title')
+    $hd.Font = New-Object System.Drawing.Font($fontName, 15, [System.Drawing.FontStyle]::Bold)
+    $hd.ForeColor = [System.Drawing.Color]::White
+    $hd.BackColor = [System.Drawing.Color]::FromArgb(33, 47, 61)
+    $hd.TextAlign = 'MiddleLeft'
+    $hd.SetBounds(0, 0, 1000, 54)
+    $f.Controls.Add($hd)
+
+    $script:CmbLang = New-Object System.Windows.Forms.ComboBox
+    $script:CmbLang.DropDownStyle = 'DropDownList'
+    [void]$script:CmbLang.Items.AddRange(@('日本語', '한국어'))
+    $script:CmbLang.SelectedIndex = $(if ($script:Lang -eq 'ko') { 1 } else { 0 })
+    $script:CmbLang.SetBounds(880, 14, 104, 26)
+    $f.Controls.Add($script:CmbLang); $script:CmbLang.BringToFront()
+
+    $lt = New-Object System.Windows.Forms.Label
+    $lt.Text = L 'target'; $lt.Font = $fontBold; $lt.SetBounds(14, 70, 150, 24)
+    $f.Controls.Add($lt)
+    $script:CmbTarget = New-Object System.Windows.Forms.ComboBox
+    $script:CmbTarget.DropDownStyle = 'DropDownList'
+    $script:CmbTarget.SetBounds(168, 66, 560, 28)
+    $f.Controls.Add($script:CmbTarget)
+    $script:BtnRescan = New-Object System.Windows.Forms.Button
+    $script:BtnRescan.Text = L 'rescan'; $script:BtnRescan.SetBounds(738, 64, 110, 32)
+    $f.Controls.Add($script:BtnRescan)
+    $script:BtnUnlock = New-Object System.Windows.Forms.Button
+    $script:BtnUnlock.Text = L 'unlock'; $script:BtnUnlock.SetBounds(856, 64, 130, 32)
+    $script:BtnUnlock.BackColor = [System.Drawing.Color]::FromArgb(255, 243, 224)
+    $f.Controls.Add($script:BtnUnlock)
+
+    $tip = New-Object System.Windows.Forms.ToolTip
+    $tip.AutoPopDelay = 15000
+    $script:ActionButtons = @()
+    for ($i = 1; $i -le 10; $i++) {
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = L "b$i"
+        $b.TextAlign = 'MiddleLeft'
+        $b.SetBounds(14, (108 + ($i - 1) * 50), 310, 44)
+        $b.Tag = $i
+        if ($i -eq 1) {
+            $b.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71); $b.ForeColor = [System.Drawing.Color]::White
+            $b.FlatStyle = 'Flat'; $b.Font = $fontBold
+        }
+        $tip.SetToolTip($b, (L "t$i"))
+        $f.Controls.Add($b)
+        $script:ActionButtons += $b
+    }
+
+    $script:LogBox = New-Object System.Windows.Forms.RichTextBox
+    $script:LogBox.ReadOnly = $true
+    $script:LogBox.BackColor = [System.Drawing.Color]::FromArgb(250, 250, 250)
+    $script:LogBox.SetBounds(338, 108, 648, 494)
+    $script:LogBox.Font = New-Object System.Drawing.Font($fontName, 9)
+    $f.Controls.Add($script:LogBox)
+
+    $script:ProgressLabel = New-Object System.Windows.Forms.Label
+    $script:ProgressLabel.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
+    $script:ProgressLabel.SetBounds(338, 608, 648, 22)
+    $f.Controls.Add($script:ProgressLabel)
+
+    $bCmd = New-Object System.Windows.Forms.Button
+    $bCmd.Text = L 'cmd'; $bCmd.SetBounds(14, 646, 180, 40)
+    $bCmd.Add_Click({ try { Start-Process -FilePath 'cmd.exe' -WorkingDirectory 'X:\' } catch {} })
+    $bReboot = New-Object System.Windows.Forms.Button
+    $bReboot.Text = L 'reboot'; $bReboot.SetBounds(756, 646, 110, 40)
+    $bReboot.Add_Click({ if ($script:Busy) { return }; Complete-Session; & wpeutil.exe reboot })
+    $bOff = New-Object System.Windows.Forms.Button
+    $bOff.Text = L 'shutdown'; $bOff.SetBounds(876, 646, 110, 40)
+    $bOff.Add_Click({ if ($script:Busy) { return }; Complete-Session; & wpeutil.exe shutdown })
+    $f.Controls.AddRange(@($bCmd, $bReboot, $bOff))
+
+    # ----- ボタンの動き -----
+    $script:BtnRescan.Add_Click({ $script:LogBox.Clear(); Find-Targets; Update-TargetList })
+    $script:BtnUnlock.Add_Click({ if (-not $script:Busy) { Set-Busy $true; try { Invoke-Unlock } finally { Set-Busy $false } } })
+    $script:CmbLang.Add_SelectedIndexChanged({
+        $new = $(if ($script:CmbLang.SelectedIndex -eq 1) { 'ko' } else { 'ja' })
+        if ($new -ne $script:Lang) { $script:Lang = $new; $script:MainForm.Tag = 'relang'; $script:MainForm.Close() }
+    })
+    foreach ($b in $script:ActionButtons) {
+        $b.Add_Click({
+            param($sender, $e)
+            $n = [int]$sender.Tag
+            if ($n -eq 10) { Invoke-BootWinRE; return }
+            $T = Get-SelectedTarget
+            if (-not $T) { return }
+            switch ($n) {
+                1 {
+                    if (-not (Confirm-Yes (L 'c1'))) { return }
+                    Start-Action 'auto' {
+                        $codes = @()
+                        $codes += @(Invoke-RevertPending $T)[-1]
+                        $codes += @(Invoke-RebuildBoot $T -NoAsk)[-1]
+                        $codes += @(Invoke-DiskCheck $T $false)[-1]
+                        $codes += @(Invoke-SystemFileRepair $T -NoAsk)[-1]
+                        $bad = @($codes | Where-Object { [int]$_ -ne 0 })
+                        if ($bad.Count) { $bad[0] } else { 0 }
+                    }
+                }
+                2 { if (Confirm-Yes (L 'c2')) { Start-Action 'revert' { Invoke-RevertPending $T } } }
+                3 { Start-Action 'removepkg' { Invoke-RemoveUpdates $T } }
+                4 { if (Confirm-Yes (L 'c4')) { Start-Action 'boot' { Invoke-RebuildBoot $T } } }
+                5 {
+                    $ans = Show-Msg (L 'c5') 'confirm_title' 'Question' 'YesNoCancel'
+                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { Start-Action 'chkdsk' { Invoke-DiskCheck $T $false } }
+                    elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) { Start-Action 'chkdsk' { Invoke-DiskCheck $T $true } }
+                }
+                6 { if (Confirm-Yes (L 'c6')) { Start-Action 'repair' { Invoke-SystemFileRepair $T } } }
+                7 { Start-Action 'safe' { Invoke-SafeModeToggle $T } }
+                8 { Start-Action 'backup' { Invoke-Backup $T } }
+                9 { Start-Action 'logs' { Invoke-CollectLogs $T } }
+            }
+        })
+    }
+    # 処理中は閉じない
+    $f.Add_FormClosing({
+        param($sender, $e)
+        if ($script:Busy) { $e.Cancel = $true; return }
+        if ($script:MainForm.Tag -ne 'relang') { Complete-Session }
+    })
+    $f.Add_Shown({
+        Write-Act ('{0} v{1}' -f (L 'title'), $script:RecVersion) 'Info'
+        if ($script:DataDrive) { Write-Act ((L 'data_part') -f $script:DataDrive) 'Info' } else { Write-Act (L 'data_none') 'Warn' }
+        Find-Targets
+        Update-TargetList
+        Write-Act (L 'ready') 'Info'
+    })
+    return $f
+}
+
+# =====================================================
+# 起動（言語を切り替えたら画面を作り直す）
+# =====================================================
+do {
+    $form = New-MainForm
+    [void]$form.ShowDialog()
+    $again = ($form.Tag -eq 'relang')
+    $form.Dispose()
+    $script:LogBox = $null; $script:ProgressLabel = $null
+} while ($again)

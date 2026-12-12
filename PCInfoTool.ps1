@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.25.0
+# v1.26.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -188,9 +188,11 @@ param(
 #     USB の確認画面で表示言語（日本語／한국어）を選べる。選んだ言語は C に入れたほうにも引き継ぎ、設定に保存する（-Lang ja|ko）
 #   【v1.25.0】最後のシステム修復（SFC・DISM）は既定でオフにした（前の既定のままのPCも一度だけオフにする）。
 #     オンにしたときだけ、進行状況に「13. システム修復」を出す。手動の修復ボタンは今までどおり使える
+#   【v1.26.0】回復USB（RecoveryUSB フォルダー。Windows が起動しない PC を WinPE で直すメニュー）で行った作業の記録
+#     （ProgramData\PCInfoTool\recovery_last.txt）を、次の起動で「前回メンテナンス」に付けて PC管理へ送る
 # =====================================================
 
-$script:AppVersion = "1.25.0"
+$script:AppVersion = "1.26.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -240,7 +242,7 @@ $script:UiKoCounter = @{ '件' = '건'; '台' = '대'; '個' = '개'; '回' = '�
 $script:UiKoPairs = @(
     @('PC情報取得が完了しました。デフラグ・システム修復は裏で続いています（終わるまで電源を切らないでください）。', 'PC 정보 수집이 완료되었습니다. 조각 모음・시스템 복구는 백그라운드에서 계속됩니다（끝날 때까지 전원을 끄지 마세요）.'),
     @('途中で止まったか、まだ動いています', '도중에 멈췄거나 아직 실행 중입니다'), @('（途中で止まった可能性）', '（도중에 멈췄을 가능성）'),
-    @('前回の裏の処理（', '지난 백그라운드 처리（'), @('裏の処理（', '백그라운드 처리（'),
+    @('前回の裏の処理（', '지난 백그라운드 처리（'), @('回復USB（', '복구 USB（'), @('裏の処理（', '백그라운드 처리（'),
     @('要確認（コード ', '확인 필요（코드 '), @('失敗（コード ', '실패（코드 '), @('問題なし', '문제 없음'), @('正常', '정상'), @('修復した', '복구함'),
     @('https で外に出られます', 'https로 외부에 접속할 수 있습니다'),
     @('は先に終わっています。終わるまで、電源を切らずにお待ちください。', '는 먼저 종료되었습니다. 끝날 때까지 전원을 끄지 말고 기다려 주세요.'),
@@ -3655,6 +3657,17 @@ function Get-BackgroundMaintResult {
     } catch { return "" }
 }
 
+# v1.26.0：回復USB（Windows が起動しないときの修復メニュー）で行った作業の記録。送ったら .sent に名前を変える
+function Get-RecoveryUsbResult {
+    $p = Join-Path $script:ConfigDir 'recovery_last.txt'
+    if (-not (Test-Path -LiteralPath $p)) { return "" }
+    try {
+        $t = ([System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)).Trim()
+        if ($t.Length -gt 300) { $t = $t.Substring(0, 300) + '…' }
+        return $t
+    } catch { return "" }
+}
+
 function Get-LastMaintenanceSummary {
     $markers = Get-LastRunMarkers
     $labels = [ordered]@{
@@ -4822,6 +4835,12 @@ function Invoke-PCInfoCollection {
         $lastMaintenanceInfo += ' ｜ 前回の' + $bgMaint
         & $Status ('前回の' + $bgMaint) $(if ($bgMaint -match '失敗|要確認|止まった') { 'Warn' } else { 'OK' })
     }
+    # v1.26.0：回復USB で直したあと初めての起動なら、その作業も送る
+    $recUsb = Get-RecoveryUsbResult
+    if ($recUsb) {
+        $lastMaintenanceInfo += ' ｜ ' + $recUsb
+        & $Status $recUsb 'Warn'
+    }
     & $Status (T "log_extra_ok") "OK"
 
     # ----- スタートアップアプリ（v1.6.0） -----
@@ -4892,6 +4911,9 @@ function Invoke-PCInfoCollection {
     $utf8Json = [System.Text.Encoding]::UTF8.GetBytes($json)
 
     $script:MainSent = [bool](Send-PayloadWithRetry -Config $Config -Body $utf8Json -Status $Status)
+    if ($script:MainSent -and $recUsb) {
+        try { Move-Item -LiteralPath (Join-Path $script:ConfigDir 'recovery_last.txt') -Destination (Join-Path $script:ConfigDir 'recovery_last.sent.txt') -Force } catch {}
+    }
 
     # ----- ここからがメンテナンス処理 -----
     $maintLogStart = $script:RunLog.Count

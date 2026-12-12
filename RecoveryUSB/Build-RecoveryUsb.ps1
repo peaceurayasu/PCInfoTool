@@ -1,0 +1,332 @@
+﻿# =====================================================
+# PC 回復 USB を作る（技術者の PC で、管理者として実行）
+# =====================================================
+# Windows ADK と WinPE アドオンで WinPE を作り、回復メニュー（WinPE\RecoveryMenu.ps1）を入れて
+# USB メモリに書き込む。Windows 11 の ISO を渡すと、次も一緒に入れる。
+#   ・install.wim（システムファイル修復の材料。データ用パーティションに置く）
+#   ・純正の回復環境 winre.wim（USB の起動メニューから選べる。スタートアップ修復・システムの復元）
+#
+# USB は 2 つのパーティションに分ける（USB の中身はすべて消える）
+#   1. PCRECBOOT（FAT32・4GB）… 起動用。UEFI・BIOS どちらでも起動できる
+#   2. PCRECOVERY（NTFS・残り）… install.wim、ログ、データの退避先
+#
+# 使い方（PowerShell を管理者で開いて）
+#   .\Build-RecoveryUsb.ps1 -IsoPath D:\ISO\Win11_24H2_Japanese_x64.iso
+#   .\Build-RecoveryUsb.ps1 -IsoPath ... -UsbDiskNumber 2 -Edition "Pro" -Lang ja
+#   .\Build-RecoveryUsb.ps1 -IsoPath ... -IsoOnly          # USB に書かず、起動用 ISO だけ作る（install.wim は入らない）
+#
+# 用意するもの
+#   ・Windows ADK と「Windows PE アドオン」（同じ版。Windows 11 24H2 用など）
+#     https://learn.microsoft.com/windows-hardware/get-started/adk-install
+#   ・Windows 11 の ISO（直す PC と同じ版ほど修復の材料として合う）
+#   ・16GB 以上の USB メモリ（install.wim を入れるなら 32GB 以上がおすすめ）
+# =====================================================
+#Requires -RunAsAdministrator
+[CmdletBinding()]
+param(
+    [string]$IsoPath = '',
+    [int]$UsbDiskNumber = -1,
+    [string]$Edition = 'Pro',
+    [ValidateSet('ja', 'ko')][string]$Lang = 'ja',
+    [string]$WorkDir = 'C:\PCRecoveryBuild',
+    [switch]$IsoOnly,
+    [switch]$SkipInstallWim,
+    [switch]$SkipWinRE,
+    [switch]$Force           # USB 以外のディスクでも書き込みを許す（ふつうは使わない）
+)
+
+$ErrorActionPreference = 'Stop'
+$script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+function Step([string]$Text) { Write-Host ''; Write-Host "==== $Text ====" -ForegroundColor Cyan }
+function Info([string]$Text) { Write-Host "  $Text" }
+function Warn([string]$Text) { Write-Host "  [注意] $Text" -ForegroundColor Yellow }
+function Fail([string]$Text) { Write-Host "  [エラー] $Text" -ForegroundColor Red; exit 1 }
+
+function Invoke-Exe([string]$File, [string[]]$Arguments, [switch]$AllowFail) {
+    Write-Host ("  > {0} {1}" -f (Split-Path $File -Leaf), ($Arguments -join ' ')) -ForegroundColor DarkGray
+    & $File @Arguments | Out-Host
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and -not $AllowFail) { Fail ("{0} が失敗しました（コード {1}）" -f (Split-Path $File -Leaf), $code) }
+    return $code
+}
+
+# -----------------------------------------------------
+# 1. ADK と WinPE アドオンを探す
+# -----------------------------------------------------
+Step '1. Windows ADK を確認'
+$adkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Assessment and Deployment Kit'
+$peRoot = Join-Path $adkRoot 'Windows Preinstallation Environment\amd64'
+$dtRoot = Join-Path $adkRoot 'Deployment Tools\amd64'
+if (-not (Test-Path (Join-Path $dtRoot 'DISM\dism.exe'))) { Fail "Windows ADK（展開ツール）が見つかりません：$dtRoot" }
+if (-not (Test-Path (Join-Path $peRoot 'en-us\winpe.wim'))) { Fail "WinPE アドオンが見つかりません：$peRoot（ADK と同じ版の「Windows PE アドオン」を入れてください）" }
+$dism = Join-Path $dtRoot 'DISM\dism.exe'
+$oscdimg = Join-Path $dtRoot 'Oscdimg\oscdimg.exe'
+$bootsect = Join-Path $dtRoot 'BCDBoot\bootsect.exe'
+$ocs = Join-Path $peRoot 'WinPE_OCs'
+Info "ADK：$adkRoot"
+
+if ($IsoPath -and -not (Test-Path -LiteralPath $IsoPath)) { Fail "ISO が見つかりません：$IsoPath" }
+if (-not $IsoPath) { Warn 'ISO を指定していないので、install.wim（修復の材料）と純正の回復環境は入りません。'; $SkipInstallWim = $true; $SkipWinRE = $true }
+
+# -----------------------------------------------------
+# 2. 書き込む USB を決める（先に決めて、間違いを防ぐ）
+# -----------------------------------------------------
+$disk = $null
+if (-not $IsoOnly) {
+    Step '2. USB メモリを選ぶ'
+    $cands = @(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem })
+    if ($UsbDiskNumber -lt 0) {
+        if ($cands.Count -eq 0) { Fail 'USB メモリが見つかりません。差してからもう一度実行してください。' }
+        Write-Host ''
+        foreach ($c in $cands) { Write-Host ("  ディスク {0}：{1}  {2} GB" -f $c.Number, $c.FriendlyName, [Math]::Round($c.Size / 1GB, 1)) }
+        $ans = Read-Host '  書き込むディスクの番号を入れてください（中身はすべて消えます）'
+        if ($ans -notmatch '^\d+$') { Fail '番号が正しくありません。' }
+        $UsbDiskNumber = [int]$ans
+    }
+    $disk = Get-Disk -Number $UsbDiskNumber -ErrorAction SilentlyContinue
+    if (-not $disk) { Fail "ディスク $UsbDiskNumber が見つかりません。" }
+    if ($disk.IsBoot -or $disk.IsSystem) { Fail "ディスク $UsbDiskNumber は、この PC の Windows が入っているディスクです。" }
+    if ($disk.BusType -ne 'USB' -and -not $Force) { Fail "ディスク $UsbDiskNumber は USB ではありません（$($disk.BusType)）。本当に使うなら -Force を付けてください。" }
+    $sizeGB = [Math]::Round($disk.Size / 1GB, 1)
+    if ($sizeGB -lt 7) { Fail "USB が小さすぎます（$sizeGB GB）。8GB 以上（install.wim を入れるなら 16GB 以上）を使ってください。" }
+    Write-Host ''
+    Write-Host ("  ディスク {0}：{1}  {2} GB を使います。中身はすべて消えます。" -f $disk.Number, $disk.FriendlyName, $sizeGB) -ForegroundColor Yellow
+    if ((Read-Host '  よければ YES と入れてください') -ne 'YES') { Fail 'やめました。' }
+}
+
+# -----------------------------------------------------
+# 3. WinPE の作業フォルダーを作る（copype と同じことを、環境変数なしで行う）
+# -----------------------------------------------------
+Step '3. WinPE の作業フォルダーを用意'
+$media = Join-Path $WorkDir 'media'
+$mount = Join-Path $WorkDir 'mount'
+$osMount = Join-Path $WorkDir 'mount_os'
+if (Test-Path (Join-Path $mount 'Windows')) {
+    Warn '前回の作業でマウントしたままのイメージがあるので、破棄して外します。'
+    & $dism /Unmount-Image /MountDir:$mount /Discard | Out-Null
+}
+if (Test-Path $media) { Remove-Item $media -Recurse -Force }
+New-Item -ItemType Directory -Path $media, $mount, $osMount -Force | Out-Null
+Copy-Item -Path (Join-Path $peRoot 'Media\*') -Destination $media -Recurse -Force
+New-Item -ItemType Directory -Path (Join-Path $media 'sources') -Force | Out-Null
+Copy-Item -Path (Join-Path $peRoot 'en-us\winpe.wim') -Destination (Join-Path $media 'sources\boot.wim') -Force
+Info "作業フォルダー：$WorkDir"
+
+# -----------------------------------------------------
+# 4. WinPE に部品（PowerShell・.NET・BitLocker・日本語/韓国語フォント等）を入れる
+# -----------------------------------------------------
+Step '4. WinPE に部品を追加（10〜20分）'
+$bootWim = Join-Path $media 'sources\boot.wim'
+Invoke-Exe $dism @('/Mount-Image', "/ImageFile:$bootWim", '/Index:1', "/MountDir:$mount") | Out-Null
+$ok = $false
+try {
+    # 順番に意味がある（後ろの部品は前の部品を前提にしている）
+    $pkgs = @('WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI', 'WinPE-DismCmdlets',
+        'WinPE-SecureStartup', 'WinPE-EnhancedStorage', 'WinPE-FMAPI')
+    foreach ($p in $pkgs) {
+        $cab = Join-Path $ocs "$p.cab"
+        if (-not (Test-Path $cab)) { Warn "$p が見つからないので飛ばします"; continue }
+        Invoke-Exe $dism @("/Image:$mount", '/Add-Package', "/PackagePath:$cab") | Out-Null
+        $lcab = Join-Path $ocs "en-us\$($p)_en-us.cab"
+        if (Test-Path $lcab) { Invoke-Exe $dism @("/Image:$mount", '/Add-Package', "/PackagePath:$lcab") | Out-Null }
+    }
+    foreach ($fp in @('WinPE-FontSupport-JA-JP', 'WinPE-FontSupport-KO-KR')) {
+        $cab = Join-Path $ocs "$fp.cab"
+        if (Test-Path $cab) { Invoke-Exe $dism @("/Image:$mount", '/Add-Package', "/PackagePath:$cab") | Out-Null } else { Warn "$fp が見つかりません（文字が化けることがあります）" }
+    }
+
+    # 回復メニューを入れる
+    $rec = Join-Path $mount 'Recovery'
+    New-Item -ItemType Directory -Path (Join-Path $rec 'bin') -Force | Out-Null
+    $menuSrc = Join-Path $script:Here 'WinPE\RecoveryMenu.ps1'
+    if (-not (Test-Path $menuSrc)) { Fail "回復メニューが見つかりません：$menuSrc" }
+    Copy-Item $menuSrc -Destination $rec -Force
+    [System.IO.File]::WriteAllText((Join-Path $rec 'lang.txt'), $Lang)
+    if (Test-Path $bootsect) { Copy-Item $bootsect -Destination (Join-Path $rec 'bin') -Force }
+
+    # 起動したらメニューを開く（閉じても、menu と打てばもう一度開ける）
+    $kbd = if ($Lang -eq 'ko') { '0412:00000412' } else { '0411:00000411' }
+    $startnet = @(
+        '@echo off',
+        'wpeinit',
+        'powercfg /s 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c >nul 2>&1',
+        "wpeutil SetKeyboardLayout $kbd >nul 2>&1",
+        'title PC Recovery Tool',
+        'echo Starting PC Recovery Tool...',
+        'call X:\Windows\System32\menu.cmd',
+        'echo.',
+        'echo Type "menu" to open the recovery menu again, or "wpeutil reboot" to restart.'
+    )
+    [System.IO.File]::WriteAllText((Join-Path $mount 'Windows\System32\startnet.cmd'), ($startnet -join "`r`n") + "`r`n", (New-Object System.Text.ASCIIEncoding))
+    $menuCmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File X:\Recovery\RecoveryMenu.ps1'
+    [System.IO.File]::WriteAllText((Join-Path $mount 'Windows\System32\menu.cmd'), "@echo off`r`n$menuCmd`r`n", (New-Object System.Text.ASCIIEncoding))
+
+    # 作業用のメモリ・時刻・言語
+    $tz = if ($Lang -eq 'ko') { 'Korea Standard Time' } else { 'Tokyo Standard Time' }
+    Invoke-Exe $dism @("/Image:$mount", '/Set-ScratchSpace:512') -AllowFail | Out-Null
+    Invoke-Exe $dism @("/Image:$mount", "/Set-TimeZone:$tz") -AllowFail | Out-Null
+    $ok = $true
+} finally {
+    if ($ok) { Invoke-Exe $dism @('/Unmount-Image', "/MountDir:$mount", '/Commit') | Out-Null }
+    else { & $dism /Unmount-Image /MountDir:$mount /Discard | Out-Null }
+}
+# 消した部品のぶんを詰めて小さくする
+$tmpWim = Join-Path $WorkDir 'boot_export.wim'
+if (Test-Path $tmpWim) { Remove-Item $tmpWim -Force }
+Invoke-Exe $dism @('/Export-Image', "/SourceImageFile:$bootWim", '/SourceIndex:1', "/DestinationImageFile:$tmpWim", '/Compress:max') | Out-Null
+Move-Item $tmpWim $bootWim -Force
+Info ('boot.wim：{0} MB' -f [Math]::Round((Get-Item $bootWim).Length / 1MB))
+
+# -----------------------------------------------------
+# 5. ISO から install.wim（修復の材料）と winre.wim（純正の回復環境）を取り出す
+# -----------------------------------------------------
+$installWim = Join-Path $WorkDir 'install.wim'
+$winre = Join-Path $media 'sources\winre.wim'
+if ($IsoPath -and (-not $SkipInstallWim -or -not $SkipWinRE)) {
+    Step '5. ISO から修復の材料を取り出す（10〜30分）'
+    $iso = Mount-DiskImage -ImagePath (Resolve-Path $IsoPath).Path -PassThru
+    try {
+        $isoLetter = ($iso | Get-Volume).DriveLetter
+        $src = $null
+        foreach ($n in @('sources\install.wim', 'sources\install.esd')) { $p = "$($isoLetter):\$n"; if (Test-Path $p) { $src = $p; break } }
+        if (-not $src) { Fail 'ISO の中に install.wim / install.esd が見つかりません（Windows の ISO ですか？）' }
+        $images = @(Get-WindowsImage -ImagePath $src)
+        $pick = $images | Where-Object { $_.ImageName -match [regex]::Escape($Edition) -and $_.ImageName -notmatch 'N$| N |Education|Workstation' } | Select-Object -First 1
+        if (-not $pick) { $pick = $images | Where-Object { $_.ImageName -match [regex]::Escape($Edition) } | Select-Object -First 1 }
+        if (-not $pick) {
+            Write-Host ''
+            foreach ($im in $images) { Write-Host ("  {0}：{1}" -f $im.ImageIndex, $im.ImageName) }
+            $ans = Read-Host '  使うエディションの番号を入れてください'
+            $pick = $images | Where-Object { $_.ImageIndex -eq [int]$ans } | Select-Object -First 1
+            if (-not $pick) { Fail 'エディションが正しくありません。' }
+        }
+        Info ("エディション：{0}（番号 {1}）" -f $pick.ImageName, $pick.ImageIndex)
+        if (Test-Path $installWim) { Remove-Item $installWim -Force }
+        # 1 つのエディションだけを取り出して小さくする（ESD でも WIM にする。DISM の修復の材料に使えるように）
+        Invoke-Exe $dism @('/Export-Image', "/SourceImageFile:$src", "/SourceIndex:$($pick.ImageIndex)", "/DestinationImageFile:$installWim", '/Compress:max', '/CheckIntegrity') | Out-Null
+        $ver = (Get-WindowsImage -ImagePath $installWim -Index 1).Version
+        Info ("install.wim：{0} MB（ビルド {1}）" -f [Math]::Round((Get-Item $installWim).Length / 1MB), $ver)
+    } finally {
+        Dismount-DiskImage -ImagePath (Resolve-Path $IsoPath).Path | Out-Null
+    }
+    if (-not $SkipWinRE) {
+        Info '純正の回復環境（winre.wim）を取り出しています…'
+        Invoke-Exe $dism @('/Mount-Image', "/ImageFile:$installWim", '/Index:1', "/MountDir:$osMount", '/ReadOnly') | Out-Null
+        try {
+            $re = Join-Path $osMount 'Windows\System32\Recovery\Winre.wim'
+            if (Test-Path -LiteralPath $re) {
+                Copy-Item -LiteralPath $re -Destination $winre -Force
+                (Get-Item $winre -Force).Attributes = 'Normal'
+                Info ('winre.wim：{0} MB' -f [Math]::Round((Get-Item $winre).Length / 1MB))
+            } else { Warn 'install.wim の中に Winre.wim がありませんでした。純正の回復環境は入れません。' }
+        } finally {
+            & $dism /Unmount-Image /MountDir:$osMount /Discard | Out-Null
+        }
+    }
+}
+
+# -----------------------------------------------------
+# 6. 起動メニューに「純正の回復環境」を足す（UEFI 用と BIOS 用の両方の BCD）
+# -----------------------------------------------------
+$ids = @{}
+if (Test-Path $winre) {
+    Step '6. 起動メニューに純正の回復環境を追加'
+    foreach ($kind in @('UEFI', 'BIOS')) {
+        $store = if ($kind -eq 'UEFI') { Join-Path $media 'EFI\Microsoft\Boot\BCD' } else { Join-Path $media 'Boot\BCD' }
+        if (-not (Test-Path $store)) { Warn "$kind 用の BCD がありません：$store"; continue }
+        $enum = (& bcdedit.exe /store $store /enum '{default}') -join "`n"
+        if ($enum -notmatch 'ramdisk=\[boot\]\\sources\\boot\.wim,(\{[^}]+\})') { Warn "$kind 用の BCD の形が想定と違うので飛ばします"; continue }
+        $rdOpt = $Matches[1]
+        $copy = (& bcdedit.exe /store $store /copy '{default}' /d 'Windows RE (Microsoft standard)') -join ' '
+        if ($copy -notmatch '(\{[0-9a-fA-F-]{36}\})') { Warn "$kind 用のエントリを作れませんでした"; continue }
+        $id = $Matches[1]
+        $dev = "ramdisk=[boot]\sources\winre.wim,$rdOpt"
+        & bcdedit.exe /store $store /set $id device $dev | Out-Null
+        & bcdedit.exe /store $store /set $id osdevice $dev | Out-Null
+        & bcdedit.exe /store $store /set '{default}' description 'PC Recovery Tool' | Out-Null
+        & bcdedit.exe /store $store /displayorder $id /addlast | Out-Null
+        & bcdedit.exe /store $store /timeout 10 | Out-Null
+        $ids[$kind] = $id
+        Info "$kind：$id"
+    }
+}
+# 回復メニューが見分けるための目印
+[System.IO.File]::WriteAllText((Join-Path $media 'PCRecoveryBoot.tag'), 'PC Recovery boot partition')
+if ($ids.Count) {
+    $lines = @(); foreach ($k in $ids.Keys) { $lines += "$k=$($ids[$k])" }
+    [System.IO.File]::WriteAllText((Join-Path $media 'PCRecoveryWinRE.txt'), ($lines -join "`r`n"))
+}
+
+# -----------------------------------------------------
+# 7a. ISO だけ作る
+# -----------------------------------------------------
+if ($IsoOnly) {
+    Step '7. 起動用 ISO を作る'
+    $out = Join-Path $WorkDir ('PCRecovery_{0}.iso' -f (Get-Date -Format 'yyyyMMdd'))
+    $etfs = Join-Path $dtRoot 'Oscdimg\etfsboot.com'
+    $efis = Join-Path $dtRoot 'Oscdimg\efisys.bin'
+    Invoke-Exe $oscdimg @('-m', '-o', '-u2', '-udfver102', "-bootdata:2#p0,e,b$etfs#pEF,e,b$efis", $media, $out) | Out-Null
+    Write-Host ''
+    Write-Host "完成しました：$out" -ForegroundColor Green
+    Write-Host '（ISO には install.wim が入らないので、システムファイルの修復は PC の中の部品だけで行います）'
+    exit 0
+}
+
+# -----------------------------------------------------
+# 7b. USB に書き込む
+# -----------------------------------------------------
+Step '7. USB メモリに書き込む'
+$needGB = 4.5
+if (Test-Path $installWim) { $needGB += [Math]::Ceiling((Get-Item $installWim).Length / 1GB) + 1 }
+if ($disk.Size / 1GB -lt $needGB) { Fail ("USB の容量が足りません（{0} GB 必要）。-SkipInstallWim を付けるか、大きい USB を使ってください。" -f $needGB) }
+
+$dp = Join-Path $WorkDir 'diskpart.txt'
+@(
+    "select disk $($disk.Number)",
+    'clean',
+    'convert mbr',
+    'create partition primary size=4096',
+    'format fs=fat32 quick label=PCRECBOOT',
+    'active',
+    'assign',
+    'create partition primary',
+    'format fs=ntfs quick label=PCRECOVERY',
+    'assign',
+    'exit'
+) | Set-Content -Path $dp -Encoding ASCII
+Invoke-Exe 'diskpart.exe' @('/s', $dp) | Out-Null
+Start-Sleep -Seconds 3
+$bootVol = Get-Partition -DiskNumber $disk.Number -PartitionNumber 1 | Get-Volume
+$dataVol = Get-Partition -DiskNumber $disk.Number -PartitionNumber 2 | Get-Volume
+if (-not $bootVol.DriveLetter -or -not $dataVol.DriveLetter) { Fail 'USB のパーティションにドライブ文字が付きませんでした。抜き差ししてからもう一度実行してください。' }
+$B = "$($bootVol.DriveLetter):"
+$Dd = "$($dataVol.DriveLetter):"
+Info "起動用：$B　データ用：$Dd"
+
+$rc = Invoke-Exe 'robocopy.exe' @($media, "$B\", '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NP') -AllowFail
+if ($rc -ge 8) { Fail '起動用パーティションへのコピーに失敗しました。' }
+if (Test-Path $bootsect) { Invoke-Exe $bootsect @('/nt60', $B, '/force', '/mbr') -AllowFail | Out-Null }
+
+New-Item -ItemType Directory -Path "$Dd\sources", "$Dd\PCRecoveryLogs", "$Dd\Backup", "$Dd\scratch" -Force | Out-Null
+[System.IO.File]::WriteAllText("$Dd\PCRecoveryData.tag", 'PC Recovery data partition')
+if (Test-Path $installWim) {
+    Info 'install.wim をコピーしています…'
+    Copy-Item $installWim "$Dd\sources\install.wim" -Force
+}
+$readme = @(
+    'PC 回復 USB',
+    '',
+    'sources\install.wim  … システムファイル修復の材料',
+    'PCRecoveryLogs\      … 回復メニューの作業記録とログ（日時ごと）',
+    'Backup\              … 「データを退避する」でコピーしたもの',
+    '',
+    ('作成日：{0}' -f (Get-Date -Format 'yyyy/MM/dd HH:mm'))
+)
+[System.IO.File]::WriteAllText("$Dd\README.txt", ($readme -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+
+Write-Host ''
+Write-Host '完成しました。' -ForegroundColor Green
+Write-Host '直したい PC にこの USB を差し、起動メニュー（F12・F11・Esc など）から USB を選んで起動してください。'
+Write-Host '起動メニューで「PC Recovery Tool」を選ぶと回復メニューが開きます（「Windows RE」は純正の回復環境）。'
+Write-Host '※ セキュアブートで起動できないときは、ADK と ISO の版を新しくして作り直してください。'
