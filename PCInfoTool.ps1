@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.26.0
+# v1.27.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -190,9 +190,11 @@ param(
 #     オンにしたときだけ、進行状況に「13. システム修復」を出す。手動の修復ボタンは今までどおり使える
 #   【v1.26.0】回復USB（RecoveryUSB フォルダー。Windows が起動しない PC を WinPE で直すメニュー）で行った作業の記録
 #     （ProgramData\PCInfoTool\recovery_last.txt）を、次の起動で「前回メンテナンス」に付けて PC管理へ送る
+#   【v1.27.0】ディスククリーンアップを既定でオンにした（7日ごと。前の既定のままのPCも一度だけオンにする）。
+#     通常点検の既定は「速く終わるものだけ」：時間のかかる DISM・SFC・デフラグ・Windows Update の確認はオフのまま
 # =====================================================
 
-$script:AppVersion = "1.26.0"
+$script:AppVersion = "1.27.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1261,7 +1263,7 @@ function Get-EngrowConfig {
         SfcRepairEnabled    = $false     # v1.25.0：既定はオフ（前はオン）
         DismRepairEnabled   = $false     # v1.25.0：既定はオフ（前はオン）
         RepairIntervalDays  = 30        # v1.22.0：DISM・SFC の間隔（日）。前は毎日（24時間）
-        DiskCleanupEnabled  = $false
+        DiskCleanupEnabled  = $true      # v1.27.0：既定はオン（前はオフ）。7日ごと
         DiskCleanupIntervalDays = 7
         DefragEnabled       = $false
         DefragIntervalDays  = 7
@@ -1277,6 +1279,7 @@ function Get-EngrowConfig {
         CreateRestorePoint = $true
         Language = "ja"
         ShortcutHotkey = "Ctrl+Alt+T"   # v1.13.0：スタートメニューのショートカットに割り当てるキー（空ならキーなし）。v1.21.0 で既定を P → T に
+        CleanupDefaultOn = $false       # v1.27.0：前の既定（クリーンアップ オフ）のPCを、一度だけオンにしたか
         RepairDefaultOff = $false       # v1.25.0：前の既定（SFC・DISM オン）のPCを、一度だけオフにしたか
         HotkeyDefaultT = $false         # v1.21.0：前の既定（Ctrl+Alt+P）のままのPCを、一度だけ Ctrl+Alt+T に変えたか
         NetScanAutoSend = $true         # v1.16.0：機器スキャンが終わったら、結果を PC管理の「ネットワーク機器台帳」へ送る
@@ -1310,6 +1313,11 @@ function Get-EngrowConfig {
     }
     # v1.25.0：システム修復（SFC・DISM）の既定をオフにした。前の既定（オン）のままのPCも一度だけオフにする
     #   （そのあと設定画面でオンにしたものは RepairDefaultOff が保存されるので、もう変えない）
+    # v1.27.0：ディスククリーンアップの既定をオンにした。前の既定（オフ）のままのPCも一度だけオンにする
+    if (-not [bool]$default.CleanupDefaultOn) {
+        $default.DiskCleanupEnabled = $true
+        $default.CleanupDefaultOn = $true
+    }
     if (-not [bool]$default.RepairDefaultOff) {
         $default.SfcRepairEnabled = $false
         $default.DismRepairEnabled = $false
@@ -2952,6 +2960,7 @@ function Show-SettingsForm {
             ShortcutHotkey        = $(if ($hotkeyOk) { ConvertTo-HotkeyText $txtHotkey.Text } else { [string]$cfg.ShortcutHotkey })
             HotkeyDefaultT        = $true
             RepairDefaultOff      = $true
+            CleanupDefaultOn      = $true
             ReportEnabled         = $chkReport.Checked
             ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
             CreateRestorePoint    = $chkRestorePoint.Checked

@@ -2,7 +2,77 @@
 
 Windows が起動しなくなった PC（Windows Update の失敗で起動しない、など）を、USB から起動した WinPE の中で直すためのツール。Windows ADK の WinPE に、日本語／韓国語の回復メニューを入れて USB に書き込む。
 
-## 作り方（技術者の PC で 1 回だけ）
+## かんたん手順（はじめて作る人向け）
+
+技術者の PC（Windows 10 / 11）で、上から順にやる。全部で 1〜2 時間（ほとんどはダウンロードと待ち時間）。
+
+### 手順 1：Windows ADK を入れる（1 回だけ）
+
+1. ブラウザーで「Windows ADK ダウンロード」と検索し、Microsoft の [ADK のページ](https://learn.microsoft.com/windows-hardware/get-started/adk-install) を開く
+2. 「Windows ADK をダウンロード」（`adksetup.exe`）を落として実行する
+   - 場所はそのまま → 「次へ」
+   - **機能の選択では「Deployment Tools（展開ツール）」だけにチェック**（ほかは外してよい）→「インストール」
+3. 同じページの「**Windows PE アドオン**」（`adkwinpesetup.exe`）を落として実行する（ADK と同じ版のもの）→ そのまま「インストール」
+
+確かめ方：`C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment` フォルダーがあれば OK。
+
+### 手順 2：Windows 11 の ISO を落とす（版が新しくなったら取り直す）
+
+1. 「Windows 11 ダウンロード」で検索し、Microsoft の「Windows 11 をダウンロードする」ページを開く
+2. 「**Windows 11 ディスク イメージ (ISO) をダウンロードする**」で「Windows 11 (multi-edition ISO)」を選ぶ →「今すぐダウンロード」
+3. 言語は「**日本語**」（韓国のお客様用なら「한국어」）→「64-bit ダウンロード」
+4. `Win11_xxH2_Japanese_x64.iso` のようなファイル（約 6GB）ができる。置き場所（例：`D:\ISO`）を覚えておく
+
+### 手順 3：このツールを落とす
+
+1. ブラウザーで次を開くと ZIP が落ちる  
+   `https://github.com/peaceurayasu/PCInfoTool/archive/refs/heads/claude/epic-knuth-8rymdj.zip`
+2. ZIP を右クリック →「すべて展開」→ 例：`C:\Tools\PCInfoTool` に展開する
+3. 中の `RecoveryUSB` フォルダーに `Build-RecoveryUsb.ps1` があることを確かめる
+
+### 手順 4：USB メモリを差す
+
+- **32GB 以上**がおすすめ（install.wim を入れないなら 8GB でも作れる）
+- **中身はすべて消える**ので、要るものは先によそへ移す
+- ほかの USB メモリ・外付けディスクは抜いておく（間違えないように）
+
+### 手順 5：作成スクリプトを動かす
+
+1. スタートボタンを右クリック →「**ターミナル（管理者）**」（または「Windows PowerShell（管理者）」）→「はい」
+2. 次を 1 行ずつ貼って Enter（パスは自分の置き場所に合わせる）
+
+```powershell
+cd C:\Tools\PCInfoTool\RecoveryUSB
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\Build-RecoveryUsb.ps1 -IsoPath D:\ISO\Win11_24H2_Japanese_x64.iso
+```
+
+3. 画面の問いかけに答える
+   - `ディスク 2：SanDisk ... 57.3 GB` のように USB の一覧が出る → **その番号**を入れて Enter
+   - 「中身はすべて消えます」→ 確かめて `YES`（大文字）と入れて Enter
+4. あとは待つだけ（30〜60 分）。水色の「==== 1. ～ ====」が 7 まで進み、緑の「**完成しました。**」が出たら終わり
+
+お客様の PC が Home ばかりなら、最後に ` -Edition Home` を付けて作る（修復の材料を Home にする）。
+
+### 手順 6：試す（最初の 1 回だけ）
+
+いきなりお客様の PC で使わず、手元で起動を確かめる。
+
+- **手元の PC で**：USB を差したまま再起動 → 起動メニュー（F12・F11・Esc など、メーカーで違う）で USB を選ぶ →「PC Recovery Tool」→ 回復メニューが日本語で出て、「直す Windows」にその PC の C: が出れば OK。何もせず「再起動」を押して USB を抜けば元に戻る
+- **仮想マシン（Hyper-V）で**：`-IsoOnly` を付けて ISO を作り（`C:\PCRecoveryBuild\PCRecovery_日付.iso`）、第 2 世代の仮想マシンの DVD に入れて起動する
+
+### うまくいかないとき
+
+| 出たメッセージ | すること |
+|---|---|
+| 「スクリプトの実行が無効」 | 手順 5 の `Set-ExecutionPolicy` の行を先に実行する |
+| 「Windows ADK（展開ツール）が見つかりません」「WinPE アドオンが見つかりません」 | 手順 1 をやり直す（ADK と WinPE アドオンの両方） |
+| 「USB メモリが見つかりません」 | 差し直す。USB ハブではなく PC 本体に差す |
+| 「USB の容量が足りません」 | 大きい USB を使うか、最後に ` -SkipInstallWim` を付ける |
+| USB から起動しない（セキュアブートの警告など） | ADK と ISO を新しい版にして作り直す。だめなら BIOS でセキュアブートを一時的に切る |
+| 回復メニューで文字が □ になる | 作成時に「FontSupport が見つかりません」と出ていないか確かめ、WinPE アドオンを入れ直して作り直す |
+
+## 作り方（オプションの説明）
 
 1. [Windows ADK](https://learn.microsoft.com/windows-hardware/get-started/adk-install) と、同じ版の「Windows PE アドオン」を入れる（ADK は「展開ツール」だけで足りる）
 2. Windows 11 の ISO を用意する（直す PC と同じ版ほど、修復の材料として合う）
