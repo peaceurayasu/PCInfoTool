@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.24.0
+# v1.25.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -186,9 +186,11 @@ param(
 #     前回、裏で流したデフラグ・DISM・SFC の結果をログから読み、「前回メンテナンス」の後ろに付けて PC管理へ送る（画面にも出す）。
 #     画面を出さない実行の完了ポップアップは、裏の処理が続いているときはそう知らせる（電源を切らないように）。
 #     USB の確認画面で表示言語（日本語／한국어）を選べる。選んだ言語は C に入れたほうにも引き継ぎ、設定に保存する（-Lang ja|ko）
+#   【v1.25.0】最後のシステム修復（SFC・DISM）は既定でオフにした（前の既定のままのPCも一度だけオフにする）。
+#     オンにしたときだけ、進行状況に「13. システム修復」を出す。手動の修復ボタンは今までどおり使える
 # =====================================================
 
-$script:AppVersion = "1.24.0"
+$script:AppVersion = "1.25.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1254,8 +1256,8 @@ function Get-EngrowConfig {
         ScheduledJitterMaxMinutes = 10
         EnableBeep          = $true
         SilentMode          = $false
-        SfcRepairEnabled    = $true
-        DismRepairEnabled   = $true
+        SfcRepairEnabled    = $false     # v1.25.0：既定はオフ（前はオン）
+        DismRepairEnabled   = $false     # v1.25.0：既定はオフ（前はオン）
         RepairIntervalDays  = 30        # v1.22.0：DISM・SFC の間隔（日）。前は毎日（24時間）
         DiskCleanupEnabled  = $false
         DiskCleanupIntervalDays = 7
@@ -1273,6 +1275,7 @@ function Get-EngrowConfig {
         CreateRestorePoint = $true
         Language = "ja"
         ShortcutHotkey = "Ctrl+Alt+T"   # v1.13.0：スタートメニューのショートカットに割り当てるキー（空ならキーなし）。v1.21.0 で既定を P → T に
+        RepairDefaultOff = $false       # v1.25.0：前の既定（SFC・DISM オン）のPCを、一度だけオフにしたか
         HotkeyDefaultT = $false         # v1.21.0：前の既定（Ctrl+Alt+P）のままのPCを、一度だけ Ctrl+Alt+T に変えたか
         NetScanAutoSend = $true         # v1.16.0：機器スキャンが終わったら、結果を PC管理の「ネットワーク機器台帳」へ送る
         NetScanWeekly   = $false        # v1.18.0：バックグラウンド実行のときに、週1回ネットワークをスキャンして台帳へ送る（顧客ごとに1台だけオンにする想定）
@@ -1302,6 +1305,13 @@ function Get-EngrowConfig {
     if (-not [bool]$default.HotkeyDefaultT) {
         if ([string]$default.ShortcutHotkey -ieq 'Ctrl+Alt+P') { $default.ShortcutHotkey = 'Ctrl+Alt+T' }
         $default.HotkeyDefaultT = $true
+    }
+    # v1.25.0：システム修復（SFC・DISM）の既定をオフにした。前の既定（オン）のままのPCも一度だけオフにする
+    #   （そのあと設定画面でオンにしたものは RepairDefaultOff が保存されるので、もう変えない）
+    if (-not [bool]$default.RepairDefaultOff) {
+        $default.SfcRepairEnabled = $false
+        $default.DismRepairEnabled = $false
+        $default.RepairDefaultOff = $true
     }
 
     # v1.9.0：送信先は exe に埋め込んだURLを優先する（各PCに残った古いURLで届かなくなるのを防ぐ）
@@ -2436,7 +2446,7 @@ function Show-HelpForm {
 　　① 復元ポイントを作る（何かあっても、この時点に戻せます）
 　　② ディスククリーンアップ　③ デフラグ（最後にシステム修復とまとめて裏で行い、待ちません）
 　　④ OneDrive の確認（下で説明）
-　　⑤ システム修復（DISM → SFC）… 確認なしで、いちばん最後に別の画面で始めます。
+　　⑤ システム修復（DISM → SFC。設定でオンにしたときだけ。既定はオフ）… 確認なしで、いちばん最後に別の画面で始めます。
 　　　 ツールは終わるのを待たずに閉じます（修復は30分〜1時間ほど続くので、電源は切らない）。
 　　　 結果は Logs フォルダーの maint_～.log。前回から30日（設定で変更）たっていなければ飛ばします。
 　　※ ディスクに異常があると、先にバックアップをすすめる確認が出ます。
@@ -2530,7 +2540,7 @@ function Show-HelpForm {
 　　① 복원 지점 만들기（문제가 생겨도 이 시점으로 되돌릴 수 있습니다）
 　　② 디스크 정리　③ 디스크 조각 모음（마지막에 시스템 복구와 함께 백그라운드에서 실행, 기다리지 않음）
 　　④ OneDrive 확인（아래 설명）
-　　⑤ 시스템 복구（DISM → SFC）… 확인 없이 맨 마지막에 별도 창에서 시작합니다（도구는 기다리지 않고 닫힙니다. 결과는 Logs 의 maint_～.log）.
+　　⑤ 시스템 복구（DISM → SFC. 설정에서 켰을 때만. 기본은 꺼짐）… 확인 없이 맨 마지막에 별도 창에서 시작합니다（도구는 기다리지 않고 닫힙니다. 결과는 Logs 의 maint_～.log）.
 　　　 마지막 실행 후 30일（설정에서 변경）이 지나지 않았으면 건너뜁니다.
 　　※ 디스크 이상이 있으면 먼저 백업을 권장하는 확인이 나옵니다.
 　　※ 화면 없이 자동 실행할 때는 디스크에 부담이 큰 작업을 건너뜁니다.
@@ -2939,6 +2949,7 @@ function Show-SettingsForm {
             NetScanLastAuto       = [string]$cfg.NetScanLastAuto
             ShortcutHotkey        = $(if ($hotkeyOk) { ConvertTo-HotkeyText $txtHotkey.Text } else { [string]$cfg.ShortcutHotkey })
             HotkeyDefaultT        = $true
+            RepairDefaultOff      = $true
             ReportEnabled         = $chkReport.Checked
             ReportHiddenItems     = ((0..($script:ReportItemKeys.Count - 1) | Where-Object { -not $lstReportItems.GetItemChecked($_) } | ForEach-Object { $script:ReportItemKeys[$_][0] }) -join ',')
             CreateRestorePoint    = $chkRestorePoint.Checked
@@ -4937,8 +4948,12 @@ function Invoke-PCInfoCollection {
     Invoke-OneDriveCheck -Status $Status
 
     # v1.11.0：システム修復（SFC/DISM）は時間がかかるので、いちばん最後に確認なしで自動実行する
-    & $Progress 13 "[13/13] システム修復チェック（SFC/DISM）"
-    if ($diskMaintenanceAllowed) {
+    # v1.25.0：既定はオフ。SFC・DISM のどちらもオフなら、この段は丸ごと飛ばす（進行状況にも出さない）
+    $repairOn = ([bool]$Config.SfcRepairEnabled -or [bool]$Config.DismRepairEnabled)
+    if ($repairOn) { & $Progress 13 "[13/13] システム修復チェック（SFC/DISM）" }
+    if (-not $repairOn) {
+        # 何もしない
+    } elseif ($diskMaintenanceAllowed) {
         Invoke-SystemRepair -Status $Status `
             -SfcEnabled ([bool]$Config.SfcRepairEnabled) `
             -DismEnabled ([bool]$Config.DismRepairEnabled) `
@@ -7512,6 +7527,12 @@ for ($i = 1; $i -le 13; $i++) {
     $stepsPanel.Controls.Add($sl)
     $script:StepLabels += $sl
 }
+# v1.25.0：13 のシステム修復は、設定で SFC か DISM をオンにしたときだけ進行状況に出す
+function Update-RepairStepVisibility {
+    param($Cfg)
+    $script:StepLabels[12].Visible = ([bool]$Cfg.SfcRepairEnabled -or [bool]$Cfg.DismRepairEnabled)
+}
+Update-RepairStepVisibility $config
 
 # ----- 右：詳細ログ -----
 $lblLogTitle = New-Object System.Windows.Forms.Label
@@ -7628,6 +7649,7 @@ $btnSettings.Add_Click({
     $btnRunWinUpdate.Visible = -not [bool]$script:config.WindowsUpdateCheckEnabled
     $btnRunDiskCleanup.Visible = -not [bool]$script:config.DiskCleanupEnabled
     $script:ShowConsoleWindow = [bool]$script:config.ShowCommandWindow
+    Update-RepairStepVisibility $script:config
 })
 
 Set-UiLangTree $form
