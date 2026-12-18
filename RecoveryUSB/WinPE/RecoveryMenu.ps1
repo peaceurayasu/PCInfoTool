@@ -18,6 +18,14 @@
 #  11. イメージを保存（DISM /Capture-Image。代替機の貸出前の状態を丸ごと残す）
 #  12. イメージから戻す（フォーマット → DISM /Apply-Image → bcdboot。返却後に貸出前へ戻す）
 #  13. ローカルアカウントのパスワードを空にする（忘れたお客様用。次の起動で SYSTEM として net user）
+#
+# v2.0.0：画面をカテゴリ分けに作り直し。修復ツールを追加
+#   ・空き容量を作る（Windows.old・更新の残骸・一時ファイル・ごみ箱を消す）
+#   ・自動修復ループを止めて、最後のブルースクリーンの原因（停止コード）を表示
+#   ・ディスクの健康状態（SMART）を見る
+#   ・レジストリの破損を RegBack から直す
+#   ・問題のドライバーを外す
+#   ・組み込みの管理者（Administrator）を有効にする
 #      ディスクが1台だけの PC は、C を縮めて PC の中に保存領域（PCIMAGES。Windows には見せない）を作って保存できる
 #
 # Ventoy の USB に ISO を置いて起動してもよい（v1.3.0）。そのときは Ventoy のパーティションの PCRecovery フォルダーを
@@ -30,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '1.4.0'
+$script:RecVersion = '2.0.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -145,6 +153,100 @@ $script:Str = @{
         pw_ng           = 'パスワードを空にする設定ができませんでした。'
         pw_ok           = 'パスワードを空にする予約をしました：{0}'
         pw_done         = '設定しました。USB を抜いて Windows を起動してください。`n起動のとき黒い画面が少し出たあと、パスワードなしでサインインできます。'
+        sec_first       = '  まず試す'
+        sec_boot        = '  起動しない・ループする'
+        sec_disk        = '  ディスク・ファイル'
+        sec_drv         = '  ドライバー・ログ'
+        sec_acct        = '  データ・アカウント'
+        sec_mode        = '  セーフモード・回復環境'
+        sec_loaner      = '  代替機（貸し出し）'
+        lbl_auto        = 'おまかせ修復（まずこれ）'
+        lbl_boot        = '起動の仕組みを直す'
+        lbl_diag        = '自動修復ループを止めて原因を見る'
+        lbl_regfix      = 'レジストリの破損を直す'
+        lbl_revert      = '止まった更新を取り消す'
+        lbl_removepkg   = '更新プログラムを外す'
+        lbl_chkdsk      = 'ディスクのエラーチェック'
+        lbl_sfc         = 'システムファイルを直す'
+        lbl_freespace   = '空き容量を作る'
+        lbl_smart       = 'ディスクの健康状態を見る'
+        lbl_driver      = '問題のドライバーを外す'
+        lbl_logs        = 'ログを保存する'
+        lbl_backup      = 'データを退避する'
+        lbl_pwreset     = 'パスワードを消す（ローカル）'
+        lbl_adminon     = '管理者を有効にする'
+        lbl_safe        = 'セーフモードの切り替え'
+        lbl_winre       = '純正の回復環境で再起動'
+        lbl_imgsave     = 'イメージを保存（貸出前）'
+        lbl_imgrestore  = 'イメージから戻す（返却後）'
+        tip_auto        = '止まった更新の取り消し → 起動の仕組み → エラーチェック → システムファイルの修復 を順に。更新失敗で起動しないときは、まずこれ。'
+        tip_boot        = 'bcdboot で起動情報を作り直す。EFI が無ければ作る、セーフブート解除、壊れた BCD の作り直しも。'
+        tip_diag        = '「自動修復」がくり返し出て進まないのを止めて、最後のブルースクリーンの原因（停止コード）を表示する。'
+        tip_regfix      = '「レジストリを読み込めません」等のとき、バックアップ（RegBack）から戻す。'
+        tip_revert      = '途中で止まった更新を取り消す（DISM /RevertPendingActions）。'
+        tip_removepkg   = '最近入った更新プログラムを一覧から選んで外す。'
+        tip_chkdsk      = 'ディスクのファイルシステムの傷を直す（chkdsk /f、念入りは /r）。'
+        tip_sfc         = 'DISM と SFC でシステムファイルを直す。USB の install.wim を材料に使う。'
+        tip_freespace   = 'C が満杯で起動・更新できないとき、前の Windows・更新の残骸・一時ファイル・ごみ箱を消して空ける。'
+        tip_smart       = 'ディスクの健康状態（SMART）を見る。寿命が近いなら「修復より交換」の判断に。'
+        tip_driver      = '最近入ったサードパーティのドライバーを一覧から選んで外す（ドライバー原因のブルースクリーンに）。'
+        tip_logs        = '失敗の原因が分かるログを USB に集める。'
+        tip_backup      = 'デスクトップ・ドキュメント等を USB や外付けディスクにコピーする。'
+        tip_pwreset     = 'ローカルアカウントのパスワードを次の起動で空にする（パスワードを忘れたとき）。'
+        tip_adminon     = '組み込みの管理者（Administrator）を有効にする（管理者が居なくなったとき）。'
+        tip_safe        = '次の起動からセーフモードにする／元に戻す。'
+        tip_winre       = 'USB の中の純正の回復環境で起動し直す（スタートアップ修復・システムの復元など）。'
+        tip_imgsave     = 'Windows のドライブを丸ごとイメージ（WIM）にして保存する。代替機の貸出前に。'
+        tip_imgrestore  = '保存したイメージの時点に戻す。あとから入れたソフト・ファイルは消える。返却後に。'
+        d_confirm       = '「自動修復を準備しています」がくり返し出て進まないときに使います。`n`n・自動修復をオフにして、デスクトップまで起動させます`n・あわせて、最後のブルースクリーンの原因（停止コード）を調べます`n`n続けますか？'
+        d_loop_off      = '自動修復のループを止めました（次の起動からデスクトップまで進みます）。'
+        d_nodump        = 'ブルースクリーンの記録（ミニダンプ）はありませんでした。'
+        d_bugcheck      = '最後のブルースクリーン：{0}　停止コード {1} {2}'
+        d_params        = 'パラメーター：'
+        d_unknown       = '（名前の分からない停止コード）'
+        d_dumponly      = '最後のブルースクリーン：{0}（{1}。停止コードは読めませんでした）'
+        d_recent_drv    = '最近入った・更新されたドライバー（怪しい順の手がかり）：'
+        fs_title        = '空き容量を作る'
+        fs_free_now     = '今の C ドライブの空き：{0} GB'
+        fs_note         = '※ チェックしたものを消します。消したものは戻せません。ミニダンプ（原因調査用）は残します。'
+        fs_start        = '消して空ける'
+        fs_doing        = '消しています：{0}'
+        fs_done         = '空きが増えました：{0}GB → {1}GB（+{2}GB）'
+        fs_winold       = '前の Windows（Windows.old）'
+        fs_upgrade      = 'アップグレードの残り（WINDOWS.~BT）'
+        fs_upgrade2     = 'アップグレードの残り（WINDOWS.~WS）'
+        fs_wu           = 'Windows Update の一時ファイル'
+        fs_wintemp      = '一時ファイル（Windows の Temp）'
+        fs_recycle      = 'ごみ箱'
+        fs_usertemp     = '各ユーザーの一時ファイル（Temp）'
+        sm_wear         = '消耗 {0}%'
+        sm_temp         = '温度 {0}℃'
+        sm_readerr      = '読み取りエラー {0}'
+        sm_hours        = '通電 {0} 時間'
+        sm_predictfail  = 'SMART がまもなく故障と予測しています。すぐにバックアップし、交換をおすすめします。'
+        sm_adivise      = 'このディスクは注意が必要です（修復より交換の検討を）。'
+        rg_empty        = 'レジストリのバックアップ（RegBack）が空です。この Windows ではバックアップが残っていないため、ここからは直せません（システムの復元を試してください）。'
+        rg_confirm      = 'レジストリのバックアップ（RegBack）から、次を戻します：{0}`n`n今のレジストリは USB のログ側に保存してから入れ替えます。続けますか？'
+        rg_restored     = 'レジストリを戻しました：{0}'
+        rg_fail         = 'レジストリを戻せませんでした：{0}（{1}）'
+        dr_loading      = 'ドライバーの一覧を読んでいます…（1〜3分）'
+        dr_loadng       = 'ドライバーの一覧を読めませんでした：'
+        dr_none         = '外せるサードパーティのドライバーが見つかりませんでした。'
+        dr_title        = '外すドライバーを選ぶ'
+        dr_hint         = '新しい順に並んでいます。灰色は起動に関わるドライバー（外すと起動しなくなることがあります）。'
+        dr_when         = '日付'
+        dr_provider     = '提供元'
+        dr_class        = '種類'
+        dr_file         = 'ファイル'
+        dr_inf          = '登録名'
+        dr_remove       = 'チェックしたものを外す'
+        dr_bootwarn     = '起動に関わるドライバー（灰色）が選ばれています。外すと起動しなくなることがあります。本当に続けますか？'
+        dr_removed      = 'ドライバーを外しました：{0}'
+        dr_removeng     = 'ドライバーを外せませんでした：{0}'
+        ad_confirm      = '組み込みの管理者（Administrator）を有効にします。次に Windows を起動したときに有効になります。`n（管理者が誰も居なくなった PC 用。終わったら無効に戻すことをおすすめします）`n`n続けますか？'
+        ad_ok           = '管理者（Administrator）を有効にする予約をしました。'
+        ad_ng           = '管理者を有効にする設定ができませんでした。'
+        ad_done         = '設定しました。USB を抜いて Windows を起動すると、Administrator でサインインできます（最初はパスワードなし）。'
         cmd             = 'コマンドプロンプト'
         reboot          = '再起動'
         shutdown        = '電源を切る'
@@ -318,6 +420,100 @@ $script:Str = @{
         pw_ng           = '비밀번호를 비우는 설정을 하지 못했습니다.'
         pw_ok           = '비밀번호를 비우는 예약을 했습니다：{0}'
         pw_done         = '설정했습니다. USB를 빼고 Windows를 부팅하세요.`n부팅할 때 검은 화면이 잠깐 나온 뒤 비밀번호 없이 로그인할 수 있습니다.'
+        sec_first       = '  먼저 시도'
+        sec_boot        = '  부팅 안 됨・반복'
+        sec_disk        = '  디스크・파일'
+        sec_drv         = '  드라이버・로그'
+        sec_acct        = '  데이터・계정'
+        sec_mode        = '  안전 모드・복구 환경'
+        sec_loaner      = '  대체기（대여）'
+        lbl_auto        = '자동 복구（먼저 이것）'
+        lbl_boot        = '부팅 구성 복구'
+        lbl_diag        = '자동 복구 루프 중지 후 원인 보기'
+        lbl_regfix      = '레지스트리 손상 복구'
+        lbl_revert      = '중단된 업데이트 취소'
+        lbl_removepkg   = '업데이트 제거'
+        lbl_chkdsk      = '디스크 오류 검사'
+        lbl_sfc         = '시스템 파일 복구'
+        lbl_freespace   = '빈 공간 확보'
+        lbl_smart       = '디스크 건강 상태 보기'
+        lbl_driver      = '문제 드라이버 제거'
+        lbl_logs        = '로그 저장'
+        lbl_backup      = '데이터 백업'
+        lbl_pwreset     = '비밀번호 지우기（로컬）'
+        lbl_adminon     = '관리자 활성화'
+        lbl_safe        = '안전 모드 전환'
+        lbl_winre       = '기본 복구 환경으로 재시작'
+        lbl_imgsave     = '이미지 저장（대여 전）'
+        lbl_imgrestore  = '이미지로 되돌리기（반납 후）'
+        tip_auto        = '중단된 업데이트 취소 → 부팅 구성 → 오류 검사 → 시스템 파일 복구 순서. 업데이트 실패로 부팅 안 되면 먼저 이것.'
+        tip_boot        = 'bcdboot로 부팅 정보 재작성. EFI 없으면 생성, 안전 부팅 해제, 손상된 BCD 재작성도.'
+        tip_diag        = '「자동 복구」가 반복되어 진행 안 되는 것을 멈추고, 마지막 블루스크린 원인（정지 코드）을 표시.'
+        tip_regfix      = '「레지스트리를 읽을 수 없습니다」등일 때 백업（RegBack）에서 되돌림.'
+        tip_revert      = '중단된 업데이트를 취소（DISM /RevertPendingActions）.'
+        tip_removepkg   = '최근 설치된 업데이트를 목록에서 골라 제거.'
+        tip_chkdsk      = '디스크 파일 시스템 손상 복구（chkdsk /f, 정밀은 /r）.'
+        tip_sfc         = 'DISM와 SFC로 시스템 파일 복구. USB의 install.wim을 재료로 사용.'
+        tip_freespace   = 'C가 꽉 차 부팅・업데이트 안 될 때 이전 Windows・업데이트 잔여물・임시 파일・휴지통을 비움.'
+        tip_smart       = '디스크 건강 상태（SMART）를 봄. 수명이 임박하면 「복구보다 교체」 판단에.'
+        tip_driver      = '최근 설치된 서드파티 드라이버를 골라 제거（드라이버 원인 블루스크린에）.'
+        tip_logs        = '실패 원인을 알 수 있는 로그를 USB에 모음.'
+        tip_backup      = '바탕 화면・문서 등을 USB나 외장 디스크에 복사.'
+        tip_pwreset     = '로컬 계정 비밀번호를 다음 부팅 때 비움（비밀번호를 잊었을 때）.'
+        tip_adminon     = '내장 관리자（Administrator）를 활성화（관리자가 없어졌을 때）.'
+        tip_safe        = '다음 부팅부터 안전 모드로／원래대로.'
+        tip_winre       = 'USB 안의 기본 복구 환경으로 다시 시작（시동 복구・시스템 복원 등）.'
+        tip_imgsave     = 'Windows 드라이브를 통째로 이미지（WIM）로 저장. 대체기 대여 전에.'
+        tip_imgrestore  = '저장한 이미지 시점으로 되돌림. 이후 설치한 소프트웨어・파일은 지워짐. 반납 후에.'
+        d_confirm       = '「자동 복구 준비 중」이 반복되어 진행 안 될 때 사용합니다.`n`n・자동 복구를 끄고 바탕 화면까지 부팅시킵니다`n・아울러 마지막 블루스크린 원인（정지 코드）을 조사합니다`n`n계속하시겠습니까？'
+        d_loop_off      = '자동 복구 루프를 멈췄습니다（다음 부팅부터 바탕 화면까지 진행）.'
+        d_nodump        = '블루스크린 기록（미니덤프）이 없었습니다.'
+        d_bugcheck      = '마지막 블루스크린：{0}　정지 코드 {1} {2}'
+        d_params        = '매개변수：'
+        d_unknown       = '（이름을 알 수 없는 정지 코드）'
+        d_dumponly      = '마지막 블루스크린：{0}（{1}. 정지 코드를 읽지 못했습니다）'
+        d_recent_drv    = '최근 설치・갱신된 드라이버（의심 순 단서）：'
+        fs_title        = '빈 공간 확보'
+        fs_free_now     = '현재 C 드라이브 여유：{0} GB'
+        fs_note         = '※ 체크한 것을 지웁니다. 지운 것은 복구할 수 없습니다. 미니덤프（원인 조사용）는 남깁니다.'
+        fs_start        = '지워서 비우기'
+        fs_doing        = '지우는 중：{0}'
+        fs_done         = '여유가 늘었습니다：{0}GB → {1}GB（+{2}GB）'
+        fs_winold       = '이전 Windows（Windows.old）'
+        fs_upgrade      = '업그레이드 잔여（WINDOWS.~BT）'
+        fs_upgrade2     = '업그레이드 잔여（WINDOWS.~WS）'
+        fs_wu           = 'Windows Update 임시 파일'
+        fs_wintemp      = '임시 파일（Windows의 Temp）'
+        fs_recycle      = '휴지통'
+        fs_usertemp     = '각 사용자의 임시 파일（Temp）'
+        sm_wear         = '마모 {0}%'
+        sm_temp         = '온도 {0}℃'
+        sm_readerr      = '읽기 오류 {0}'
+        sm_hours        = '사용 {0} 시간'
+        sm_predictfail  = 'SMART가 곧 고장을 예측하고 있습니다. 즉시 백업하고 교체를 권장합니다.'
+        sm_adivise      = '이 디스크는 주의가 필요합니다（복구보다 교체 검토를）.'
+        rg_empty        = '레지스트리 백업（RegBack）이 비어 있습니다. 이 Windows에는 백업이 남아 있지 않아 여기서는 복구할 수 없습니다（시스템 복원을 시도하세요）.'
+        rg_confirm      = '레지스트리 백업（RegBack）에서 다음을 되돌립니다：{0}`n`n현재 레지스트리는 USB 로그 쪽에 저장한 뒤 교체합니다. 계속하시겠습니까？'
+        rg_restored     = '레지스트리를 되돌렸습니다：{0}'
+        rg_fail         = '레지스트리를 되돌리지 못했습니다：{0}（{1}）'
+        dr_loading      = '드라이버 목록을 읽는 중…（1～3분）'
+        dr_loadng       = '드라이버 목록을 읽지 못했습니다：'
+        dr_none         = '제거할 수 있는 서드파티 드라이버를 찾지 못했습니다.'
+        dr_title        = '제거할 드라이버 선택'
+        dr_hint         = '최신 순으로 정렬. 회색은 부팅에 관여하는 드라이버（제거하면 부팅 안 될 수 있음）.'
+        dr_when         = '날짜'
+        dr_provider     = '제공자'
+        dr_class        = '종류'
+        dr_file         = '파일'
+        dr_inf          = '등록명'
+        dr_remove       = '체크한 항목 제거'
+        dr_bootwarn     = '부팅에 관여하는 드라이버（회색）가 선택되었습니다. 제거하면 부팅 안 될 수 있습니다. 정말 계속하시겠습니까？'
+        dr_removed      = '드라이버를 제거했습니다：{0}'
+        dr_removeng     = '드라이버를 제거하지 못했습니다：{0}'
+        ad_confirm      = '내장 관리자（Administrator）를 활성화합니다. 다음에 Windows를 부팅할 때 활성화됩니다.`n（관리자가 아무도 없는 PC용. 끝나면 다시 비활성화를 권장）`n`n계속하시겠습니까？'
+        ad_ok           = '관리자（Administrator）를 활성화하는 예약을 했습니다.'
+        ad_ng           = '관리자를 활성화하는 설정을 하지 못했습니다.'
+        ad_done         = '설정했습니다. USB를 빼고 Windows를 부팅하면 Administrator로 로그인할 수 있습니다（처음에는 비밀번호 없음）.'
         cmd             = '명령 프롬프트'
         reboot          = '다시 시작'
         shutdown        = '전원 끄기'
@@ -412,6 +608,8 @@ $script:ActNames = @{
     chkdsk = 'ディスクのエラーチェック'; repair = 'システムファイルの修復'; safe = 'セーフモードの切り替え'
     backup = 'データの退避'; logs = 'ログの保存'; unlock = 'BitLocker の解除'
     imgsave = 'イメージの保存'; imgrestore = 'イメージからの復元'; pwreset = 'ローカルパスワードの消去'
+    bootloop = '自動修復ループの停止と原因調査'; regfix = 'レジストリの修復'; freespace = '空き容量の確保'
+    smart = 'ディスクの健康状態'; driver = 'ドライバーの削除'; adminon = '管理者の有効化'
 }
 
 # -----------------------------------------------------
@@ -1535,23 +1733,21 @@ function Invoke-ImageRestore($T) {
 #   ・オフラインの SYSTEM に Setup\CmdLine と SetupType=2 を書く（Windows が最初の起動で SYSTEM として実行）
 # Microsoft アカウント（オンライン）のサインインには効かない（ローカルのパスワードのみ）。
 function Get-LocalAccounts($T) {
+    # Get-ChildItem（レジストリプロバイダー）で読むと、名前が日本語でも文字化けしない
     $hs = 'HKLM\PCR_SAM'
     $names = @()
     try {
         & reg.exe load $hs (Join-Path $T.Letter 'Windows\System32\config\SAM') 2>$null | Out-Null
-        $base = "$hs\SAM\Domains\Account\Users\Names"
-        foreach ($l in (& reg.exe query $base 2>$null)) {
-            $t = ([string]$l).Trim()
-            if ($t.StartsWith($base + '\')) { $names += $t.Substring($base.Length + 1) }
-        }
-    } catch {} finally { & reg.exe unload $hs 2>$null | Out-Null }
+        $base = 'HKLM:\PCR_SAM\SAM\Domains\Account\Users\Names'
+        foreach ($k in (Get-ChildItem -LiteralPath $base -ErrorAction SilentlyContinue)) { $names += $k.PSChildName }
+    } catch {} finally { [gc]::Collect(); & reg.exe unload $hs 2>$null | Out-Null }
     return @($names)
 }
 
 function Invoke-PasswordClear($T) {
     $names = @(Get-LocalAccounts $T)
     if ($names.Count -eq 0) { Show-Msg (L 'pw_none') 'err_title' 'Warning' | Out-Null; return 1 }
-    $special = @('Guest', 'DefaultAccount', 'WDAGUtilityAccount', 'defaultuser0')
+    $special = @('Guest', 'DefaultAccount', 'WDAGUtilityAccount', 'defaultuser0', 'Administrator')
 
     $d = New-Object System.Windows.Forms.Form
     $d.Text = L 'pw_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 420); $d.StartPosition = 'CenterParent'
@@ -1570,45 +1766,357 @@ function Invoke-PasswordClear($T) {
     if ($res -ne [System.Windows.Forms.DialogResult]::OK -or $sel.Count -eq 0) { return 0 }
     if (-not (Confirm-Typed ((L 'pw_confirm') -f ($sel -join '、')) 'YES')) { return 0 }
 
-    # 起動時に走らせる小さなスクリプト（UTF-8 BOM。名前が日本語でも大丈夫なように）
-    $tmp = Join-Path $T.Letter 'Windows\Temp'
-    try { New-Item -ItemType Directory -Path $tmp -Force | Out-Null } catch {}
-    $ps1 = Join-Path $tmp 'pcpwreset.ps1'
-    $lines = New-Object System.Collections.ArrayList
-    [void]$lines.Add('$ErrorActionPreference = ''SilentlyContinue''')
+    $lines = @()
     foreach ($u in $sel) {
         $q = $u.Replace('''', '''''')
-        [void]$lines.Add('try { $e = New-Object System.Security.SecureString; Set-LocalUser -Name ''' + $q + ''' -Password $e; Enable-LocalUser -Name ''' + $q + ''' } catch {}')
-        [void]$lines.Add('cmd.exe /c ''net user "' + $u.Replace('"', '') + '" ""'' | Out-Null')
+        $lines += ('try { $e = New-Object System.Security.SecureString; Set-LocalUser -Name ''' + $q + ''' -Password $e; Enable-LocalUser -Name ''' + $q + ''' } catch {}')
+        $lines += ('cmd.exe /c ''net user "' + $u.Replace('"', '') + '" ""'' | Out-Null')
     }
-    # 自分と、起動時に実行する仕掛け（SetupType）を片付ける
-    [void]$lines.Add('try { reg.exe add "HKLM\SYSTEM\Setup" /v SetupType /t REG_DWORD /d 0 /f | Out-Null } catch {}')
-    [void]$lines.Add('try { reg.exe delete "HKLM\SYSTEM\Setup" /v CmdLine /f | Out-Null } catch {}')
-    [void]$lines.Add('try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force } catch {}')
-    try { [System.IO.File]::WriteAllText($ps1, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($true))) }
-    catch { Write-Act ((L 'pw_ng') + ' ' + $_.Exception.Message) 'Error'; return 1 }
+    if (Set-FirstBootScript $T $lines) {
+        Write-Act ((L 'pw_ok') -f ($sel -join '、')) 'OK'
+        Add-ActionRecord 'pwreset' ('パスワードを空にする予約：' + ($sel -join '、'))
+        Show-Msg (L 'pw_done') 'done_title' 'Information' | Out-Null
+        return 0
+    }
+    Write-Act (L 'pw_ng') 'Error'; Add-ActionRecord 'pwreset' '設定できず'
+    return 1
+}
 
-    # オフラインの SYSTEM に、最初の起動で流す仕掛けを書く
-    $hy = 'HKLM\PCR_PWSYS'
-    $okSet = $false
+# =====================================================
+# 次の起動で一度だけ SYSTEM として走らせる仕掛け（パスワード消去・管理者有効化で共用。v2.0.0）
+# =====================================================
+# Windows\Temp\pcfix_firstboot.ps1 に処理を書き、SYSTEM\Setup の CmdLine と SetupType=2 で
+# 最初の起動時に SYSTEM として実行させる。スクリプトは最後に自分と仕掛けを消す。
+function Set-FirstBootScript($T, [string[]]$Lines) {
+    $tmp = Join-Path $T.Letter 'Windows\Temp'
+    try { New-Item -ItemType Directory -Path $tmp -Force | Out-Null } catch {}
+    $ps1 = Join-Path $tmp 'pcfix_firstboot.ps1'
+    $all = New-Object System.Collections.ArrayList
+    [void]$all.Add('$ErrorActionPreference = ''SilentlyContinue''')
+    foreach ($l in $Lines) { [void]$all.Add($l) }
+    [void]$all.Add('try { reg.exe add "HKLM\SYSTEM\Setup" /v SetupType /t REG_DWORD /d 0 /f | Out-Null } catch {}')
+    [void]$all.Add('try { reg.exe delete "HKLM\SYSTEM\Setup" /v CmdLine /f | Out-Null } catch {}')
+    [void]$all.Add('try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force } catch {}')
+    try { [System.IO.File]::WriteAllText($ps1, ($all -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($true))) }
+    catch { return $false }
+
+    $hy = 'HKLM\PCR_FBSYS'
+    $ok = $false
     try {
         & reg.exe load $hy (Join-Path $T.Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
-        $cmd = 'cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File %SystemRoot%\Temp\pcpwreset.ps1'
+        $cmd = 'cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File %SystemRoot%\Temp\pcfix_firstboot.ps1'
         & reg.exe add "$hy\Setup" /v CmdLine /t REG_SZ /d $cmd /f 2>$null | Out-Null
         $r1 = $LASTEXITCODE
         & reg.exe add "$hy\Setup" /v SetupType /t REG_DWORD /d 2 /f 2>$null | Out-Null
-        $okSet = ($r1 -eq 0 -and $LASTEXITCODE -eq 0)
-    } catch {} finally { & reg.exe unload $hy 2>$null | Out-Null }
+        $ok = ($r1 -eq 0 -and $LASTEXITCODE -eq 0)
+    } catch {} finally { [gc]::Collect(); & reg.exe unload $hy 2>$null | Out-Null }
+    if (-not $ok) { try { Remove-Item -LiteralPath $ps1 -Force -ErrorAction SilentlyContinue } catch {} }
+    return $ok
+}
 
-    if (-not $okSet) {
-        try { Remove-Item -LiteralPath $ps1 -Force -ErrorAction SilentlyContinue } catch {}
-        Write-Act (L 'pw_ng') 'Error'; Add-ActionRecord 'pwreset' '設定できず'
+# =====================================================
+# 空き容量を作る（C が満杯で起動しない・更新できない PC 用。v2.0.0）
+# =====================================================
+function Remove-TreeContents([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try {
+        Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue |
+            ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {} }
+    } catch {}
+}
+
+function Invoke-FreeSpace($T) {
+    $W = $T.Letter
+    $items = @(
+        @{ Key = 'fs_winold';   Checked = $true;  Path = (Join-Path $W 'Windows.old');            Whole = $true },
+        @{ Key = 'fs_upgrade';  Checked = $true;  Path = (Join-Path $W '$WINDOWS.~BT');            Whole = $true },
+        @{ Key = 'fs_upgrade2'; Checked = $true;  Path = (Join-Path $W '$WINDOWS.~WS');            Whole = $true },
+        @{ Key = 'fs_wu';       Checked = $true;  Path = (Join-Path $W 'Windows\SoftwareDistribution\Download'); Whole = $false },
+        @{ Key = 'fs_wintemp';  Checked = $true;  Path = (Join-Path $W 'Windows\Temp');            Whole = $false },
+        @{ Key = 'fs_recycle';  Checked = $true;  Path = (Join-Path $W '$Recycle.Bin');            Whole = $false },
+        @{ Key = 'fs_usertemp'; Checked = $true;  Path = '*USERTEMP*';                              Whole = $false }
+    )
+    $before = $null
+    try { $before = [Math]::Round((New-Object System.IO.DriveInfo($W)).AvailableFreeSpace / 1GB, 2) } catch {}
+
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'fs_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 360); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $l0 = New-Object System.Windows.Forms.Label; $l0.Text = ((L 'fs_free_now') -f $before); $l0.SetBounds(16, 12, 528, 24)
+    $clb = New-Object System.Windows.Forms.CheckedListBox; $clb.SetBounds(16, 42, 528, 220); $clb.CheckOnClick = $true
+    foreach ($it in $items) { $i = $clb.Items.Add((L $it.Key)); $clb.SetItemChecked($i, $it.Checked) }
+    $note = New-Object System.Windows.Forms.Label; $note.Text = L 'fs_note'; $note.SetBounds(16, 270, 528, 40); $note.ForeColor = [System.Drawing.Color]::DimGray
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'fs_start'; $ok.SetBounds(316, 316, 140, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(464, 316, 80, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($l0, $clb, $note, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $res = $d.ShowDialog($script:MainForm)
+    $chosen = @(); for ($i = 0; $i -lt $items.Count; $i++) { if ($clb.GetItemChecked($i)) { $chosen += $items[$i] } }
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK -or $chosen.Count -eq 0) { return 0 }
+
+    foreach ($it in $chosen) {
+        if ($it.Path -eq '*USERTEMP*') {
+            Write-Act ((L 'fs_doing') -f (L $it.Key)) 'Info'
+            foreach ($u in @(Get-ChildItem -LiteralPath (Join-Path $W 'Users') -Directory -Force -ErrorAction SilentlyContinue)) {
+                Remove-TreeContents (Join-Path $u.FullName 'AppData\Local\Temp')
+            }
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $it.Path)) { continue }
+        Write-Act ((L 'fs_doing') -f (L $it.Key)) 'Info'
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($it.Whole) {
+            try { & takeown.exe /F $it.Path /R /D Y 2>&1 | Out-Null } catch {}
+            try { & icacls.exe $it.Path /grant '*S-1-5-32-544:F' /T /C 2>&1 | Out-Null } catch {}
+            try { Remove-Item -LiteralPath $it.Path -Recurse -Force -ErrorAction Stop }
+            catch { & cmd.exe /c ('rd /s /q "{0}"' -f $it.Path) 2>&1 | Out-Null }
+        } else {
+            Remove-TreeContents $it.Path
+        }
+    }
+    $after = $null
+    try { $after = [Math]::Round((New-Object System.IO.DriveInfo($W)).AvailableFreeSpace / 1GB, 2) } catch {}
+    if ($null -ne $before -and $null -ne $after) {
+        $freed = [Math]::Round($after - $before, 2)
+        Write-Act ((L 'fs_done') -f $before, $after, $freed) 'OK'
+        Add-ActionRecord 'freespace' ("空き {0}GB → {1}GB（+{2}GB）" -f $before, $after, $freed)
+    } else { Add-ActionRecord 'freespace' '実行' }
+    return 0
+}
+
+# =====================================================
+# 自動修復ループを止めて、原因（最後のブルースクリーン）を調べる（v2.0.0）
+# =====================================================
+$script:BugCheckNames = @{
+    0x0A = 'IRQL_NOT_LESS_OR_EQUAL'; 0x1E = 'KMODE_EXCEPTION_NOT_HANDLED'; 0x19 = 'BAD_POOL_HEADER';
+    0x3B = 'SYSTEM_SERVICE_EXCEPTION'; 0x4E = 'PFN_LIST_CORRUPT'; 0x50 = 'PAGE_FAULT_IN_NONPAGED_AREA';
+    0x7B = 'INACCESSIBLE_BOOT_DEVICE'; 0x7E = 'SYSTEM_THREAD_EXCEPTION_NOT_HANDLED'; 0x8E = 'KERNEL_MODE_EXCEPTION_NOT_HANDLED';
+    0x9F = 'DRIVER_POWER_STATE_FAILURE'; 0xC2 = 'BAD_POOL_CALLER'; 0xC4 = 'DRIVER_VERIFIER_DETECTED_VIOLATION';
+    0xC5 = 'DRIVER_CORRUPTED_EXPOOL'; 0xD1 = 'DRIVER_IRQL_NOT_LESS_OR_EQUAL'; 0xEF = 'CRITICAL_PROCESS_DIED';
+    0xF4 = 'CRITICAL_OBJECT_TERMINATION'; 0x50505050 = ''; 0x116 = 'VIDEO_TDR_ERROR'; 0x124 = 'WHEA_UNCORRECTABLE_ERROR';
+    0x133 = 'DPC_WATCHDOG_VIOLATION'; 0x139 = 'KERNEL_SECURITY_CHECK_FAILURE'
+}
+function Get-LastBugCheck($T) {
+    $md = Join-Path $T.Letter 'Windows\Minidump'
+    if (-not (Test-Path -LiteralPath $md)) { return $null }
+    $f = @(Get-ChildItem -LiteralPath $md -Filter '*.dmp' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+    if ($f.Count -eq 0) { return $null }
+    $dmp = $f[0]
+    $info = @{ File = $dmp.Name; When = $dmp.LastWriteTime.ToString('yyyy/MM/dd HH:mm'); Code = $null; Name = ''; Params = @() }
+    try {
+        $fs = [System.IO.File]::OpenRead($dmp.FullName)
+        try {
+            $buf = New-Object byte[] 96
+            [void]$fs.Read($buf, 0, 96)
+            $sig = [System.Text.Encoding]::ASCII.GetString($buf, 0, 8)
+            if ($sig -eq 'PAGEDU64') {
+                $info.Code = [System.BitConverter]::ToUInt32($buf, 0x38)
+                $info.Params = @([System.BitConverter]::ToUInt64($buf, 0x40), [System.BitConverter]::ToUInt64($buf, 0x48), [System.BitConverter]::ToUInt64($buf, 0x50), [System.BitConverter]::ToUInt64($buf, 0x58))
+            } elseif ($sig -eq 'PAGEDUMP') {
+                $info.Code = [System.BitConverter]::ToUInt32($buf, 0x38)
+                $info.Params = @([System.BitConverter]::ToUInt32($buf, 0x3C), [System.BitConverter]::ToUInt32($buf, 0x40), [System.BitConverter]::ToUInt32($buf, 0x44), [System.BitConverter]::ToUInt32($buf, 0x48))
+            }
+        } finally { $fs.Close() }
+    } catch {}
+    if ($null -ne $info.Code) {
+        $n = $script:BugCheckNames[[int]$info.Code]
+        if ($n) { $info.Name = $n }
+    }
+    return $info
+}
+
+function Invoke-StopRepairLoop($T) {
+    # 1) 自動修復ループを止める（デスクトップまで起動させて、原因を見られるようにする）
+    $S = Mount-SystemPartition $T
+    if ($S) {
+        try {
+            $bcd = Get-BcdStorePath $S
+            [void](Invoke-Tool 'bcdedit.exe' ('/store "{0}" /set {{default}} recoveryenabled No' -f $bcd))
+            [void](Invoke-Tool 'bcdedit.exe' ('/store "{0}" /set {{default}} bootstatuspolicy IgnoreAllFailures' -f $bcd))
+            & bcdedit.exe /store $bcd /deletevalue '{default}' safeboot 2>$null | Out-Null
+            Write-Act (L 'd_loop_off') 'OK'
+            Add-ActionRecord 'bootloop' '自動修復ループを止めた'
+        } finally { Dismount-SystemPartition $S }
+    } else { Write-Act (L 's_sys_none') 'Warn' }
+
+    # 2) 最後のブルースクリーンの原因を調べる
+    $bc = Get-LastBugCheck $T
+    if (-not $bc) { Write-Act (L 'd_nodump') 'Info' }
+    else {
+        if ($null -ne $bc.Code) {
+            $hex = '0x{0:X8}' -f [uint32]$bc.Code
+            $nm = if ($bc.Name) { $bc.Name } else { L 'd_unknown' }
+            Write-Act ((L 'd_bugcheck') -f $bc.When, $hex, $nm) 'Warn'
+            $p = ($bc.Params | ForEach-Object { '0x{0:X}' -f [uint64]$_ }) -join '  '
+            Write-Act ('  ' + (L 'd_params') + ' ' + $p) 'Out'
+        } else {
+            Write-Act ((L 'd_dumponly') -f $bc.When, $bc.File) 'Warn'
+        }
+    }
+    # 3) 最近入ったドライバー（怪しい順の手がかり）
+    $drv = Join-Path $T.Letter 'Windows\System32\drivers'
+    if (Test-Path -LiteralPath $drv) {
+        $recent = @(Get-ChildItem -LiteralPath $drv -Filter '*.sys' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 8)
+        if ($recent.Count) {
+            Write-Act (L 'd_recent_drv') 'Info'
+            foreach ($r in $recent) { Write-Act ('  {0}  {1}' -f $r.LastWriteTime.ToString('yyyy/MM/dd'), $r.Name) 'Out' }
+        }
+    }
+    return 0
+}
+
+# =====================================================
+# ディスクの健康状態（SMART）を見る（v2.0.0）
+# =====================================================
+function Invoke-DiskHealth {
+    $disks = @()
+    try { $disks = @(Get-PhysicalDisk -ErrorAction Stop) } catch {}
+    if ($disks.Count -eq 0) {
+        try { $disks = @(Get-Disk -ErrorAction Stop) } catch {}
+        foreach ($d in $disks) { Write-Act ('{0}  {1}  {2}GB  {3}' -f $d.Number, $d.FriendlyName, [Math]::Round($d.Size / 1GB), $d.HealthStatus) 'Info' }
+        return 0
+    }
+    # WMI の故障予測（SMART の総合判定）
+    $predict = @{}
+    try {
+        foreach ($s in @(Get-CimInstance -Namespace 'root\wmi' -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction Stop)) {
+            $predict[([string]$s.InstanceName)] = [bool]$s.PredictFailure
+        }
+    } catch {}
+    foreach ($pd in $disks) {
+        $warn = $false
+        $head = '{0}  {1}GB  {2}  ({3})' -f $pd.FriendlyName, [Math]::Round($pd.Size / 1GB), $pd.HealthStatus, $pd.MediaType
+        if ("$($pd.HealthStatus)" -notmatch 'Healthy') { $warn = $true }
+        Write-Act $head $(if ($warn) { 'Warn' } else { 'OK' })
+        try {
+            $rc = $pd | Get-StorageReliabilityCounter -ErrorAction Stop
+            if ($rc) {
+                $parts = @()
+                if ($null -ne $rc.Wear) { $parts += ((L 'sm_wear') -f $rc.Wear); if ([int]$rc.Wear -ge 80) { $warn = $true } }
+                if ($null -ne $rc.Temperature) { $parts += ((L 'sm_temp') -f $rc.Temperature) }
+                if ($null -ne $rc.ReadErrorsUncorrected -and [int64]$rc.ReadErrorsUncorrected -gt 0) { $parts += ((L 'sm_readerr') -f $rc.ReadErrorsUncorrected); $warn = $true }
+                if ($null -ne $rc.PowerOnHours) { $parts += ((L 'sm_hours') -f $rc.PowerOnHours) }
+                if ($parts.Count) { Write-Act ('  ' + ($parts -join '  ')) $(if ($warn) { 'Warn' } else { 'Out' }) }
+            }
+        } catch {}
+        $pf = $null
+        foreach ($k in $predict.Keys) { if ($k -match [regex]::Escape(([string]$pd.SerialNumber).Trim())) { $pf = $predict[$k] } }
+        if ($predict.Count -eq 1 -and $null -eq $pf) { $pf = ($predict.Values | Select-Object -First 1) }
+        if ($pf -eq $true) { Write-Act ('  ' + (L 'sm_predictfail')) 'Error'; $warn = $true }
+        if ($warn) { Write-Act ('  ' + (L 'sm_adivise')) 'Warn' }
+    }
+    Add-ActionRecord 'smart' 'ディスクの健康状態を確認'
+    return 0
+}
+
+# =====================================================
+# レジストリの破損を直す（RegBack から戻す。v2.0.0）
+# =====================================================
+function Invoke-RegistryRepair($T) {
+    $cfg = Join-Path $T.Letter 'Windows\System32\config'
+    $back = Join-Path $cfg 'RegBack'
+    $hives = @('SYSTEM', 'SOFTWARE', 'SAM', 'SECURITY', 'DEFAULT')
+    $usable = @()
+    foreach ($h in $hives) {
+        $bp = Join-Path $back $h
+        if ((Test-Path -LiteralPath $bp) -and ((Get-Item -LiteralPath $bp -Force).Length -gt 0)) { $usable += $h }
+    }
+    if ($usable.Count -eq 0) {
+        Show-Msg (L 'rg_empty') 'err_title' 'Warning' | Out-Null
+        Write-Act (L 'rg_empty') 'Warn'
         return 1
     }
-    Write-Act ((L 'pw_ok') -f ($sel -join '、')) 'OK'
-    Add-ActionRecord 'pwreset' ('パスワードを空にする予約：' + ($sel -join '、'))
-    Show-Msg (L 'pw_done') 'done_title' 'Information' | Out-Null
-    return 0
+    if (-not (Confirm-Yes ((L 'rg_confirm') -f ($usable -join ', ')))) { return 0 }
+    $bakDir = Join-Path $script:SessionDir 'config_before_regfix'
+    try { New-Item -ItemType Directory -Path $bakDir -Force | Out-Null } catch {}
+    $done = 0
+    foreach ($h in $usable) {
+        $cur = Join-Path $cfg $h
+        $bp = Join-Path $back $h
+        try {
+            if (Test-Path -LiteralPath $cur) { Copy-Item -LiteralPath $cur -Destination (Join-Path $bakDir $h) -Force -ErrorAction SilentlyContinue }
+            Copy-Item -LiteralPath $bp -Destination $cur -Force -ErrorAction Stop
+            Write-Act ((L 'rg_restored') -f $h) 'OK'
+            $done++
+        } catch { Write-Act ((L 'rg_fail') -f $h, $_.Exception.Message) 'Error' }
+    }
+    Add-ActionRecord 'regfix' ("RegBack から復元：{0} 個（元は {1}）" -f $done, $bakDir)
+    return $(if ($done -gt 0) { 0 } else { 1 })
+}
+
+# =====================================================
+# 問題ドライバーを外す（直近に入ったサードパーティの .sys。v2.0.0）
+# =====================================================
+function Invoke-DriverRemove($T) {
+    $img = $T.Letter + '\'
+    $scr = Get-ScratchDir $T
+    Write-Act (L 'dr_loading') 'Info'
+    [System.Windows.Forms.Application]::DoEvents()
+    $drivers = @()
+    try {
+        $all = Get-WindowsDriver -Path $img -ScratchDirectory $scr -ErrorAction Stop
+        foreach ($dv in $all) {
+            $when = ''; $sort = [datetime]::MinValue
+            try { if ($dv.Date) { $sort = [datetime]$dv.Date; $when = $sort.ToString('yyyy/MM/dd') } } catch {}
+            $drivers += [pscustomobject]@{ Inf = [string]$dv.Driver; Orig = [string]$dv.OriginalFileName; Provider = [string]$dv.ProviderName; Class = [string]$dv.ClassName; Boot = [bool]$dv.BootCritical; When = $when; Sort = $sort }
+        }
+    } catch {
+        Write-Act ((L 'dr_loadng') + ' ' + $_.Exception.Message) 'Error'
+        return 1
+    }
+    $drivers = @($drivers | Sort-Object Sort -Descending)
+    if ($drivers.Count -eq 0) { Show-Msg (L 'dr_none') 'done_title' 'Information' | Out-Null; return 0 }
+
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'dr_title'; $d.ClientSize = New-Object System.Drawing.Size(860, 500); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $hint = New-Object System.Windows.Forms.Label; $hint.Text = L 'dr_hint'; $hint.SetBounds(12, 10, 836, 22)
+    $lv = New-Object System.Windows.Forms.ListView; $lv.View = 'Details'; $lv.CheckBoxes = $true; $lv.FullRowSelect = $true; $lv.GridLines = $true
+    $lv.SetBounds(12, 36, 836, 404)
+    foreach ($c in @(@('dr_when', 110), @('dr_provider', 180), @('dr_class', 130), @('dr_file', 220), @('dr_inf', 120))) { [void]$lv.Columns.Add((L $c[0]), $c[1]) }
+    foreach ($dv in $drivers) {
+        $it = New-Object System.Windows.Forms.ListViewItem([string]$dv.When)
+        foreach ($v in @($dv.Provider, $dv.Class, (Split-Path $dv.Orig -Leaf), $dv.Inf)) { [void]$it.SubItems.Add([string]$v) }
+        if ($dv.Boot) { $it.ForeColor = [System.Drawing.Color]::Gray }
+        $it.Tag = $dv
+        [void]$lv.Items.Add($it)
+    }
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'dr_remove'; $ok.SetBounds(560, 452, 180, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(748, 452, 100, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($hint, $lv, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $sel = @()
+    if ($d.ShowDialog($script:MainForm) -eq [System.Windows.Forms.DialogResult]::OK) { $sel = @($lv.CheckedItems | ForEach-Object { $_.Tag }) }
+    $d.Dispose()
+    if ($sel.Count -eq 0) { return 0 }
+    if (@($sel | Where-Object { $_.Boot }).Count -gt 0) {
+        if (-not (Confirm-Yes (L 'dr_bootwarn'))) { return 0 }
+    }
+    $worst = 0
+    foreach ($dv in $sel) {
+        $code = Invoke-Tool 'dism.exe' ('/Image:{0} /ScratchDir:"{1}" /Remove-Driver /Driver:{2}' -f $img, $scr, $dv.Inf)
+        if ($code -eq 0) { Write-Act ((L 'dr_removed') -f (Split-Path $dv.Orig -Leaf)) 'OK'; Add-ActionRecord 'driver' ((Split-Path $dv.Orig -Leaf) + ' 削除') }
+        else { Write-Act ((L 'dr_removeng') -f $dv.Inf) 'Error'; $worst = $code }
+    }
+    return $worst
+}
+
+# =====================================================
+# 組み込みの管理者（Administrator）を有効にする（管理者が居なくなった PC 用。v2.0.0）
+# =====================================================
+function Invoke-EnableAdmin($T) {
+    if (-not (Confirm-Yes (L 'ad_confirm'))) { return 0 }
+    $lines = @(
+        'try { Enable-LocalUser -Name ''Administrator'' } catch {}',
+        'cmd.exe /c ''net user Administrator /active:yes'' | Out-Null'
+    )
+    if (Set-FirstBootScript $T $lines) {
+        Write-Act (L 'ad_ok') 'OK'
+        Add-ActionRecord 'adminon' '管理者（Administrator）を有効化する予約'
+        Show-Msg (L 'ad_done') 'done_title' 'Information' | Out-Null
+        return 0
+    }
+    Write-Act (L 'ad_ng') 'Error'
+    return 1
 }
 
 # ----- BitLocker の解除 -----
@@ -1740,14 +2248,33 @@ function Start-Action([string]$Key, [scriptblock]$Body) {
     }
 }
 
+# 画面に並べるメニュー（見出し sec と、ボタン k）
+$script:Menu = @(
+    @{ sec = 'first' },
+    @{ k = 'auto' },
+    @{ sec = 'boot' },
+    @{ k = 'boot' }, @{ k = 'diag' }, @{ k = 'regfix' }, @{ k = 'revert' }, @{ k = 'removepkg' },
+    @{ sec = 'disk' },
+    @{ k = 'chkdsk' }, @{ k = 'sfc' }, @{ k = 'freespace' }, @{ k = 'smart' },
+    @{ sec = 'drv' },
+    @{ k = 'driver' }, @{ k = 'logs' },
+    @{ sec = 'acct' },
+    @{ k = 'backup' }, @{ k = 'pwreset' }, @{ k = 'adminon' },
+    @{ sec = 'mode' },
+    @{ k = 'safe' }, @{ k = 'winre' },
+    @{ sec = 'loaner' },
+    @{ k = 'imgsave' }, @{ k = 'imgrestore' }
+)
+
 function New-MainForm {
     $fontName = Get-UiFontName
     $script:UiFont = New-Object System.Drawing.Font($fontName, 10)
     $fontBold = New-Object System.Drawing.Font($fontName, 10, [System.Drawing.FontStyle]::Bold)
+    $fontHead = New-Object System.Drawing.Font($fontName, 9, [System.Drawing.FontStyle]::Bold)
 
     $f = New-Object System.Windows.Forms.Form
     $f.Text = '{0}  v{1}' -f (L 'title'), $script:RecVersion
-    $f.ClientSize = New-Object System.Drawing.Size(1000, 700)
+    $f.ClientSize = New-Object System.Drawing.Size(1040, 720)
     $f.StartPosition = 'CenterScreen'
     $f.Font = $script:UiFont
     $f.BackColor = [System.Drawing.Color]::White
@@ -1760,120 +2287,108 @@ function New-MainForm {
     $hd.ForeColor = [System.Drawing.Color]::White
     $hd.BackColor = [System.Drawing.Color]::FromArgb(33, 47, 61)
     $hd.TextAlign = 'MiddleLeft'
-    $hd.SetBounds(0, 0, 1000, 54)
+    $hd.SetBounds(0, 0, 1040, 50)
     $f.Controls.Add($hd)
 
     $script:CmbLang = New-Object System.Windows.Forms.ComboBox
     $script:CmbLang.DropDownStyle = 'DropDownList'
     [void]$script:CmbLang.Items.AddRange(@('日本語', '한국어'))
     $script:CmbLang.SelectedIndex = $(if ($script:Lang -eq 'ko') { 1 } else { 0 })
-    $script:CmbLang.SetBounds(880, 14, 104, 26)
+    $script:CmbLang.SetBounds(920, 12, 104, 26)
     $f.Controls.Add($script:CmbLang); $script:CmbLang.BringToFront()
 
+    # 直す Windows の選択
     $lt = New-Object System.Windows.Forms.Label
-    $lt.Text = L 'target'; $lt.Font = $fontBold; $lt.SetBounds(14, 70, 150, 24)
+    $lt.Text = L 'target'; $lt.Font = $fontBold; $lt.SetBounds(14, 64, 120, 24)
     $f.Controls.Add($lt)
     $script:CmbTarget = New-Object System.Windows.Forms.ComboBox
     $script:CmbTarget.DropDownStyle = 'DropDownList'
-    $script:CmbTarget.SetBounds(168, 66, 560, 28)
+    $script:CmbTarget.SetBounds(140, 60, 560, 28)
     $f.Controls.Add($script:CmbTarget)
     $script:BtnRescan = New-Object System.Windows.Forms.Button
-    $script:BtnRescan.Text = L 'rescan'; $script:BtnRescan.SetBounds(738, 64, 110, 32)
+    $script:BtnRescan.Text = L 'rescan'; $script:BtnRescan.SetBounds(710, 58, 96, 30)
     $f.Controls.Add($script:BtnRescan)
     $script:BtnUnlock = New-Object System.Windows.Forms.Button
-    $script:BtnUnlock.Text = L 'unlock'; $script:BtnUnlock.SetBounds(856, 64, 130, 32)
+    $script:BtnUnlock.Text = L 'unlock'; $script:BtnUnlock.SetBounds(812, 58, 130, 30)
     $script:BtnUnlock.BackColor = [System.Drawing.Color]::FromArgb(255, 243, 224)
     $f.Controls.Add($script:BtnUnlock)
 
+    # 左：カテゴリごとのメニュー（多いのでスクロールできる）
+    $flow = New-Object System.Windows.Forms.FlowLayoutPanel
+    $flow.SetBounds(12, 100, 366, 566)
+    $flow.FlowDirection = 'TopDown'; $flow.WrapContents = $false; $flow.AutoScroll = $true
+    $flow.BorderStyle = 'FixedSingle'; $flow.BackColor = [System.Drawing.Color]::FromArgb(248, 249, 250)
+    $f.Controls.Add($flow)
+
     $tip = New-Object System.Windows.Forms.ToolTip
-    $tip.AutoPopDelay = 15000
+    $tip.AutoPopDelay = 20000; $tip.InitialDelay = 400
     $script:ActionButtons = @()
-    for ($i = 1; $i -le 13; $i++) {
-        $b = New-Object System.Windows.Forms.Button
-        $b.Text = L "b$i"
-        $b.TextAlign = 'MiddleLeft'
-        $b.SetBounds(14, (106 + ($i - 1) * 40), 310, 36)
-        $b.Tag = $i
-        if ($i -eq 1) {
-            $b.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71); $b.ForeColor = [System.Drawing.Color]::White
-            $b.FlatStyle = 'Flat'; $b.Font = $fontBold
+    foreach ($m in $script:Menu) {
+        if ($m.sec) {
+            $hl = New-Object System.Windows.Forms.Label
+            $hl.Text = L ('sec_' + $m.sec)
+            $hl.Font = $fontHead; $hl.ForeColor = [System.Drawing.Color]::FromArgb(33, 94, 120)
+            $hl.AutoSize = $false; $hl.Size = New-Object System.Drawing.Size(338, 22)
+            $hl.TextAlign = 'BottomLeft'
+            $hl.Margin = New-Object System.Windows.Forms.Padding(4, 8, 2, 0)
+            $flow.Controls.Add($hl)
+            continue
         }
-        if ($i -eq 11 -or $i -eq 12) { $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250) }   # 代替機のイメージ（青）
-        if ($i -eq 13) { $b.BackColor = [System.Drawing.Color]::FromArgb(255, 236, 225) }   # パスワード（注意・オレンジ）
-        $tip.SetToolTip($b, (L "t$i"))
-        $f.Controls.Add($b)
+        $k = $m.k
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = '  ' + (L ('lbl_' + $k))
+        $b.Tag = $k
+        $b.AutoSize = $false
+        $b.Size = New-Object System.Drawing.Size(340, $(if ($k -eq 'auto') { 46 } else { 32 }))
+        $b.TextAlign = 'MiddleLeft'
+        $b.FlatStyle = 'Flat'
+        $b.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(205, 210, 215)
+        $b.Margin = New-Object System.Windows.Forms.Padding(4, 2, 2, 1)
+        $b.BackColor = [System.Drawing.Color]::White
+        if ($k -eq 'auto') {
+            $b.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71); $b.ForeColor = [System.Drawing.Color]::White; $b.Font = $fontBold
+        } elseif ($k -eq 'imgsave' -or $k -eq 'imgrestore') {
+            $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250)
+        } elseif ($k -eq 'pwreset' -or $k -eq 'adminon') {
+            $b.BackColor = [System.Drawing.Color]::FromArgb(255, 238, 228)
+        }
+        $tip.SetToolTip($b, (L ('tip_' + $k)))
+        $b.Add_Click({ param($sender, $e) Invoke-MenuAction ([string]$sender.Tag) })
+        $flow.Controls.Add($b)
         $script:ActionButtons += $b
     }
 
+    # 右：ログ
     $script:LogBox = New-Object System.Windows.Forms.RichTextBox
     $script:LogBox.ReadOnly = $true
     $script:LogBox.BackColor = [System.Drawing.Color]::FromArgb(250, 250, 250)
-    $script:LogBox.SetBounds(338, 108, 648, 494)
+    $script:LogBox.SetBounds(390, 100, 636, 520)
     $script:LogBox.Font = New-Object System.Drawing.Font($fontName, 9)
     $f.Controls.Add($script:LogBox)
-
     $script:ProgressLabel = New-Object System.Windows.Forms.Label
     $script:ProgressLabel.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
-    $script:ProgressLabel.SetBounds(338, 608, 648, 22)
+    $script:ProgressLabel.SetBounds(390, 626, 636, 22)
     $f.Controls.Add($script:ProgressLabel)
 
+    # 下：コマンド・再起動・電源
     $bCmd = New-Object System.Windows.Forms.Button
-    $bCmd.Text = L 'cmd'; $bCmd.SetBounds(14, 646, 180, 40)
+    $bCmd.Text = L 'cmd'; $bCmd.SetBounds(14, 676, 170, 36)
     $bCmd.Add_Click({ try { Start-Process -FilePath 'cmd.exe' -WorkingDirectory 'X:\' } catch {} })
     $bReboot = New-Object System.Windows.Forms.Button
-    $bReboot.Text = L 'reboot'; $bReboot.SetBounds(756, 646, 110, 40)
+    $bReboot.Text = L 'reboot'; $bReboot.SetBounds(816, 676, 104, 36)
     $bReboot.Add_Click({ if ($script:Busy) { return }; Complete-Session; & wpeutil.exe reboot })
     $bOff = New-Object System.Windows.Forms.Button
-    $bOff.Text = L 'shutdown'; $bOff.SetBounds(876, 646, 110, 40)
+    $bOff.Text = L 'shutdown'; $bOff.SetBounds(924, 676, 104, 36)
     $bOff.Add_Click({ if ($script:Busy) { return }; Complete-Session; & wpeutil.exe shutdown })
     $f.Controls.AddRange(@($bCmd, $bReboot, $bOff))
 
-    # ----- ボタンの動き -----
     $script:BtnRescan.Add_Click({ $script:LogBox.Clear(); Find-Targets; Update-TargetList })
     $script:BtnUnlock.Add_Click({ if (-not $script:Busy) { Set-Busy $true; try { Invoke-Unlock } finally { Set-Busy $false } } })
     $script:CmbLang.Add_SelectedIndexChanged({
         $new = $(if ($script:CmbLang.SelectedIndex -eq 1) { 'ko' } else { 'ja' })
         if ($new -ne $script:Lang) { $script:Lang = $new; $script:MainForm.Tag = 'relang'; $script:MainForm.Close() }
     })
-    foreach ($b in $script:ActionButtons) {
-        $b.Add_Click({
-            param($sender, $e)
-            $n = [int]$sender.Tag
-            if ($n -eq 10) { Invoke-BootWinRE; return }
-            $T = Get-SelectedTarget
-            if (-not $T) { return }
-            switch ($n) {
-                1 {
-                    if (-not (Confirm-Yes (L 'c1'))) { return }
-                    Start-Action 'auto' {
-                        $codes = @()
-                        $codes += @(Invoke-RevertPending $T)[-1]
-                        $codes += @(Invoke-RebuildBoot $T -NoAsk)[-1]
-                        $codes += @(Invoke-DiskCheck $T $false)[-1]
-                        $codes += @(Invoke-SystemFileRepair $T -NoAsk)[-1]
-                        $bad = @($codes | Where-Object { [int]$_ -ne 0 })
-                        if ($bad.Count) { $bad[0] } else { 0 }
-                    }
-                }
-                2 { if (Confirm-Yes (L 'c2')) { Start-Action 'revert' { Invoke-RevertPending $T } } }
-                3 { Start-Action 'removepkg' { Invoke-RemoveUpdates $T } }
-                4 { if (Confirm-Yes (L 'c4')) { Start-Action 'boot' { Invoke-RebuildBoot $T } } }
-                5 {
-                    $ans = Show-Msg (L 'c5') 'confirm_title' 'Question' 'YesNoCancel'
-                    if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { Start-Action 'chkdsk' { Invoke-DiskCheck $T $false } }
-                    elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) { Start-Action 'chkdsk' { Invoke-DiskCheck $T $true } }
-                }
-                6 { if (Confirm-Yes (L 'c6')) { Start-Action 'repair' { Invoke-SystemFileRepair $T } } }
-                7 { Start-Action 'safe' { Invoke-SafeModeToggle $T } }
-                8 { Start-Action 'backup' { Invoke-Backup $T } }
-                9 { Start-Action 'logs' { Invoke-CollectLogs $T } }
-                11 { Start-Action 'imgsave' { Invoke-ImageCapture $T } }
-                12 { Start-Action 'imgrestore' { Invoke-ImageRestore $T } }
-                13 { Start-Action 'pwreset' { Invoke-PasswordClear $T } }
-            }
-        })
-    }
-    # 処理中は閉じない
+
     $f.Add_FormClosing({
         param($sender, $e)
         if ($script:Busy) { $e.Cancel = $true; return }
@@ -1888,6 +2403,49 @@ function New-MainForm {
         Write-Act (L 'ready') 'Info'
     })
     return $f
+}
+
+# ボタンが押されたときの振り分け
+function Invoke-MenuAction([string]$k) {
+    if ($script:Busy) { Show-Msg (L 'busy') 'err_title' 'Warning' | Out-Null; return }
+    if ($k -eq 'winre') { Invoke-BootWinRE; return }
+    $T = Get-SelectedTarget
+    if (-not $T) { return }
+    switch ($k) {
+        'auto' {
+            if (-not (Confirm-Yes (L 'c1'))) { return }
+            Start-Action 'auto' {
+                $codes = @()
+                $codes += @(Invoke-RevertPending $T)[-1]
+                $codes += @(Invoke-RebuildBoot $T -NoAsk)[-1]
+                $codes += @(Invoke-DiskCheck $T $false)[-1]
+                $codes += @(Invoke-SystemFileRepair $T -NoAsk)[-1]
+                $bad = @($codes | Where-Object { [int]$_ -ne 0 })
+                if ($bad.Count) { $bad[0] } else { 0 }
+            }
+        }
+        'boot'      { if (Confirm-Yes (L 'c4')) { Start-Action 'boot' { Invoke-RebuildBoot $T } } }
+        'diag'      { if (Confirm-Yes (L 'd_confirm')) { Start-Action 'bootloop' { Invoke-StopRepairLoop $T } } }
+        'regfix'    { Start-Action 'regfix' { Invoke-RegistryRepair $T } }
+        'revert'    { if (Confirm-Yes (L 'c2')) { Start-Action 'revert' { Invoke-RevertPending $T } } }
+        'removepkg' { Start-Action 'removepkg' { Invoke-RemoveUpdates $T } }
+        'chkdsk' {
+            $ans = Show-Msg (L 'c5') 'confirm_title' 'Question' 'YesNoCancel'
+            if ($ans -eq [System.Windows.Forms.DialogResult]::Yes) { Start-Action 'chkdsk' { Invoke-DiskCheck $T $false } }
+            elseif ($ans -eq [System.Windows.Forms.DialogResult]::No) { Start-Action 'chkdsk' { Invoke-DiskCheck $T $true } }
+        }
+        'sfc'       { if (Confirm-Yes (L 'c6')) { Start-Action 'repair' { Invoke-SystemFileRepair $T } } }
+        'freespace' { Start-Action 'freespace' { Invoke-FreeSpace $T } }
+        'smart'     { Start-Action 'smart' { Invoke-DiskHealth } }
+        'driver'    { Start-Action 'driver' { Invoke-DriverRemove $T } }
+        'logs'      { Start-Action 'logs' { Invoke-CollectLogs $T } }
+        'backup'    { Start-Action 'backup' { Invoke-Backup $T } }
+        'pwreset'   { Start-Action 'pwreset' { Invoke-PasswordClear $T } }
+        'adminon'   { Start-Action 'adminon' { Invoke-EnableAdmin $T } }
+        'safe'      { Start-Action 'safe' { Invoke-SafeModeToggle $T } }
+        'imgsave'   { Start-Action 'imgsave' { Invoke-ImageCapture $T } }
+        'imgrestore' { Start-Action 'imgrestore' { Invoke-ImageRestore $T } }
+    }
 }
 
 # =====================================================
