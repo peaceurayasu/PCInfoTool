@@ -5,12 +5,13 @@ param(
     [switch]$Installed,  # v1.19.0：USB からインストールした直後の起動（「インストールできました」を出す）
     [switch]$UsbOnce,    # v1.20.0：USB のまま使うと選んだあとの、管理者での起動し直し（確認画面を出さない）
     [switch]$UsbInstall, # v1.20.0：管理者でないと入れられなかったときの起動し直し（確認画面なしで入れる）
+    [switch]$Reapply,    # v1.31.0：代替機の設定（OneDrive・Edge・同期対策）のかけ直しだけして終わる（ログオン時のタスクから）
     [string]$Lang = ''   # v1.24.0：表示言語（ja / ko）。USB の画面で選んだ言語を、起動し直した側へ引き継ぐ
 )
 
 # =====================================================
 # PC情報取得ツール
-# v1.30.0
+# v1.31.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -201,9 +202,11 @@ param(
 #     登録済みなら「職場または学校にアクセス」の画面を開いて切断をうながす
 #   【v1.30.0】「代替機の同期対策」ボタンで Edge の停止もいっしょにオン／オフする（ほかのブラウザーが無ければ確かめ、
 #     「いいえ」なら Edge だけ止めない）
+#   【v1.31.0】代替機の同期対策をオンにすると、ログオンのたびに SYSTEM で動くタスク（PCInfoTool_LoanerReapply、-Reapply）を
+#     登録し、どのユーザーがサインインしても OneDrive・Edge・同期対策をかけ直す（収集・送信はしない）。オフで消す
 # =====================================================
 
-$script:AppVersion = "1.30.0"
+$script:AppVersion = "1.31.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -888,7 +891,7 @@ public class EngrowKeyState {
     } catch {}
     return $false
 }
-$script:OverrideKeyHeld = Get-ShiftKeyHeld
+$script:OverrideKeyHeld = if ($Reapply) { $false } else { Get-ShiftKeyHeld }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -1180,7 +1183,7 @@ function Invoke-UsbInstallWithProgress {
 $script:RunningFromUsbOnce = [bool]$UsbOnce
 $script:ElevateUsbInstall = $false
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $UsbOnce -and -not $Silent -and (Test-RunningFromUsb)) {
+if (-not $UsbOnce -and -not $Silent -and -not $Reapply -and (Test-RunningFromUsb)) {
     if ($UsbInstall) { $choice = 'install' }
     else { do { $choice = Show-UsbInstallDialog } while ($choice -eq 'relang') }   # v1.24.0：言語を変えたら出し直す
     if ($choice -eq 'cancel') { exit }
@@ -1387,11 +1390,14 @@ $script:I18N = @{
         btn_network         = "ネットワーク診断"
         btn_loaner          = "代替機の同期対策"
         btn_loaner_on       = "（オン）"
-        loaner_confirm_on   = "代替機の同期対策をオンにします。`n`n・OneDrive を無効にする`n・タスクバーの検索のクラウド検索・検索履歴・Web 検索を止める`n・アクティビティの履歴・Windows の設定の同期を止める`n・職場アカウント（Microsoft 365）で PC を登録させない`n・Microsoft Edge を使えなくする（先に Chrome などを既定のブラウザーに）`n`nOffice・Teams・Outlook はそのまま使えます。反映はサインインし直したあとです。`n続けますか？"
+        loaner_confirm_on   = "代替機の同期対策をオンにします。`n`n・OneDrive を無効にする`n・タスクバーの検索のクラウド検索・検索履歴・Web 検索を止める`n・アクティビティの履歴・Windows の設定の同期を止める`n・職場アカウント（Microsoft 365）で PC を登録させない`n・Microsoft Edge を使えなくする（先に Chrome などを既定のブラウザーに）`n・ログオンのたびに自動でかけ直す（どのユーザーでも。元に戻らないように）`n`nOffice・Teams・Outlook はそのまま使えます。反映はサインインし直したあとです。`n続けますか？"
         loaner_onedrive_signedin = "`n`n※ OneDrive にサインインしているユーザーがいます。同期が止まるので、お客様のファイルがアップロード済みか確かめてから進めてください。"
         loaner_confirm_off  = "代替機の同期対策を解除して、元に戻しますか？`n（OneDrive・Edge も使えるように戻ります）"
         loaner_open_workplace = "このユーザーは職場アカウント（Microsoft 365）で PC を登録しています。ツールでは消せません。`n`n「職場または学校にアクセス」の画面を開くので、アカウントを選んで「切断」してください。`n（Office のサインインはそのまま使えます）`n`n開きますか？"
         log_loaner_section  = "--- 代替機の同期対策 ---"
+        log_reapply_section = "--- 代替機の設定のかけ直し（ログオン時） ---"
+        log_reapply_task_on = "ログオンのたびに自動でかけ直すタスクを登録しました（どのユーザーでも動く。PC管理へは送りません）"
+        log_reapply_task_fail = "ログオン時のかけ直しタスクを登録できませんでした（Go! のときはかけ直します）"
         log_loaner_on       = "代替機の同期対策をオンにしました（反映はサインインし直したあと。Go! のたびにかけ直します）"
         log_loaner_off      = "代替機の同期対策を解除しました"
         log_loaner_fail     = "代替機の同期対策の変更に一部失敗しました（管理者で実行しているか確かめてください）"
@@ -1435,7 +1441,7 @@ $script:I18N = @{
         settings_edge_warn  = "Edge が起動しなくなります。先に Chrome などを入れて「既定のブラウザー」にしてください。Office・Teams の中で使う部品（WebView2）は止めないので、そのまま動きます。"
         sec_syncblock       = "代替機の同期対策（Microsoft 365）"
         settings_syncblock  = "クラウド同期・検索履歴を止める（代替機向け）"
-        note_syncblock      = "タスクバーの検索のクラウド検索・検索履歴・Web 検索、アクティビティの履歴、Windows の設定の同期、Edge のサインイン・同期を止めます。職場アカウントで PC を登録させないので、Office には「このアプリのみ」でサインインします。オンのあいだは Go! のたびにかけ直します。"
+        note_syncblock      = "タスクバーの検索のクラウド検索・検索履歴・Web 検索、アクティビティの履歴、Windows の設定の同期、Edge のサインイン・同期を止めます。職場アカウントで PC を登録させないので、Office には「このアプリのみ」でサインインします。オンのあいだは Go! とログオンのたびにかけ直します（どのユーザーでも）。"
         settings_syncblock_warn = "Office・Teams・Outlook のサインインと OneDrive の Web 版はそのまま使えます。反映はサインインし直したあと。すでに登録された職場アカウントは、設定 → アカウント → 職場または学校にアクセス から切断してください。"
         settings_autoupdate = "起動時に新しいバージョンを確認し、自動で更新する"
         settings_silent     = "常にバックグラウンドで実行する（ウィンドウを表示しない）"
@@ -1722,11 +1728,14 @@ $script:I18N = @{
         btn_network         = "네트워크 진단"
         btn_loaner          = "대체기 동기화 대책"
         btn_loaner_on       = "（켜짐）"
-        loaner_confirm_on   = "대체기 동기화 대책을 켭니다.`n`n・OneDrive 비활성화`n・작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색 중지`n・활동 기록・Windows 설정 동기화 중지`n・회사 계정（Microsoft 365）으로 PC 등록 차단`n・Microsoft Edge 사용 중지（먼저 Chrome 등을 기본 브라우저로）`n`nOffice・Teams・Outlook은 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다.`n계속하시겠습니까？"
+        loaner_confirm_on   = "대체기 동기화 대책을 켭니다.`n`n・OneDrive 비활성화`n・작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색 중지`n・활동 기록・Windows 설정 동기화 중지`n・회사 계정（Microsoft 365）으로 PC 등록 차단`n・Microsoft Edge 사용 중지（먼저 Chrome 등을 기본 브라우저로）`n・로그온할 때마다 자동으로 다시 적용（어떤 사용자든. 원래대로 돌아가지 않도록）`n`nOffice・Teams・Outlook은 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다.`n계속하시겠습니까？"
         loaner_onedrive_signedin = "`n`n※ OneDrive에 로그인한 사용자가 있습니다. 동기화가 멈추므로 고객의 파일이 업로드되었는지 확인한 후 진행해 주세요."
         loaner_confirm_off  = "대체기 동기화 대책을 해제하고 원래대로 되돌리시겠습니까？`n（OneDrive・Edge도 다시 사용할 수 있게 됩니다）"
         loaner_open_workplace = "이 사용자는 회사 계정（Microsoft 365）으로 PC를 등록했습니다. 도구로는 삭제할 수 없습니다.`n`n「회사 또는 학교 액세스」 화면을 열 테니 계정을 선택하고 「연결 끊기」를 해 주세요.`n（Office 로그인은 그대로 사용할 수 있습니다）`n`n여시겠습니까？"
         log_loaner_section  = "--- 대체기 동기화 대책 ---"
+        log_reapply_section = "--- 대체기 설정 다시 적용（로그온 시） ---"
+        log_reapply_task_on = "로그온할 때마다 자동으로 다시 적용하는 작업을 등록했습니다（어떤 사용자든 동작. PC 관리로는 보내지 않습니다）"
+        log_reapply_task_fail = "로그온 시 다시 적용 작업을 등록하지 못했습니다（Go! 때는 다시 적용합니다）"
         log_loaner_on       = "대체기 동기화 대책을 켰습니다（다시 로그인한 후 반영. Go!를 할 때마다 다시 적용합니다）"
         log_loaner_off      = "대체기 동기화 대책을 해제했습니다"
         log_loaner_fail     = "대체기 동기화 대책 변경에 일부 실패했습니다（관리자로 실행 중인지 확인해 주세요）"
@@ -1770,7 +1779,7 @@ $script:I18N = @{
         settings_edge_warn  = "Edge가 실행되지 않습니다. 먼저 Chrome 등을 설치하고 「기본 브라우저」로 지정해 주세요. Office・Teams 안에서 쓰는 부품（WebView2）은 멈추지 않으므로 그대로 동작합니다."
         sec_syncblock       = "대체기 동기화 대책（Microsoft 365）"
         settings_syncblock  = "클라우드 동기화・검색 기록 중지（대체기용）"
-        note_syncblock      = "작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색, 활동 기록, Windows 설정 동기화, Edge 로그인・동기화를 중지합니다. 회사 계정으로 PC를 등록하지 못하게 하므로 Office에는 「이 앱만」으로 로그인합니다. 켜져 있는 동안은 Go!를 할 때마다 다시 적용합니다."
+        note_syncblock      = "작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색, 활동 기록, Windows 설정 동기화, Edge 로그인・동기화를 중지합니다. 회사 계정으로 PC를 등록하지 못하게 하므로 Office에는 「이 앱만」으로 로그인합니다. 켜져 있는 동안은 Go!와 로그온할 때마다 다시 적용합니다（어떤 사용자든）."
         settings_syncblock_warn = "Office・Teams・Outlook 로그인과 웹 버전 OneDrive는 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다. 이미 등록된 회사 계정은 설정 → 계정 → 회사 또는 학교 액세스 에서 연결을 끊어 주세요."
         settings_autoupdate = "시작 시 새 버전을 확인하고 자동으로 업데이트"
         settings_silent     = "항상 백그라운드에서 실행（창을 표시하지 않음）"
@@ -2495,6 +2504,62 @@ function Get-WorkAccountJoinState {
         if ($out -match 'WorkplaceJoined\s*:\s*YES') { return 'workplace' }
     } catch {}
     return ''
+}
+
+# =====================================================
+# ログオンのたびに代替機の設定をかけ直す（v1.31.0）
+# =====================================================
+# ユーザーごとの設定（検索のクラウド・履歴など）は、そのときログオンしている人にしか書けない。
+# 自動実行（PCInfoTool_Startup）は登録した人のアカウントでしか動かず、PC管理への送信もするので、
+# 別に「どのユーザーがログオンしても SYSTEM で動き、かけ直しだけして終わる」タスクを置く。
+# 代替機の同期対策をオンにしたときに登録し、オフにしたときに消す。
+$script:ReapplyTaskName = "PCInfoTool_LoanerReapply"
+
+function Test-LoanerReapplyTask {
+    try { return [bool](Get-ScheduledTask -TaskName $script:ReapplyTaskName -ErrorAction SilentlyContinue) } catch { return $false }
+}
+
+function Set-LoanerReapplyTask {
+    param([bool]$Enable)
+    try { Unregister-ScheduledTask -TaskName $script:ReapplyTaskName -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+    if (-not $Enable) { return $true }
+    try {
+        $exe = [string]$script:AppExePath
+        if ($exe -match '\.exe$' -and $exe -notmatch '\\powershell(_ise)?\.exe$|\\pwsh\.exe$') {
+            $action = New-ScheduledTaskAction -Execute $exe -Argument "-Reapply"
+        } else {
+            $action = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"" + $script:AppExePath + "`" -Reapply")
+        }
+        # どのユーザーのログオンでも動く（ユーザーのレジストリが読み込まれるのを少し待つ）
+        $trigger = New-ScheduledTaskTrigger -AtLogOn
+        $trigger.Delay = 'PT1M'
+        $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+        Register-ScheduledTask -TaskName $script:ReapplyTaskName `
+            -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
+            -Description "PC情報取得ツール：代替機の設定（OneDrive・Edge・クラウド同期の停止）をログオンのたびにかけ直す" `
+            -Force | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# 無効にしてあるもの（OneDrive・Edge・クラウド同期の停止）だけをかけ直す
+function Invoke-LoanerReapply {
+    param([scriptblock]$Status)
+    if (Test-OneDriveDisabled) {
+        if (Set-OneDriveDisabled -Disable $true) { & $Status (T "log_onedrive_already_disabled") "Info" }
+        else { & $Status (T "log_onedrive_disable_fail") "Error" }
+    }
+    if (Test-EdgeDisabled) {
+        if (Set-EdgeDisabled -Disable $true) { & $Status (T "log_edge_reapplied") "Info" }
+        else { & $Status (T "log_edge_fail") "Error" }
+    }
+    if (Test-SyncBlockEnabled) {
+        if (Set-SyncBlock -Enable $true) { & $Status (T "log_syncblock_reapplied") "Info" }
+        else { & $Status (T "log_syncblock_fail") "Error" }
+    }
 }
 
 # =====================================================
@@ -3271,7 +3336,11 @@ function Show-SettingsForm {
             }
             if ($goEdge) { $edgeOk = Set-EdgeDisabled -Disable $chkEdgeDisable.Checked }
         }
-        if ($chkSyncBlock.Checked -ne $syncNow) { $syncOk = Set-SyncBlock -Enable $chkSyncBlock.Checked }
+        if ($chkSyncBlock.Checked -ne $syncNow) {
+            $syncOk = Set-SyncBlock -Enable $chkSyncBlock.Checked
+            # v1.31.0：ログオンのたびのかけ直しタスクも合わせる
+            if (-not (Set-LoanerReapplyTask -Enable $chkSyncBlock.Checked)) { $syncOk = $false }
+        }
 
         $problems = @()
         if (-not $hotkeyOk) { $problems += (T "err_hotkey") }
@@ -4508,6 +4577,11 @@ function Invoke-OneDriveCheck {
     if (Test-SyncBlockEnabled) {
         if (Set-SyncBlock -Enable $true) { & $Status (T "log_syncblock_reapplied") "Info" }
         else { & $Status (T "log_syncblock_fail") "Error" }
+        # v1.31.0：ログオン時のかけ直しタスクが無ければ入れる（v1.28.0〜v1.30.0 でオンにしたPC）
+        if (-not (Test-LoanerReapplyTask)) {
+            if (Set-LoanerReapplyTask -Enable $true) { & $Status (T "log_reapply_task_on") "OK" }
+            else { & $Status (T "log_reapply_task_fail") "Warn" }
+        }
         $join = Get-WorkAccountJoinState
         if ($join -eq 'workplace') { & $Status (T "log_workplace_joined") "Warn" }
         elseif ($join -eq 'aad') { & $Status (T "log_aad_joined") "Warn" }
@@ -7623,6 +7697,14 @@ function Write-EngrowLogLine {
     } catch {}
 }
 
+# v1.31.0：ログオン時のタスクから。代替機の設定をかけ直すだけで終わる（収集・送信・更新はしない）
+if ($Reapply) {
+    $statusCb = { param($Text, $Level) Write-EngrowLogLine $Text $Level }
+    Write-EngrowLogLine (T "log_reapply_section") "Info"
+    try { Invoke-LoanerReapply -Status $statusCb } catch { Write-EngrowLogLine ("かけ直しでエラー：" + $_.Exception.Message) "Error" }
+    exit
+}
+
 if ($isSilent) {
     # ----------------- サイレント（バックグラウンド）実行 -----------------
     # v1.9.0：GetNewClosure() を使うと、.ps1 で直接動かしたときにスクリプト内の関数が見えずログが出なかった
@@ -8163,7 +8245,12 @@ $btnRunLoaner.Add_Click({
         } elseif (Test-EdgeDisabled) {
             $ok3 = Set-EdgeDisabled -Disable $false
         }
-        if ($ok1 -and $ok2 -and $ok3) {
+        # v1.31.0：ログオンのたびに自動でかけ直すタスク（どのユーザーでも動く。PC管理へは送らない）
+        $ok4 = Set-LoanerReapplyTask -Enable $turnOn
+        if ($turnOn) {
+            if ($ok4) { Update-Status (T "log_reapply_task_on") "OK" } else { Update-Status (T "log_reapply_task_fail") "Warn" }
+        }
+        if ($ok1 -and $ok2 -and $ok3 -and $ok4) {
             Update-Status $(if ($turnOn) { T "log_loaner_on" } else { T "log_loaner_off" }) "OK"
         } else {
             Update-Status (T "log_loaner_fail") "Error"
