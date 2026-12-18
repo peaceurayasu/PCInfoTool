@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.28.0
+# v1.29.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -196,9 +196,12 @@ param(
 #     「クラウド同期・検索履歴を止める（代替機向け）」（検索のクラウド・履歴・Web、アクティビティ履歴、設定の同期、
 #     職場アカウントでの PC 登録、Edge のサインイン・同期をポリシーで止める）を追加。OneDrive の無効化を強くした
 #     （全ログオンユーザーの自動起動・OneDrive のタスク・エクスプローラーの表示も止める）。Go! のたびにかけ直す
+#   【v1.29.0】メイン画面の手動実行に「代替機の同期対策」ボタンを追加。押すと確認のうえ、OneDrive の無効化と
+#     クラウド同期・検索履歴の停止をまとめてオン／オフする（オンのときはボタンに「（オン）」）。職場アカウントが
+#     登録済みなら「職場または学校にアクセス」の画面を開いて切断をうながす
 # =====================================================
 
-$script:AppVersion = "1.28.0"
+$script:AppVersion = "1.29.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1380,6 +1383,17 @@ $script:I18N = @{
         btn_winupdate       = "Windows Update確認"
         btn_smb             = "SMB有効化"
         btn_network         = "ネットワーク診断"
+        btn_loaner          = "代替機の同期対策"
+        btn_loaner_on       = "（オン）"
+        loaner_confirm_on   = "代替機の同期対策をオンにします。`n`n・OneDrive を無効にする`n・タスクバーの検索のクラウド検索・検索履歴・Web 検索を止める`n・アクティビティの履歴・Windows の設定の同期を止める`n・職場アカウント（Microsoft 365）で PC を登録させない`n・Edge のサインイン・同期を止める`n`nOffice・Teams・Outlook はそのまま使えます。反映はサインインし直したあとです。`n続けますか？"
+        loaner_onedrive_signedin = "`n`n※ OneDrive にサインインしているユーザーがいます。同期が止まるので、お客様のファイルがアップロード済みか確かめてから進めてください。"
+        loaner_confirm_off  = "代替機の同期対策を解除して、元に戻しますか？`n（OneDrive も有効に戻ります）"
+        loaner_open_workplace = "このユーザーは職場アカウント（Microsoft 365）で PC を登録しています。ツールでは消せません。`n`n「職場または学校にアクセス」の画面を開くので、アカウントを選んで「切断」してください。`n（Office のサインインはそのまま使えます）`n`n開きますか？"
+        log_loaner_section  = "--- 代替機の同期対策 ---"
+        log_loaner_on       = "代替機の同期対策をオンにしました（反映はサインインし直したあと。Go! のたびにかけ直します）"
+        log_loaner_off      = "代替機の同期対策を解除しました"
+        log_loaner_fail     = "代替機の同期対策の変更に一部失敗しました（管理者で実行しているか確かめてください）"
+        log_loaner_edge_hint = "Edge そのものを止めるときは、設定 →「一時対処」の「Microsoft Edge を使えなくする」をオンにしてください"
         confirm_run         = "実行する"
         confirm_skip        = "スキップ"
         copyright           = "作成者：Peaceurayasu"
@@ -1704,6 +1718,17 @@ $script:I18N = @{
         btn_winupdate       = "Windows Update 확인"
         btn_smb             = "SMB 활성화"
         btn_network         = "네트워크 진단"
+        btn_loaner          = "대체기 동기화 대책"
+        btn_loaner_on       = "（켜짐）"
+        loaner_confirm_on   = "대체기 동기화 대책을 켭니다.`n`n・OneDrive 비활성화`n・작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색 중지`n・활동 기록・Windows 설정 동기화 중지`n・회사 계정（Microsoft 365）으로 PC 등록 차단`n・Edge 로그인・동기화 중지`n`nOffice・Teams・Outlook은 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다.`n계속하시겠습니까？"
+        loaner_onedrive_signedin = "`n`n※ OneDrive에 로그인한 사용자가 있습니다. 동기화가 멈추므로 고객의 파일이 업로드되었는지 확인한 후 진행해 주세요."
+        loaner_confirm_off  = "대체기 동기화 대책을 해제하고 원래대로 되돌리시겠습니까？`n（OneDrive도 다시 활성화됩니다）"
+        loaner_open_workplace = "이 사용자는 회사 계정（Microsoft 365）으로 PC를 등록했습니다. 도구로는 삭제할 수 없습니다.`n`n「회사 또는 학교 액세스」 화면을 열 테니 계정을 선택하고 「연결 끊기」를 해 주세요.`n（Office 로그인은 그대로 사용할 수 있습니다）`n`n여시겠습니까？"
+        log_loaner_section  = "--- 대체기 동기화 대책 ---"
+        log_loaner_on       = "대체기 동기화 대책을 켰습니다（다시 로그인한 후 반영. Go!를 할 때마다 다시 적용합니다）"
+        log_loaner_off      = "대체기 동기화 대책을 해제했습니다"
+        log_loaner_fail     = "대체기 동기화 대책 변경에 일부 실패했습니다（관리자로 실행 중인지 확인해 주세요）"
+        log_loaner_edge_hint = "Edge 자체를 중지하려면 설정 → 「임시 조치」의 「Microsoft Edge 사용 중지」를 켜 주세요"
         confirm_run         = "실행"
         confirm_skip        = "건너뛰기"
         copyright           = "제작자：Peaceurayasu"
@@ -2762,6 +2787,7 @@ function Show-HelpForm {
 ・レポート … レポートを作るか、載せる項目
 ・自動実行 … ログオン時に画面を出さずに実行するか、終わったときの通知
 ・一時対処 … Windows Update・OneDrive・Edge を止める、代替機の同期対策（お客様に確認してから）
+　代替機の同期対策は、メイン画面の「代替機の同期対策」ボタンでもまとめてオン／オフできます。
 
 ■ そのほか
 ・自動更新：起動のたびに新しい版を確かめ、あれば入れ替えます。
@@ -2847,6 +2873,7 @@ function Show-HelpForm {
 ・리포트 … 리포트를 만들지, 넣을 항목
 ・자동 실행 … 로그온 시 화면 없이 실행할지, 끝났을 때 알림
 ・임시 조치 … Windows Update・OneDrive・Edge 중지, 대체기 동기화 대책（고객에게 확인 후）
+　대체기 동기화 대책은 메인 화면의 「대체기 동기화 대책」 버튼으로도 한 번에 켜고 끌 수 있습니다.
 
 ■ 기타
 ・자동 업데이트：실행할 때마다 새 버전을 확인하고, 있으면 교체합니다.
@@ -7880,7 +7907,8 @@ $btnRunMemDiag     = New-FlatButton (T "btn_memdiag")
 $btnRunSmb         = New-FlatButton (T "btn_smb")
 $btnRunNetwork     = New-FlatButton (T "btn_network")   # v1.15.0：ネットワーク診断（テスト・機器スキャン・ping）
 $btnRunNetwork.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
-foreach ($b in @($btnRunNetwork, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb)) {
+$btnRunLoaner      = New-FlatButton (T "btn_loaner")    # v1.29.0：代替機の同期対策（OneDrive・検索履歴・職場アカウント登録）をまとめてオン／オフ
+foreach ($b in @($btnRunNetwork, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb, $btnRunLoaner)) {
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
@@ -7888,6 +7916,18 @@ $btnRunRepair.Visible      = $true   # v1.11.0：Go！では毎回自動で最�
 $btnRunDiskCleanup.Visible = -not [bool]$config.DiskCleanupEnabled
 $btnRunDefrag.Visible      = -not [bool]$config.DefragEnabled
 $btnRunWinUpdate.Visible   = -not [bool]$config.WindowsUpdateCheckEnabled
+
+# v1.29.0：代替機の同期対策ボタンは、いまの状態（オン／オフ）を文字と色で見せる
+function Update-LoanerButton {
+    if (Test-SyncBlockEnabled) {
+        $btnRunLoaner.Text = (T "btn_loaner") + (T "btn_loaner_on")
+        $btnRunLoaner.ForeColor = [System.Drawing.Color]::FromArgb(200, 100, 0)
+    } else {
+        $btnRunLoaner.Text = T "btn_loaner"
+        $btnRunLoaner.ForeColor = [System.Drawing.Color]::Black
+    }
+}
+Update-LoanerButton
 
 # ----- フッター -----
 $btnOpenLogs = New-FlatButton (T "btn_open_logs") 120 30
@@ -7956,6 +7996,7 @@ $btnSettings.Add_Click({
     $btnRunDiskCleanup.Visible = -not [bool]$script:config.DiskCleanupEnabled
     $script:ShowConsoleWindow = [bool]$script:config.ShowCommandWindow
     Update-RepairStepVisibility $script:config
+    Update-LoanerButton
 })
 
 Set-UiLangTree $form
@@ -8009,6 +8050,7 @@ function Set-ToolbarEnabled {
     $btnRunDefrag.Enabled     = $Enabled
     $btnRunWinUpdate.Enabled  = $Enabled
     $btnRunSmb.Enabled        = $Enabled
+    $btnRunLoaner.Enabled     = $Enabled
     $btnRunNetwork.Enabled    = $Enabled
     $btnRunDiskCleanup.Enabled = $Enabled
     # 実行中は設定も開けないようにし、閉じる操作も止める（v1.5.0 フリーズ対策）
@@ -8086,6 +8128,48 @@ $btnRunSmb.Add_Click({
         Invoke-EnableSmb -Status $statusCb
     } finally {
         Set-ToolbarEnabled $true
+    }
+})
+
+# v1.29.0：代替機の同期対策をまとめてオン／オフ（設定の「一時対処」の OneDrive と「クラウド同期・検索履歴を止める」を一度に）
+$btnRunLoaner.Add_Click({
+    $turnOn = -not (Test-SyncBlockEnabled)
+    if ($turnOn) {
+        $msg = T "loaner_confirm_on"
+        if (-not (Test-OneDriveDisabled) -and (Test-OneDriveSignedIn)) { $msg += (T "loaner_onedrive_signedin") }
+    } else {
+        $msg = T "loaner_confirm_off"
+    }
+    $ans = $script:UiMsg.Show($script:MainForm, $msg, (T "btn_loaner"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+    Set-ToolbarEnabled $false
+    try {
+        Update-Status (T "log_loaner_section") "Info"
+        $ok1 = Set-SyncBlock -Enable $turnOn
+        $ok2 = Set-OneDriveDisabled -Disable $turnOn
+        if ($ok1 -and $ok2) {
+            Update-Status $(if ($turnOn) { T "log_loaner_on" } else { T "log_loaner_off" }) "OK"
+        } else {
+            Update-Status (T "log_loaner_fail") "Error"
+        }
+        if ($turnOn) {
+            $join = Get-WorkAccountJoinState
+            if ($join -eq 'aad') {
+                Update-Status (T "log_aad_joined") "Warn"
+            } elseif ($join -eq 'workplace') {
+                Update-Status (T "log_workplace_joined") "Warn"
+                # すでに登録された職場アカウントはツールでは消せないので、切断する画面を開く
+                $a2 = $script:UiMsg.Show($script:MainForm, (T "loaner_open_workplace"), (T "btn_loaner"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($a2 -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    try { Start-Process "ms-settings:workplace" } catch {}
+                }
+            }
+            if (-not (Test-EdgeDisabled)) { Update-Status (T "log_loaner_edge_hint") "Info" }
+        }
+    } finally {
+        Set-ToolbarEnabled $true
+        Update-LoanerButton
     }
 })
 
