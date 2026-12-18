@@ -11,7 +11,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.31.0
+# v1.32.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -204,9 +204,12 @@ param(
 #     「いいえ」なら Edge だけ止めない）
 #   【v1.31.0】代替機の同期対策をオンにすると、ログオンのたびに SYSTEM で動くタスク（PCInfoTool_LoanerReapply、-Reapply）を
 #     登録し、どのユーザーがサインインしても OneDrive・Edge・同期対策をかけ直す（収集・送信はしない）。オフで消す
+#   【v1.32.0】代替機の同期対策をオンにしたとき（とログオン時のかけ直し）に、デスクトップとタスクバーのピン留めから
+#     Edge・OneDrive のショートカットを消す（指す先で見分ける）。Edge の更新でデスクトップに作り直させない。
+#     ボタンで切り替えたあと、再起動するか確かめ、「はい」ならすぐ再起動する
 # =====================================================
 
-$script:AppVersion = "1.31.0"
+$script:AppVersion = "1.32.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1390,12 +1393,19 @@ $script:I18N = @{
         btn_network         = "ネットワーク診断"
         btn_loaner          = "代替機の同期対策"
         btn_loaner_on       = "（オン）"
-        loaner_confirm_on   = "代替機の同期対策をオンにします。`n`n・OneDrive を無効にする`n・タスクバーの検索のクラウド検索・検索履歴・Web 検索を止める`n・アクティビティの履歴・Windows の設定の同期を止める`n・職場アカウント（Microsoft 365）で PC を登録させない`n・Microsoft Edge を使えなくする（先に Chrome などを既定のブラウザーに）`n・ログオンのたびに自動でかけ直す（どのユーザーでも。元に戻らないように）`n`nOffice・Teams・Outlook はそのまま使えます。反映はサインインし直したあとです。`n続けますか？"
+        loaner_confirm_on   = "代替機の同期対策をオンにします。`n`n・OneDrive を無効にする`n・タスクバーの検索のクラウド検索・検索履歴・Web 検索を止める`n・アクティビティの履歴・Windows の設定の同期を止める`n・職場アカウント（Microsoft 365）で PC を登録させない`n・Microsoft Edge を使えなくする（先に Chrome などを既定のブラウザーに）`n・デスクトップ・タスクバーのピン留めから Edge・OneDrive を消す`n・ログオンのたびに自動でかけ直す（どのユーザーでも。元に戻らないように）`n`nOffice・Teams・Outlook はそのまま使えます。反映はサインインし直したあとです。`n続けますか？"
         loaner_onedrive_signedin = "`n`n※ OneDrive にサインインしているユーザーがいます。同期が止まるので、お客様のファイルがアップロード済みか確かめてから進めてください。"
-        loaner_confirm_off  = "代替機の同期対策を解除して、元に戻しますか？`n（OneDrive・Edge も使えるように戻ります）"
+        loaner_confirm_off  = "代替機の同期対策を解除して、元に戻しますか？`n（OneDrive・Edge も使えるように戻ります。消したショートカット・ピン留めは戻らないので、必要なら手で付け直してください）"
         loaner_open_workplace = "このユーザーは職場アカウント（Microsoft 365）で PC を登録しています。ツールでは消せません。`n`n「職場または学校にアクセス」の画面を開くので、アカウントを選んで「切断」してください。`n（Office のサインインはそのまま使えます）`n`n開きますか？"
         log_loaner_section  = "--- 代替機の同期対策 ---"
         log_reapply_section = "--- 代替機の設定のかけ直し（ログオン時） ---"
+        log_shortcuts_removed = "デスクトップ・タスクバーのピン留めから Edge・OneDrive のショートカットを {0} 個消しました（タスクバーの表示は再起動で消えます）"
+        log_shortcuts_none  = "デスクトップ・タスクバーに Edge・OneDrive のショートカットはありませんでした"
+        loaner_restart_confirm = "設定を反映させるには再起動が必要です（検索・Edge・タスクバーの表示など）。`n`n今すぐ再起動しますか？`n※ 開いているファイルは先に保存してください。"
+        loaner_restart_workplace = "`n`n※「職場または学校にアクセス」でアカウントの切断がまだなら「いいえ」を選び、切断してから再起動してください。"
+        log_restart_now     = "再起動します"
+        log_restart_fail    = "再起動できませんでした："
+        log_restart_later   = "再起動はあとで行ってください（再起動するまで一部の設定が反映されません）"
         log_reapply_task_on = "ログオンのたびに自動でかけ直すタスクを登録しました（どのユーザーでも動く。PC管理へは送りません）"
         log_reapply_task_fail = "ログオン時のかけ直しタスクを登録できませんでした（Go! のときはかけ直します）"
         log_loaner_on       = "代替機の同期対策をオンにしました（反映はサインインし直したあと。Go! のたびにかけ直します）"
@@ -1728,12 +1738,19 @@ $script:I18N = @{
         btn_network         = "네트워크 진단"
         btn_loaner          = "대체기 동기화 대책"
         btn_loaner_on       = "（켜짐）"
-        loaner_confirm_on   = "대체기 동기화 대책을 켭니다.`n`n・OneDrive 비활성화`n・작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색 중지`n・활동 기록・Windows 설정 동기화 중지`n・회사 계정（Microsoft 365）으로 PC 등록 차단`n・Microsoft Edge 사용 중지（먼저 Chrome 등을 기본 브라우저로）`n・로그온할 때마다 자동으로 다시 적용（어떤 사용자든. 원래대로 돌아가지 않도록）`n`nOffice・Teams・Outlook은 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다.`n계속하시겠습니까？"
+        loaner_confirm_on   = "대체기 동기화 대책을 켭니다.`n`n・OneDrive 비활성화`n・작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색 중지`n・활동 기록・Windows 설정 동기화 중지`n・회사 계정（Microsoft 365）으로 PC 등록 차단`n・Microsoft Edge 사용 중지（먼저 Chrome 등을 기본 브라우저로）`n・바탕 화면・작업 표시줄 고정에서 Edge・OneDrive 삭제`n・로그온할 때마다 자동으로 다시 적용（어떤 사용자든. 원래대로 돌아가지 않도록）`n`nOffice・Teams・Outlook은 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다.`n계속하시겠습니까？"
         loaner_onedrive_signedin = "`n`n※ OneDrive에 로그인한 사용자가 있습니다. 동기화가 멈추므로 고객의 파일이 업로드되었는지 확인한 후 진행해 주세요."
-        loaner_confirm_off  = "대체기 동기화 대책을 해제하고 원래대로 되돌리시겠습니까？`n（OneDrive・Edge도 다시 사용할 수 있게 됩니다）"
+        loaner_confirm_off  = "대체기 동기화 대책을 해제하고 원래대로 되돌리시겠습니까？`n（OneDrive・Edge도 다시 사용할 수 있게 됩니다. 삭제한 바로 가기・고정은 돌아오지 않으므로 필요하면 직접 다시 만들어 주세요）"
         loaner_open_workplace = "이 사용자는 회사 계정（Microsoft 365）으로 PC를 등록했습니다. 도구로는 삭제할 수 없습니다.`n`n「회사 또는 학교 액세스」 화면을 열 테니 계정을 선택하고 「연결 끊기」를 해 주세요.`n（Office 로그인은 그대로 사용할 수 있습니다）`n`n여시겠습니까？"
         log_loaner_section  = "--- 대체기 동기화 대책 ---"
         log_reapply_section = "--- 대체기 설정 다시 적용（로그온 시） ---"
+        log_shortcuts_removed = "바탕 화면・작업 표시줄 고정에서 Edge・OneDrive 바로 가기를 {0}개 삭제했습니다（작업 표시줄 표시는 다시 시작하면 사라집니다）"
+        log_shortcuts_none  = "바탕 화면・작업 표시줄에 Edge・OneDrive 바로 가기가 없었습니다"
+        loaner_restart_confirm = "설정을 반영하려면 다시 시작해야 합니다（검색・Edge・작업 표시줄 표시 등）.`n`n지금 다시 시작하시겠습니까？`n※ 열려 있는 파일은 먼저 저장해 주세요."
+        loaner_restart_workplace = "`n`n※ 「회사 또는 학교 액세스」에서 계정 연결 끊기가 아직이라면 「아니요」를 선택하고, 연결을 끊은 후 다시 시작해 주세요."
+        log_restart_now     = "다시 시작합니다"
+        log_restart_fail    = "다시 시작하지 못했습니다："
+        log_restart_later   = "나중에 다시 시작해 주세요（다시 시작할 때까지 일부 설정이 반영되지 않습니다）"
         log_reapply_task_on = "로그온할 때마다 자동으로 다시 적용하는 작업을 등록했습니다（어떤 사용자든 동작. PC 관리로는 보내지 않습니다）"
         log_reapply_task_fail = "로그온 시 다시 적용 작업을 등록하지 못했습니다（Go! 때는 다시 적용합니다）"
         log_loaner_on       = "대체기 동기화 대책을 켰습니다（다시 로그인한 후 반영. Go!를 할 때마다 다시 적용합니다）"
@@ -2369,6 +2386,8 @@ function Test-OneDriveSignedIn {
 # 元に戻すときは、ここで書いた値だけを消す。
 $script:EdgeIfeoKeyPath   = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\msedge.exe"
 $script:EdgePolicyKeyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+$script:EdgeUpdatePolicyKeyPath = "HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate"
+$script:EdgeStableShortcutName = "CreateDesktopShortcut{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}"   # Edge 安定版
 
 function Get-EdgeBlockerPath { return (Join-Path ([Environment]::GetFolderPath('System')) 'systray.exe') }
 
@@ -2385,6 +2404,9 @@ function Set-EdgeDisabled {
             Set-ItemProperty -Path $script:EdgeIfeoKeyPath -Name 'Debugger' -Value (Get-EdgeBlockerPath) -Type String -Force
             Set-RegDword $script:EdgePolicyKeyPath 'StartupBoostEnabled' 0
             Set-RegDword $script:EdgePolicyKeyPath 'BackgroundModeEnabled' 0
+            # v1.32.0：Edge の更新でデスクトップのショートカットを作り直させない（Edge Update のポリシー）
+            Set-RegDword $script:EdgeUpdatePolicyKeyPath 'CreateDesktopShortcutDefault' 0
+            Set-RegDword $script:EdgeUpdatePolicyKeyPath $script:EdgeStableShortcutName 0
             Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
             # Edge が自分で入れるログオン時の自動起動（MicrosoftEdgeAutoLaunch_…）も消す
             foreach ($h in (Get-LoadedUserHives)) {
@@ -2403,6 +2425,10 @@ function Set-EdgeDisabled {
             if (Test-Path $script:EdgePolicyKeyPath) {
                 Remove-ItemProperty -Path $script:EdgePolicyKeyPath -Name 'StartupBoostEnabled' -ErrorAction SilentlyContinue
                 Remove-ItemProperty -Path $script:EdgePolicyKeyPath -Name 'BackgroundModeEnabled' -ErrorAction SilentlyContinue
+            }
+            if (Test-Path $script:EdgeUpdatePolicyKeyPath) {
+                Remove-ItemProperty -Path $script:EdgeUpdatePolicyKeyPath -Name 'CreateDesktopShortcutDefault' -ErrorAction SilentlyContinue
+                Remove-ItemProperty -Path $script:EdgeUpdatePolicyKeyPath -Name $script:EdgeStableShortcutName -ErrorAction SilentlyContinue
             }
         }
         return $true
@@ -2545,6 +2571,57 @@ function Set-LoanerReapplyTask {
     }
 }
 
+# v1.32.0：デスクトップとタスクバーのピン留めから、Edge・OneDrive のショートカットを消す（全ユーザー）。
+#   名前ではなく、ショートカットの指す先（msedge.exe・OneDrive.exe）で見分ける（Edge の Web アプリ＝msedge_proxy.exe は残す）。
+#   タスクバーのピン留めは、ピン留めの実体（User Pinned\TaskBar の .lnk）を消す。表示はサインインし直す・再起動で消える。
+#   戻り値：消した数
+function Remove-LoanerShortcuts {
+    param([bool]$Edge = $true, [bool]$OneDrive = $true)
+    $pattern = @()
+    if ($Edge) { $pattern += '\\msedge\.exe$' }
+    if ($OneDrive) { $pattern += '\\OneDrive\.exe$' }
+    if ($pattern.Count -eq 0) { return 0 }
+    $rx = '(' + ($pattern -join '|') + ')'
+    $nameRx = @(); if ($Edge) { $nameRx += '^Microsoft Edge' }; if ($OneDrive) { $nameRx += '^OneDrive' }
+    $nameRx = '(' + ($nameRx -join '|') + ')'
+
+    # 探す場所：みんなのデスクトップ、各ユーザーのデスクトップ（OneDrive に移したデスクトップも）、タスクバーのピン留め
+    $dirs = @(Join-Path $env:SystemDrive 'Users\Public\Desktop')
+    $profiles = @()
+    try {
+        foreach ($k in (Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction SilentlyContinue)) {
+            if ($k.PSChildName -notmatch '^S-1-5-21-[\d-]+$') { continue }
+            $pp = [string](Get-RegValue $k.PSPath 'ProfileImagePath')
+            if ($pp) { $profiles += [Environment]::ExpandEnvironmentVariables($pp) }
+        }
+    } catch {}
+    foreach ($pp in $profiles) {
+        if (-not (Test-Path $pp)) { continue }
+        $dirs += (Join-Path $pp 'Desktop')
+        foreach ($od in @(Get-ChildItem -Path $pp -Directory -Filter 'OneDrive*' -ErrorAction SilentlyContinue)) { $dirs += (Join-Path $od.FullName 'Desktop') }
+        $dirs += (Join-Path $pp 'AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
+        $dirs += (Join-Path $pp 'AppData\Roaming\Microsoft\Internet Explorer\Quick Launch')
+    }
+
+    $removed = 0
+    $sh = $null
+    try { $sh = New-Object -ComObject WScript.Shell } catch {}
+    foreach ($d in ($dirs | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $d)) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter '*.lnk' -File -ErrorAction SilentlyContinue)) {
+            $target = ''
+            try { if ($sh) { $target = [string]$sh.CreateShortcut($f.FullName).TargetPath } } catch {}
+            $hit = $false
+            if ($target) { $hit = ($target -match $rx) }
+            else { $hit = ($f.BaseName -match $nameRx) }   # 指す先が読めないショートカットは名前で見る
+            if ($hit) {
+                try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $removed++ } catch {}
+            }
+        }
+    }
+    return $removed
+}
+
 # 無効にしてあるもの（OneDrive・Edge・クラウド同期の停止）だけをかけ直す
 function Invoke-LoanerReapply {
     param([scriptblock]$Status)
@@ -2559,6 +2636,9 @@ function Invoke-LoanerReapply {
     if (Test-SyncBlockEnabled) {
         if (Set-SyncBlock -Enable $true) { & $Status (T "log_syncblock_reapplied") "Info" }
         else { & $Status (T "log_syncblock_fail") "Error" }
+        # v1.32.0：Edge の更新や新しいユーザーで戻ったショートカットも消す
+        $n = Remove-LoanerShortcuts -Edge (Test-EdgeDisabled) -OneDrive (Test-OneDriveDisabled)
+        if ($n -gt 0) { & $Status ((T "log_shortcuts_removed") -f $n) "OK" }
     }
 }
 
@@ -8250,11 +8330,18 @@ $btnRunLoaner.Add_Click({
         if ($turnOn) {
             if ($ok4) { Update-Status (T "log_reapply_task_on") "OK" } else { Update-Status (T "log_reapply_task_fail") "Warn" }
         }
+        # v1.32.0：デスクトップ・タスクバーのピン留めから Edge・OneDrive を消す
+        if ($turnOn) {
+            $n = Remove-LoanerShortcuts -Edge (Test-EdgeDisabled) -OneDrive $true
+            if ($n -gt 0) { Update-Status ((T "log_shortcuts_removed") -f $n) "OK" }
+            else { Update-Status (T "log_shortcuts_none") "Info" }
+        }
         if ($ok1 -and $ok2 -and $ok3 -and $ok4) {
             Update-Status $(if ($turnOn) { T "log_loaner_on" } else { T "log_loaner_off" }) "OK"
         } else {
             Update-Status (T "log_loaner_fail") "Error"
         }
+        $workplaceOpened = $false
         if ($turnOn) {
             $join = Get-WorkAccountJoinState
             if ($join -eq 'aad') {
@@ -8264,13 +8351,25 @@ $btnRunLoaner.Add_Click({
                 # すでに登録された職場アカウントはツールでは消せないので、切断する画面を開く
                 $a2 = $script:UiMsg.Show($script:MainForm, (T "loaner_open_workplace"), (T "btn_loaner"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
                 if ($a2 -eq [System.Windows.Forms.DialogResult]::Yes) {
-                    try { Start-Process "ms-settings:workplace" } catch {}
+                    try { Start-Process "ms-settings:workplace"; $workplaceOpened = $true } catch {}
                 }
             }
         }
     } finally {
         Set-ToolbarEnabled $true
         Update-LoanerButton
+    }
+
+    # v1.32.0：検索・Edge・タスクバーの表示は再起動（サインインし直し）で反映される。確認したら再起動する
+    $rmsg = T "loaner_restart_confirm"
+    if ($workplaceOpened) { $rmsg += (T "loaner_restart_workplace") }
+    $ar = $script:UiMsg.Show($script:MainForm, $rmsg, (T "btn_loaner"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ar -eq [System.Windows.Forms.DialogResult]::Yes) {
+        Update-Status (T "log_restart_now") "Info"
+        try { Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('System')) 'shutdown.exe') -ArgumentList '/r /t 0' -WindowStyle Hidden }
+        catch { Update-Status ((T "log_restart_fail") + " " + $_.Exception.Message) "Error" }
+    } else {
+        Update-Status (T "log_restart_later") "Warn"
     }
 })
 
