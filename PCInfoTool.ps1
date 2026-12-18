@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.27.0
+# v1.28.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -192,9 +192,13 @@ param(
 #     （ProgramData\PCInfoTool\recovery_last.txt）を、次の起動で「前回メンテナンス」に付けて PC管理へ送る
 #   【v1.27.0】ディスククリーンアップを既定でオンにした（7日ごと。前の既定のままのPCも一度だけオンにする）。
 #     通常点検の既定は「速く終わるものだけ」：時間のかかる DISM・SFC・デフラグ・Windows Update の確認はオフのまま
+#   【v1.28.0】一時対処に「Microsoft Edge を使えなくする」（IFEO で msedge.exe の起動を止める。WebView2 は動く）と
+#     「クラウド同期・検索履歴を止める（代替機向け）」（検索のクラウド・履歴・Web、アクティビティ履歴、設定の同期、
+#     職場アカウントでの PC 登録、Edge のサインイン・同期をポリシーで止める）を追加。OneDrive の無効化を強くした
+#     （全ログオンユーザーの自動起動・OneDrive のタスク・エクスプローラーの表示も止める）。Go! のたびにかけ直す
 # =====================================================
 
-$script:AppVersion = "1.27.0"
+$script:AppVersion = "1.28.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1411,6 +1415,12 @@ $script:I18N = @{
         settings_winupdate_warn = "無効にすると更新プログラムが一切適用されなくなり、セキュリティ上のリスクが高まります。トラブル時の一時的な対処として使い、解決後は必ずOFFに戻してください。"
         settings_onedrive_disable = "OneDriveを無効にする（同期・自動起動を停止）"
         settings_onedrive_warn = "無効にするとファイルのクラウド同期・バックアップが行われなくなります。OneDriveでバックアップ運用しているPCでは、無効化前に必ずお客様へ確認してください。"
+        settings_edge_disable = "Microsoft Edge を使えなくする（起動・裏での常駐を止める）"
+        settings_edge_warn  = "Edge が起動しなくなります。先に Chrome などを入れて「既定のブラウザー」にしてください。Office・Teams の中で使う部品（WebView2）は止めないので、そのまま動きます。"
+        sec_syncblock       = "代替機の同期対策（Microsoft 365）"
+        settings_syncblock  = "クラウド同期・検索履歴を止める（代替機向け）"
+        note_syncblock      = "タスクバーの検索のクラウド検索・検索履歴・Web 検索、アクティビティの履歴、Windows の設定の同期、Edge のサインイン・同期を止めます。職場アカウントで PC を登録させないので、Office には「このアプリのみ」でサインインします。オンのあいだは Go! のたびにかけ直します。"
+        settings_syncblock_warn = "Office・Teams・Outlook のサインインと OneDrive の Web 版はそのまま使えます。反映はサインインし直したあと。すでに登録された職場アカウントは、設定 → アカウント → 職場または学校にアクセス から切断してください。"
         settings_autoupdate = "起動時に新しいバージョンを確認し、自動で更新する"
         settings_silent     = "常にバックグラウンドで実行する（ウィンドウを表示しない）"
         settings_startup    = "Windowsログオン時に自動実行する（スタートアップ登録）"
@@ -1509,6 +1519,15 @@ $script:I18N = @{
         err_startup         = "スタートアップ登録の変更に失敗しました。"
         err_wu              = "Windows Updateの無効/有効化の変更に失敗しました。"
         err_od              = "OneDriveの無効/有効化の変更に失敗しました。"
+        err_edge            = "Edge を止める／戻す変更に失敗しました。"
+        err_syncblock       = "クラウド同期・検索履歴の停止の変更に失敗しました。"
+        edge_nobrowser_confirm = "Edge 以外のブラウザー（Chrome など）が見つかりません。`nこのまま Edge を止めると、インターネットが見られなくなります。`n`nそれでも止めますか？"
+        log_edge_reapplied  = "Edge の停止をかけ直しました"
+        log_edge_fail       = "Edge の停止をかけ直せませんでした"
+        log_syncblock_reapplied = "クラウド同期・検索履歴の停止をかけ直しました（いまログオンしているユーザーにも反映）"
+        log_syncblock_fail  = "クラウド同期・検索履歴の停止をかけ直せませんでした"
+        log_workplace_joined = "このユーザーは職場アカウント（Microsoft 365）で PC を登録しています。設定 → アカウント → 職場または学校にアクセス で「切断」してください（Office のサインインはそのまま使えます）"
+        log_aad_joined      = "この PC は組織（Microsoft Entra ID）に参加しています。組織の設定で OneDrive・同期が戻されることがあります。代替機なら参加を外してください"
         err_partial_save    = "設定は保存しましたが、以下の変更に失敗しました："
         err_check_admin     = "管理者権限で実行されているかご確認ください。"
         onedrive_confirm_msg = "OneDriveが有効になっています。無効化しますか？（一時的な対処用）"
@@ -1519,7 +1538,7 @@ $script:I18N = @{
         log_cleanup_skip_diskhealth = "ディスクの異常兆候によりディスククリーンアップをスキップしました"
         log_defrag_skip_diskhealth = "ディスクの異常兆候によりディスク最適化をスキップしました"
         log_onedrive_section = "--- OneDriveの確認 ---"
-        log_onedrive_already_disabled = "OneDriveは既に無効です"
+        log_onedrive_already_disabled = "OneDriveは既に無効です（念のため、自動起動・タスクの停止をかけ直しました）"
         log_onedrive_signedin_warn = "OneDriveにサインイン済みで同期設定が行われているため、自動無効化はスキップしました。無効化する場合は、先にOneDriveからサインアウトしてから再度実行してください。"
         log_onedrive_disabled_now = "OneDriveを無効化しました"
         log_onedrive_disable_fail = "OneDriveの無効化に失敗しました"
@@ -1570,7 +1589,7 @@ $script:I18N = @{
         sec_popup           = "完了のお知らせ"
         note_background     = "バックグラウンド実行では、完了ポップアップ以外の確認は出ません。ログは exe と同じフォルダーの Logs に残ります。自動実行はタスクスケジューラに「{0}」の名前で登録されます。"
         note_tempfix        = "トラブルのときの一時的な対処です。解決したら元に戻してください。"
-        note_onedrive_auto  = "Go！では、どのユーザーもサインインしていなければ自動で無効にします（使っているPCは知らせるだけ）。"
+        note_onedrive_auto  = "Go！では、どのユーザーもサインインしていなければ自動で無効にします（使っているPCは知らせるだけ）。無効のPCは Go! のたびにかけ直します。"
         console_note        = "処理中です。このウィンドウは閉じないでください（閉じると処理が中断されます）"
         console_done        = "完了しました。このウィンドウは数秒後に自動で閉じます"
         autoclose_countdown = "すべての処理が完了しました。{0}秒後に自動で閉じます"
@@ -1720,6 +1739,12 @@ $script:I18N = @{
         settings_winupdate_warn = "비활성화하면 업데이트가 전혀 적용되지 않아 보안 위험이 높아집니다. 문제 발생 시 임시 조치로만 사용하고, 해결 후에는 반드시 다시 켜 주세요."
         settings_onedrive_disable = "OneDrive 비활성화（동기화・자동 시작 중지）"
         settings_onedrive_warn = "비활성화하면 파일의 클라우드 동기화・백업이 중단됩니다. OneDrive로 백업을 운영 중인 PC에서는 비활성화 전에 반드시 고객에게 확인하세요."
+        settings_edge_disable = "Microsoft Edge 사용 중지（실행・백그라운드 상주 중지）"
+        settings_edge_warn  = "Edge가 실행되지 않습니다. 먼저 Chrome 등을 설치하고 「기본 브라우저」로 지정해 주세요. Office・Teams 안에서 쓰는 부품（WebView2）은 멈추지 않으므로 그대로 동작합니다."
+        sec_syncblock       = "대체기 동기화 대책（Microsoft 365）"
+        settings_syncblock  = "클라우드 동기화・검색 기록 중지（대체기용）"
+        note_syncblock      = "작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색, 활동 기록, Windows 설정 동기화, Edge 로그인・동기화를 중지합니다. 회사 계정으로 PC를 등록하지 못하게 하므로 Office에는 「이 앱만」으로 로그인합니다. 켜져 있는 동안은 Go!를 할 때마다 다시 적용합니다."
+        settings_syncblock_warn = "Office・Teams・Outlook 로그인과 웹 버전 OneDrive는 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다. 이미 등록된 회사 계정은 설정 → 계정 → 회사 또는 학교 액세스 에서 연결을 끊어 주세요."
         settings_autoupdate = "시작 시 새 버전을 확인하고 자동으로 업데이트"
         settings_silent     = "항상 백그라운드에서 실행（창을 표시하지 않음）"
         settings_startup    = "Windows 로그온 시 자동 실행（시작프로그램 등록）"
@@ -1818,6 +1843,15 @@ $script:I18N = @{
         err_startup         = "시작프로그램 등록 변경에 실패했습니다."
         err_wu              = "Windows Update 비활성화/활성화 변경에 실패했습니다."
         err_od              = "OneDrive 비활성화/활성화 변경에 실패했습니다."
+        err_edge            = "Edge 중지/복원 변경에 실패했습니다."
+        err_syncblock       = "클라우드 동기화・검색 기록 중지 변경에 실패했습니다."
+        edge_nobrowser_confirm = "Edge 이외의 브라우저（Chrome 등）를 찾을 수 없습니다.`n이대로 Edge를 중지하면 인터넷을 볼 수 없게 됩니다.`n`n그래도 중지하시겠습니까？"
+        log_edge_reapplied  = "Edge 중지를 다시 적용했습니다"
+        log_edge_fail       = "Edge 중지를 다시 적용하지 못했습니다"
+        log_syncblock_reapplied = "클라우드 동기화・검색 기록 중지를 다시 적용했습니다（현재 로그온한 사용자에게도 반영）"
+        log_syncblock_fail  = "클라우드 동기화・검색 기록 중지를 다시 적용하지 못했습니다"
+        log_workplace_joined = "이 사용자는 회사 계정（Microsoft 365）으로 PC를 등록했습니다. 설정 → 계정 → 회사 또는 학교 액세스 에서 「연결 끊기」를 해 주세요（Office 로그인은 그대로 사용할 수 있습니다）"
+        log_aad_joined      = "이 PC는 조직（Microsoft Entra ID）에 가입되어 있습니다. 조직 설정으로 OneDrive・동기화가 다시 켜질 수 있습니다. 대체기라면 가입을 해제해 주세요"
         err_partial_save    = "설정은 저장했지만, 다음 변경에 실패했습니다："
         err_check_admin     = "관리자 권한으로 실행 중인지 확인해 주세요."
         onedrive_confirm_msg = "OneDrive가 활성화되어 있습니다. 비활성화하시겠습니까？（임시 조치용）"
@@ -1828,7 +1862,7 @@ $script:I18N = @{
         log_cleanup_skip_diskhealth = "디스크 이상 징후로 인해 디스크 정리를 건너뛰었습니다"
         log_defrag_skip_diskhealth = "디스크 이상 징후로 인해 디스크 최적화를 건너뛰었습니다"
         log_onedrive_section = "--- OneDrive 확인 ---"
-        log_onedrive_already_disabled = "OneDrive는 이미 비활성화되어 있습니다"
+        log_onedrive_already_disabled = "OneDrive는 이미 비활성화되어 있습니다（만약을 위해 자동 시작・작업 중지를 다시 적용했습니다）"
         log_onedrive_signedin_warn = "OneDrive에 이미 로그인되어 동기화가 설정되어 있으므로 자동 비활성화를 건너뛰었습니다. 비활성화하려면 먼저 OneDrive에서 로그아웃한 후 다시 실행해 주세요."
         log_onedrive_disabled_now = "OneDrive를 비활성화했습니다"
         log_onedrive_disable_fail = "OneDrive 비활성화 실패"
@@ -1879,7 +1913,7 @@ $script:I18N = @{
         sec_popup           = "완료 알림"
         note_background     = "백그라운드 실행에서는 완료 팝업 외의 확인 창이 표시되지 않습니다. 로그는 exe와 같은 폴더의 Logs에 남습니다. 자동 실행은 작업 스케줄러에 「{0}」 이름으로 등록됩니다."
         note_tempfix        = "문제가 있을 때의 임시 조치입니다. 해결되면 원래대로 되돌려 주세요."
-        note_onedrive_auto  = "Go!에서는 어떤 사용자도 로그인하지 않았다면 자동으로 비활성화합니다（사용 중인 PC는 알리기만 함）."
+        note_onedrive_auto  = "Go!에서는 어떤 사용자도 로그인하지 않았다면 자동으로 비활성화합니다（사용 중인 PC는 알리기만 함）. 비활성화된 PC는 Go!를 할 때마다 다시 적용합니다."
         console_note        = "처리 중입니다. 이 창을 닫지 마세요（닫으면 처리가 중단됩니다）"
         console_done        = "완료되었습니다. 이 창은 몇 초 후 자동으로 닫힙니다"
         autoclose_countdown = "모든 처리가 완료되었습니다. {0}초 후 자동으로 닫힙니다"
@@ -2184,15 +2218,23 @@ function Set-OneDriveDisabled {
             }
             Set-ItemProperty -Path $script:OneDrivePolicyKeyPath -Name "DisableFileSyncNGSC" -Value 1 -Type DWord -Force
 
-            # 現在起動中のOneDriveを停止
+            # 現在起動中のOneDriveを停止（管理者なので、ほかのユーザーのものも止まる）
             Stop-Process -Name "OneDrive" -Force -ErrorAction SilentlyContinue
 
-            # サインイン時の自動起動を無効化（現在ログオン中ユーザーのみ）
-            Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "OneDrive" -ErrorAction SilentlyContinue
+            # サインイン時の自動起動を無効化
+            # v1.28.0：前は昇格したユーザー（HKCU）だけだった。いまログオンしている全ユーザーから消す
+            foreach ($h in (Get-LoadedUserHives)) {
+                Remove-ItemProperty -Path "$h\Software\Microsoft\Windows\CurrentVersion\Run" -Name "OneDrive" -ErrorAction SilentlyContinue
+            }
+            # v1.28.0：OneDrive のタスク（更新・起動）も止める。エクスプローラーの左の「OneDrive」も隠す
+            Set-OneDriveTasksEnabled -Enable $false
+            Set-OneDriveNavPane -Show $false
         } else {
             if (Test-Path $script:OneDrivePolicyKeyPath) {
                 Remove-ItemProperty -Path $script:OneDrivePolicyKeyPath -Name "DisableFileSyncNGSC" -ErrorAction SilentlyContinue
             }
+            Set-OneDriveTasksEnabled -Enable $true
+            Set-OneDriveNavPane -Show $true
 
             # 自動起動とプロセスを復元（実体exeが見つかった場合のみ）
             $oneDriveExe = "$env:LOCALAPPDATA\Microsoft\OneDrive\OneDrive.exe"
@@ -2205,6 +2247,53 @@ function Set-OneDriveDisabled {
         return $true
     } catch {
         return $false
+    }
+}
+
+# v1.28.0：いまログオンしている全ユーザーのレジストリ（HKCU と HKEY_USERS\S-1-5-21-…）
+#   管理者に昇格したとき別のアカウントになると HKCU はそのアカウントのものなので、HKEY_USERS も見る
+function Get-LoadedUserHives {
+    $list = @('HKCU:')
+    try {
+        foreach ($u in (Get-ChildItem -Path 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue)) {
+            if ($u.PSChildName -match '^S-1-5-21-[\d-]+$') { $list += ('Registry::HKEY_USERS\' + $u.PSChildName) }
+        }
+    } catch {}
+    return $list
+}
+
+# v1.28.0：DWORD を書く（キーが無ければ作る）
+function Set-RegDword([string]$Path, [string]$Name, [int]$Value) {
+    if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
+    Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force
+}
+function Get-RegValue([string]$Path, [string]$Name) {
+    try {
+        $p = Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue
+        if ($p) { return $p.$Name }
+    } catch {}
+    return $null
+}
+
+function Set-OneDriveTasksEnabled([bool]$Enable) {
+    try {
+        foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'OneDrive*' })) {
+            try {
+                if ($Enable) { [void](Enable-ScheduledTask -InputObject $t -ErrorAction SilentlyContinue) }
+                else { [void](Disable-ScheduledTask -InputObject $t -ErrorAction SilentlyContinue) }
+            } catch {}
+        }
+    } catch {}
+}
+
+# エクスプローラーの左（ナビゲーション ウィンドウ）の「OneDrive」を出す／隠す
+function Set-OneDriveNavPane([bool]$Show) {
+    $v = if ($Show) { 1 } else { 0 }
+    foreach ($k in @('Registry::HKEY_CLASSES_ROOT\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}',
+                     'Registry::HKEY_CLASSES_ROOT\Wow6432Node\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}')) {
+        try {
+            if (Test-Path $k) { Set-ItemProperty -Path $k -Name 'System.IsPinnedToNameSpaceTree' -Value $v -Type DWord -Force -ErrorAction SilentlyContinue }
+        } catch {}
     }
 }
 
@@ -2230,6 +2319,155 @@ function Test-OneDriveSignedIn {
         } catch {}
     }
     return $false
+}
+
+# =====================================================
+# Microsoft Edge を使えなくする（v1.28.0）
+# =====================================================
+# Edge は Windows の部品なので、アンインストールはできない（してもすぐ戻る）。
+# 「Image File Execution Options」で msedge.exe を起動しようとしたら何もしない
+# プログラム（systray.exe。起動してすぐ終わる）に差し替えて、起動そのものを止める。
+# Office・Teams などが中で使う WebView2（msedgewebview2.exe）は別のプログラムなので動く。
+# Edge の更新（MicrosoftEdgeUpdate）も止めない（入ったままの Edge にも脆弱性の修正は入れる）。
+# あわせて、ポリシーで裏での常駐（スタートアップ ブースト・バックグラウンド）を止める。
+# 元に戻すときは、ここで書いた値だけを消す。
+$script:EdgeIfeoKeyPath   = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\msedge.exe"
+$script:EdgePolicyKeyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+
+function Get-EdgeBlockerPath { return (Join-Path ([Environment]::GetFolderPath('System')) 'systray.exe') }
+
+function Test-EdgeDisabled {
+    $d = [string](Get-RegValue $script:EdgeIfeoKeyPath 'Debugger')
+    return [bool]($d -and $d -match 'systray\.exe')
+}
+
+function Set-EdgeDisabled {
+    param([bool]$Disable)
+    try {
+        if ($Disable) {
+            if (-not (Test-Path $script:EdgeIfeoKeyPath)) { New-Item -Path $script:EdgeIfeoKeyPath -Force | Out-Null }
+            Set-ItemProperty -Path $script:EdgeIfeoKeyPath -Name 'Debugger' -Value (Get-EdgeBlockerPath) -Type String -Force
+            Set-RegDword $script:EdgePolicyKeyPath 'StartupBoostEnabled' 0
+            Set-RegDword $script:EdgePolicyKeyPath 'BackgroundModeEnabled' 0
+            Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
+            # Edge が自分で入れるログオン時の自動起動（MicrosoftEdgeAutoLaunch_…）も消す
+            foreach ($h in (Get-LoadedUserHives)) {
+                $run = "$h\Software\Microsoft\Windows\CurrentVersion\Run"
+                try {
+                    $p = Get-ItemProperty -Path $run -ErrorAction SilentlyContinue
+                    if ($p) {
+                        foreach ($n in @($p.PSObject.Properties.Name | Where-Object { $_ -like 'MicrosoftEdgeAutoLaunch*' })) {
+                            Remove-ItemProperty -Path $run -Name $n -ErrorAction SilentlyContinue
+                        }
+                    }
+                } catch {}
+            }
+        } else {
+            if (Test-EdgeDisabled) { Remove-ItemProperty -Path $script:EdgeIfeoKeyPath -Name 'Debugger' -ErrorAction SilentlyContinue }
+            if (Test-Path $script:EdgePolicyKeyPath) {
+                Remove-ItemProperty -Path $script:EdgePolicyKeyPath -Name 'StartupBoostEnabled' -ErrorAction SilentlyContinue
+                Remove-ItemProperty -Path $script:EdgePolicyKeyPath -Name 'BackgroundModeEnabled' -ErrorAction SilentlyContinue
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# Edge 以外のブラウザー（Chrome・Firefox など）が入っているか。Windows に登録されたブラウザーの一覧から見る
+function Test-OtherBrowserInstalled {
+    $roots = @('HKLM:\SOFTWARE\Clients\StartMenuInternet', 'HKLM:\SOFTWARE\WOW6432Node\Clients\StartMenuInternet')
+    foreach ($h in (Get-LoadedUserHives)) { $roots += "$h\Software\Clients\StartMenuInternet" }
+    foreach ($r in $roots) {
+        try {
+            if (-not (Test-Path $r)) { continue }
+            foreach ($k in (Get-ChildItem -Path $r -ErrorAction SilentlyContinue)) {
+                if ($k.PSChildName -notmatch '^(Microsoft Edge|IEXPLORE\.EXE)') { return $true }
+            }
+        } catch {}
+    }
+    return $false
+}
+
+# =====================================================
+# クラウド同期・検索履歴を止める（代替機向け。v1.28.0）
+# =====================================================
+# 代替機でお客様が Office（Microsoft 365）にサインインすると、Windows にも職場アカウントが
+# 登録され（「すべてのアプリにサインインしたままにする」→「組織によるデバイスの管理を許可」）、
+# タスクバーの検索に、そのアカウントの最近使ったファイル・検索履歴（クラウド検索）が出たり、
+# Edge が自動でサインインして履歴を同期したりする。OneDrive を止めても、これは止まらない。
+# ここでは Microsoft のポリシー（グループポリシーと同じレジストリ）で、それらを止める。
+#   ・Windows 検索：クラウド検索・Web 検索・検索ボックスの候補（最近の検索）を止める
+#   ・アクティビティの履歴（タイムライン）を集めない・送らない
+#   ・Windows の設定の同期を止める
+#   ・職場アカウントで PC を登録させない（Office は「このアプリのみ」のサインインになる）
+#   ・Edge のサインイン・同期を止める
+# ユーザーごとの設定（検索のクラウド・履歴）は、いまログオンしているユーザーに書く。
+# あとから別のユーザーがサインインしたときのために、Go! のたびにかけ直す。
+$script:SyncBlockHklm = @(
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search', 'AllowCloudSearch', 0),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search', 'DisableWebSearch', 1),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search', 'ConnectedSearchUseWeb', 0),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer', 'DisableSearchBoxSuggestions', 1),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\System', 'EnableActivityFeed', 0),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\System', 'PublishUserActivities', 0),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\System', 'UploadUserActivities', 0),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync', 'DisableSettingSync', 2),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync', 'DisableSettingSyncUserOverride', 1),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\WorkplaceJoin', 'BlockAADWorkplaceJoin', 1),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'BrowserSignin', 0),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'SyncDisabled', 1),
+    @('HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'ImplicitSignInEnabled', 0)
+)
+# ユーザーごと（キーは各ユーザーのレジストリの下）。3つ目は止めるときの値、4つ目は戻すときの値（$null は消す）
+$script:SyncBlockUser = @(
+    @('Software\Microsoft\Windows\CurrentVersion\SearchSettings', 'IsMSACloudSearchEnabled', 0, 1),
+    @('Software\Microsoft\Windows\CurrentVersion\SearchSettings', 'IsAADCloudSearchEnabled', 0, 1),
+    @('Software\Microsoft\Windows\CurrentVersion\SearchSettings', 'IsDeviceSearchHistoryEnabled', 0, 1),
+    @('Software\Policies\Microsoft\Windows\Explorer', 'DisableSearchBoxSuggestions', 1, $null)
+)
+
+function Test-SyncBlockEnabled {
+    $a = Get-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' 'AllowCloudSearch'
+    $b = Get-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WorkplaceJoin' 'BlockAADWorkplaceJoin'
+    return [bool](($null -ne $a) -and ([int]$a -eq 0) -and ($null -ne $b) -and ([int]$b -eq 1))
+}
+
+function Set-SyncBlock {
+    param([bool]$Enable)
+    try {
+        foreach ($e in $script:SyncBlockHklm) {
+            if ($Enable) { Set-RegDword $e[0] $e[1] $e[2] }
+            elseif (Test-Path $e[0]) { Remove-ItemProperty -Path $e[0] -Name $e[1] -ErrorAction SilentlyContinue }
+        }
+        foreach ($h in (Get-LoadedUserHives)) {
+            foreach ($e in $script:SyncBlockUser) {
+                $p = "$h\" + $e[0]
+                try {
+                    if ($Enable) { Set-RegDword $p $e[1] $e[2] }
+                    elseif ($null -ne $e[3]) { if (Test-Path $p) { Set-RegDword $p $e[1] $e[3] } }
+                    elseif (Test-Path $p) { Remove-ItemProperty -Path $p -Name $e[1] -ErrorAction SilentlyContinue }
+                } catch {}
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# この PC が職場アカウントで登録されているか（dsregcmd /status の WorkplaceJoined / AzureAdJoined）。
+# 戻り値：'workplace'（ユーザーが職場アカウントを登録）／'aad'（PC ごと Entra 参加）／''（なし・調べられない）
+function Get-WorkAccountJoinState {
+    try {
+        $exe = Join-Path ([Environment]::GetFolderPath('System')) 'dsregcmd.exe'
+        if (-not (Test-Path $exe)) { return '' }
+        $out = (& $exe /status 2>$null) -join "`n"
+        if ($out -match 'AzureAdJoined\s*:\s*YES') { return 'aad' }
+        if ($out -match 'WorkplaceJoined\s*:\s*YES') { return 'workplace' }
+    } catch {}
+    return ''
 }
 
 # =====================================================
@@ -2468,6 +2706,8 @@ function Show-HelpForm {
 ■ OneDrive の確認
 ・だれもサインインしていない → その場で無効にします（確認は出ません）。
 ・サインインして使っている → 止めずに、メッセージで知らせるだけです。
+・無効にしてある → 念のため、かけ直します（あとからサインインした人の自動起動も止める）。
+・設定の「一時対処」で Edge の停止・代替機の同期対策をオンにしてあれば、それもかけ直します。
 
 ■ ネットワーク診断（青い「ネットワーク診断」ボタン）
 ・ネットワークテスト … 開くとすぐ始まります。ルーター → DNS → インターネット →
@@ -2521,7 +2761,7 @@ function Show-HelpForm {
 ・メンテナンス … 復元ポイント、クリーンアップ・デフラグ（と間隔）、DISM・SFC（と間隔）
 ・レポート … レポートを作るか、載せる項目
 ・自動実行 … ログオン時に画面を出さずに実行するか、終わったときの通知
-・一時対処 … Windows Update・OneDrive を止める（お客様に確認してから）
+・一時対処 … Windows Update・OneDrive・Edge を止める、代替機の同期対策（お客様に確認してから）
 
 ■ そのほか
 ・自動更新：起動のたびに新しい版を確かめ、あれば入れ替えます。
@@ -2561,6 +2801,8 @@ function Show-HelpForm {
 ■ OneDrive 확인
 ・아무도 로그인하지 않음 → 바로 비활성화합니다（확인 창 없음）.
 ・로그인해서 사용 중 → 멈추지 않고 메시지로 알리기만 합니다.
+・이미 비활성화됨 → 만약을 위해 다시 적용합니다（나중에 로그인한 사람의 자동 시작도 중지）.
+・설정의 「임시 조치」에서 Edge 중지・대체기 동기화 대책을 켰다면 그것도 다시 적용합니다.
 
 ■ 네트워크 진단（파란 「네트워크 진단」 버튼）
 ・네트워크 테스트 … 열면 바로 시작됩니다. 라우터 → DNS → 인터넷 →
@@ -2604,7 +2846,7 @@ function Show-HelpForm {
 ・유지보수 … 복원 지점, 정리・조각 모음（와 간격）, DISM・SFC（와 간격）
 ・리포트 … 리포트를 만들지, 넣을 항목
 ・자동 실행 … 로그온 시 화면 없이 실행할지, 끝났을 때 알림
-・임시 조치 … Windows Update・OneDrive 중지（고객에게 확인 후）
+・임시 조치 … Windows Update・OneDrive・Edge 중지, 대체기 동기화 대책（고객에게 확인 후）
 
 ■ 기타
 ・자동 업데이트：실행할 때마다 새 버전을 확인하고, 있으면 교체합니다.
@@ -2899,6 +3141,16 @@ function Show-SettingsForm {
     $chkOneDriveDisable = Add-Check (T "settings_onedrive_disable") (Test-OneDriveDisabled)
     [void](Add-Note ("※ " + (T "settings_onedrive_warn")) 50 20 $clrWarn)
     [void](Add-Note (T "note_onedrive_auto") 34 20)
+    # v1.28.0：Edge を使えなくする／代替機向けにクラウド同期・検索履歴を止める
+    Add-Section "Microsoft Edge"
+    $edgeNow = Test-EdgeDisabled
+    $chkEdgeDisable = Add-Check (T "settings_edge_disable") $edgeNow
+    [void](Add-Note ("※ " + (T "settings_edge_warn")) 50 20 $clrWarn)
+    Add-Section (T "sec_syncblock")
+    $syncNow = Test-SyncBlockEnabled
+    $chkSyncBlock = Add-Check (T "settings_syncblock") $syncNow
+    [void](Add-Note (T "note_syncblock") 96 20)
+    [void](Add-Note ("※ " + (T "settings_syncblock_warn")) 66 20 $clrWarn)
 
     # ----- 下の帯：バージョンと 保存／キャンセル -----
     $lblVer = New-Object System.Windows.Forms.Label
@@ -2980,6 +3232,17 @@ function Show-SettingsForm {
         if ($chkStartup.Checked -ne $startupNow) { $startupOk = Set-EngrowStartup -Enable $chkStartup.Checked }
         if ($chkWuDisable.Checked -ne (Test-WindowsUpdateDisabled)) { $wuOk = Set-WindowsUpdateDisabled -Disable $chkWuDisable.Checked }
         if ($chkOneDriveDisable.Checked -ne (Test-OneDriveDisabled)) { $odOk = Set-OneDriveDisabled -Disable $chkOneDriveDisable.Checked }
+        # v1.28.0：Edge を止めるとき、ほかのブラウザーが無ければ確かめる（インターネットが見られなくなるため）
+        $edgeOk = $true; $syncOk = $true
+        if ($chkEdgeDisable.Checked -ne $edgeNow) {
+            $goEdge = $true
+            if ($chkEdgeDisable.Checked -and -not (Test-OtherBrowserInstalled)) {
+                $ans = $script:UiMsg.Show($f, (T "edge_nobrowser_confirm"), (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { $goEdge = $false }
+            }
+            if ($goEdge) { $edgeOk = Set-EdgeDisabled -Disable $chkEdgeDisable.Checked }
+        }
+        if ($chkSyncBlock.Checked -ne $syncNow) { $syncOk = Set-SyncBlock -Enable $chkSyncBlock.Checked }
 
         $problems = @()
         if (-not $hotkeyOk) { $problems += (T "err_hotkey") }
@@ -2990,6 +3253,8 @@ function Show-SettingsForm {
         if (-not $startupOk) { $problems += (T "err_startup") }
         if (-not $wuOk)      { $problems += (T "err_wu") }
         if (-not $odOk)      { $problems += (T "err_od") }
+        if (-not $edgeOk)    { $problems += (T "err_edge") }
+        if (-not $syncOk)    { $problems += (T "err_syncblock") }
 
         if ($problems.Count -eq 0) {
             $script:UiMsg.Show($f, (T "msg_saved"), (T "msg_saved_title"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
@@ -4193,20 +4458,30 @@ function Invoke-OneDriveCheck {
     & $Status (T "log_onedrive_section") "Info"
 
     if (Test-OneDriveDisabled) {
+        # v1.28.0：無効でも、かけ直す（あとからサインインしたユーザーの自動起動・止まっていたタスクも止める）
+        [void](Set-OneDriveDisabled -Disable $true)
         & $Status (T "log_onedrive_already_disabled") "Info"
-        return
-    }
-
-    if (Test-OneDriveSignedIn) {
+    } elseif (Test-OneDriveSignedIn) {
         & $Status (T "log_onedrive_signedin_warn") "Warn"
-        return
-    }
-
-    # v1.11.0：誰もサインインしていない（使っていない）なら、確認なしですぐ無効にする
-    if (Set-OneDriveDisabled -Disable $true) {
+    } elseif (Set-OneDriveDisabled -Disable $true) {
+        # v1.11.0：誰もサインインしていない（使っていない）なら、確認なしですぐ無効にする
         & $Status (T "log_onedrive_disabled_now") "OK"
     } else {
         & $Status (T "log_onedrive_disable_fail") "Error"
+    }
+
+    # v1.28.0：設定の「一時対処」でオンにした Edge の停止・クラウド同期の停止を、Go! のたびにかけ直す
+    #   （ユーザーごとの設定は、そのときログオンしている人にしか書けないため。Office の更新などで戻ることもある）
+    if (Test-EdgeDisabled) {
+        if (Set-EdgeDisabled -Disable $true) { & $Status (T "log_edge_reapplied") "Info" }
+        else { & $Status (T "log_edge_fail") "Error" }
+    }
+    if (Test-SyncBlockEnabled) {
+        if (Set-SyncBlock -Enable $true) { & $Status (T "log_syncblock_reapplied") "Info" }
+        else { & $Status (T "log_syncblock_fail") "Error" }
+        $join = Get-WorkAccountJoinState
+        if ($join -eq 'workplace') { & $Status (T "log_workplace_joined") "Warn" }
+        elseif ($join -eq 'aad') { & $Status (T "log_aad_joined") "Warn" }
     }
 }
 
