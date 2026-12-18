@@ -17,6 +17,7 @@
 #  10. 純正の回復環境（WinRE）で再起動（スタートアップ修復・復元ポイントなど）
 #  11. イメージを保存（DISM /Capture-Image。代替機の貸出前の状態を丸ごと残す）
 #  12. イメージから戻す（フォーマット → DISM /Apply-Image → bcdboot。返却後に貸出前へ戻す）
+#      ディスクが1台だけの PC は、C を縮めて PC の中に保存領域（PCIMAGES。Windows には見せない）を作って保存できる
 #
 # やったことは USB の PCRecoveryLogs と、直した PC の ProgramData\PCInfoTool に残す。
 # 次に Windows が起動して PCInfoTool が動くと、その記録を PC管理へ送る。
@@ -25,7 +26,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '1.1.0'
+$script:RecVersion = '1.2.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -108,6 +109,17 @@ $script:Str = @{
         i_res_apply_ng  = 'イメージを戻せませんでした。この PC は今は起動しません。原因（ログ）を確かめて、もう一度「12. イメージから戻す」をしてください。'
         i_res_boot_ng   = '起動の仕組みを作り直せませんでした。「4. 起動の仕組みを作り直す」を試してください。'
         i_res_ok        = '{0} のイメージに戻しました。USB を抜いて再起動してください。'
+        i_loc_name      = 'この PC の中の保存領域'
+        i_loc_make      = '（この PC の中に保存領域を作る ― ディスクが1台のとき）'
+        i_loc_size      = '保存領域の大きさ（最大 {0} GB）：'
+        i_loc_cannot    = 'この PC の中に保存領域を作るにも、C ドライブを縮められる量（{0} GB）が足りません（目安 {1} GB）。'
+        i_loc_confirm   = '{0} を縮めて、空いたところに {1} GB の保存領域を作ります。`n`n・保存領域は Windows のエクスプローラーには出ません`n・縮めたあとも C には {2} GB 以上の空きを残します`n・同じディスクなので、ディスクが壊れたときはイメージも失われます`n`n大事なデータがあるなら、やめて先に退避してください。'
+        i_loc_shrink    = '> {0} を縮めます：{1} GB → {2} GB'
+        i_loc_made      = '保存領域（{0} GB）を作りました：{1}'
+        i_loc_ng        = '保存領域を作れませんでした（C の中身はそのままです）：'
+        i_loc_nodl_ng   = '保存領域を Windows から隠す設定ができませんでした（Windows でドライブとして見えることがあります）'
+        i_old_delete    = '保存先の空きが足りません。この PC の古いイメージ（{0} 個：{1}）を古い順に消して空けますか？'
+        i_old_deleted   = '古いイメージを消しました：{0}'
         cmd             = 'コマンドプロンプト'
         reboot          = '再起動'
         shutdown        = '電源を切る'
@@ -247,6 +259,17 @@ $script:Str = @{
         i_res_apply_ng  = '이미지를 되돌리지 못했습니다. 이 PC는 지금 부팅되지 않습니다. 원인（로그）을 확인하고 다시「12. 이미지로 되돌리기」를 하세요.'
         i_res_boot_ng   = '부팅 구성을 다시 만들지 못했습니다.「4. 부팅 구성 다시 만들기」를 시도하세요.'
         i_res_ok        = '{0}의 이미지로 되돌렸습니다. USB를 빼고 다시 시작하세요.'
+        i_loc_name      = '이 PC 안의 저장 영역'
+        i_loc_make      = '（이 PC 안에 저장 영역 만들기 ― 디스크가 1개일 때）'
+        i_loc_size      = '저장 영역 크기（최대 {0} GB）：'
+        i_loc_cannot    = '이 PC 안에 저장 영역을 만들기에도 C 드라이브를 줄일 수 있는 양（{0} GB）이 부족합니다（기준 {1} GB）.'
+        i_loc_confirm   = '{0}을 줄이고, 비운 곳에 {1} GB의 저장 영역을 만듭니다.`n`n・저장 영역은 Windows 탐색기에 표시되지 않습니다`n・줄인 뒤에도 C에는 {2} GB 이상의 여유 공간을 남깁니다`n・같은 디스크이므로 디스크가 고장 나면 이미지도 잃게 됩니다`n`n중요한 데이터가 있다면 그만두고 먼저 백업하세요.'
+        i_loc_shrink    = '> {0}을 줄입니다：{1} GB → {2} GB'
+        i_loc_made      = '저장 영역（{0} GB）을 만들었습니다：{1}'
+        i_loc_ng        = '저장 영역을 만들지 못했습니다（C의 내용은 그대로입니다）：'
+        i_loc_nodl_ng   = '저장 영역을 Windows에서 숨기는 설정을 하지 못했습니다（Windows에서 드라이브로 보일 수 있습니다）'
+        i_old_delete    = '저장 위치의 여유 공간이 부족합니다. 이 PC의 오래된 이미지（{0}개：{1}）를 오래된 순으로 지워 공간을 만드시겠습니까？'
+        i_old_deleted   = '오래된 이미지를 지웠습니다：{0}'
         cmd             = '명령 프롬프트'
         reboot          = '다시 시작'
         shutdown        = '전원 끄기'
@@ -533,6 +556,7 @@ function Get-LockedVolumes {
 $script:Targets = @()
 $script:LastTarget = $null   # 最後に作業した Windows（作業の記録はここに残す）
 function Find-Targets {
+    [void](Mount-LocalImagePartition)   # v1.2.0：PC の中の保存領域（PCIMAGES）があれば文字を割り当てる
     $found = @()
     foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
         $letter = $d.Name.Substring(0, 2)
@@ -1061,43 +1085,173 @@ function Confirm-Typed([string]$Text, [string]$Word) {
     return ($res -eq [System.Windows.Forms.DialogResult]::OK -and $typed -ceq $Word)
 }
 
+# ----- PC の中の保存領域（HDD / SSD が1台だけの PC 用。v1.2.0） -----
+# C ドライブを縮めて、空いたところに NTFS のパーティション（ラベル PCIMAGES）を作る。
+# Windows からはドライブ文字を付けない（エクスプローラーに出ない）。WinPE では見つけたら文字を割り当てる。
+# 同じディスクなので、ディスクが壊れたときはイメージも失われる（代替機を元に戻すための置き場所）。
+$script:LocalImgLabel = 'PCIMAGES'
+$script:LocalImgLetter = $null
+$script:CKeepFreeGB = 15   # 縮めたあとも C に残す空き（お客様が使う分）
+
+function Get-LocalImagePartition {
+    try {
+        foreach ($p in @(Get-Partition -ErrorAction Stop)) {
+            try {
+                $v = $p | Get-Volume -ErrorAction Stop
+                if ($v -and $v.FileSystemLabel -eq $script:LocalImgLabel) { return $p }
+            } catch {}
+        }
+    } catch {}
+    return $null
+}
+
+# 見つけたら文字を割り当てて、保存先・イメージ探しに出てくるようにする
+function Mount-LocalImagePartition {
+    $p = Get-LocalImagePartition
+    if (-not $p) { $script:LocalImgLetter = $null; return $null }
+    $existing = @($p.AccessPaths | Where-Object { $_ -match '^[A-Z]:\\$' })
+    if ($existing.Count) { $script:LocalImgLetter = $existing[0].Substring(0, 2); return $script:LocalImgLetter }
+    $c = Get-FreeLetter
+    if (-not $c) { return $null }
+    try {
+        Add-PartitionAccessPath -DiskNumber $p.DiskNumber -PartitionNumber $p.PartitionNumber -AccessPath "$($c):\" -ErrorAction Stop
+        $script:LocalImgLetter = "$($c):"
+    } catch { $script:LocalImgLetter = $null }
+    return $script:LocalImgLetter
+}
+
+# C をどこまで縮められるか（GB）。0 なら作れない
+function Get-LocalImageMaxGB($T) {
+    try {
+        $cp = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop
+        $sup = Get-PartitionSupportedSize -DiskNumber $cp.DiskNumber -PartitionNumber $cp.PartitionNumber -ErrorAction Stop
+        $di = New-Object System.IO.DriveInfo($T.Letter)
+        $used = $di.TotalSize - $di.AvailableFreeSpace
+        $byMin = $cp.Size - $sup.SizeMin
+        $byFree = $cp.Size - $used - ($script:CKeepFreeGB * 1GB)
+        $max = [Math]::Min($byMin, $byFree)
+        if ($max -le 0) { return 0 }
+        return [Math]::Floor($max / 1GB)
+    } catch { return 0 }
+}
+
+function New-LocalImagePartition($T, [int]$SizeGB) {
+    $cp = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop
+    $sizeBytes = [int64]$SizeGB * 1GB
+    $newC = [int64]([Math]::Floor(($cp.Size - $sizeBytes) / 1MB) * 1MB)
+    Write-Act ((L 'i_loc_shrink') -f $T.Letter, [Math]::Round($cp.Size / 1GB, 1), [Math]::Round($newC / 1GB, 1)) 'Cmd'
+    Resize-Partition -DiskNumber $cp.DiskNumber -PartitionNumber $cp.PartitionNumber -Size $newC -ErrorAction Stop
+    $offset = [int64]$cp.Offset + $newC
+    $disk = Get-Disk -Number $cp.DiskNumber -ErrorAction Stop
+    $np = $null
+    if ($disk.PartitionStyle -eq 'GPT') {
+        $np = New-Partition -DiskNumber $cp.DiskNumber -Offset $offset -Size ($sizeBytes - 1MB) -GptType '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}' -ErrorAction Stop
+    } else {
+        $np = New-Partition -DiskNumber $cp.DiskNumber -Offset $offset -Size ($sizeBytes - 1MB) -MbrType IFS -ErrorAction Stop
+    }
+    Format-Volume -Partition $np -FileSystem NTFS -NewFileSystemLabel $script:LocalImgLabel -Force -Confirm:$false -ErrorAction Stop | Out-Null
+    # Windows ではドライブ文字を付けない（お客様に見せない・触らせない）
+    try { Set-Partition -DiskNumber $np.DiskNumber -PartitionNumber $np.PartitionNumber -NoDefaultDriveLetter $true -ErrorAction Stop }
+    catch { Write-Act (L 'i_loc_nodl_ng') 'Warn' }
+    $letter = Mount-LocalImagePartition
+    if (-not $letter) { throw 'no drive letter' }
+    try {
+        [System.IO.File]::WriteAllText((Join-Path $letter 'README_PCIMAGES.txt'), "PC 回復 USB（PCInfoTool）の代替機イメージの保存領域です。消さないでください。`r`n消すときは、ディスクの管理でこのボリュームを削除し、C ドライブを拡張します。", (New-Object System.Text.UTF8Encoding($true)))
+    } catch {}
+    Write-Act ((L 'i_loc_made') -f $SizeGB, $letter) 'OK'
+    return $letter
+}
+
+# 保存先の空きが足りないとき、同じ PC の古いイメージを消して空ける
+function Remove-OldImages([string]$Letter, [string]$Key, [double]$NeedGB) {
+    $dir = Join-Path $Letter ('PCImages\' + $Key)
+    if (-not (Test-Path -LiteralPath $dir)) { return $false }
+    $olds = @(Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
+    if ($olds.Count -eq 0) { return $false }
+    if (-not (Confirm-Yes ((L 'i_old_delete') -f $olds.Count, ($olds | ForEach-Object { $_.Name }) -join ', '))) { return $false }
+    foreach ($o in $olds) {
+        try { Remove-Item -LiteralPath $o.FullName -Recurse -Force -ErrorAction Stop; Write-Act ((L 'i_old_deleted') -f $o.Name) 'Info' } catch {}
+        $free = [Math]::Round((New-Object System.IO.DriveInfo($Letter)).AvailableFreeSpace / 1GB, 1)
+        if ($free -ge $NeedGB) { break }
+    }
+    return $true
+}
+
 function Invoke-ImageCapture($T) {
-    $dests = Get-ImageDestinations $T.Letter
-    if ($dests.Count -eq 0) { Show-Msg (L 'i_no_dest') 'err_title' 'Warning' | Out-Null; return 1 }
+    [void](Mount-LocalImagePartition)
+    $dests = @(Get-ImageDestinations $T.Letter)
     $usedGB = 0
     try { $di = New-Object System.IO.DriveInfo($T.Letter); $usedGB = [Math]::Round(($di.TotalSize - $di.AvailableFreeSpace) / 1GB, 1) } catch {}
     $needGB = [Math]::Ceiling($usedGB * 0.7)
+    # PC の中の保存領域がまだ無ければ、「作る」を選べるようにする
+    $canMake = (-not $script:LocalImgLetter)
+    $maxGB = if ($canMake) { Get-LocalImageMaxGB $T } else { 0 }
+    if ($dests.Count -eq 0 -and $maxGB -lt $needGB) { Show-Msg ((L 'i_no_dest') + "`n`n" + ((L 'i_loc_cannot') -f $maxGB, $needGB)) 'err_title' 'Warning' | Out-Null; return 1 }
 
     $d = New-Object System.Windows.Forms.Form
-    $d.Text = L 'i_cap_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 280); $d.StartPosition = 'CenterParent'
+    $d.Text = L 'i_cap_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 330); $d.StartPosition = 'CenterParent'
     $d.Font = $script:UiFont; $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
     $l0 = New-Object System.Windows.Forms.Label; $l0.Text = ((L 'i_cap_size') -f $usedGB, $needGB); $l0.SetBounds(16, 14, 528, 44)
     $l1 = New-Object System.Windows.Forms.Label; $l1.Text = L 'i_dest'; $l1.SetBounds(16, 66, 120, 24)
     $cd = New-Object System.Windows.Forms.ComboBox; $cd.DropDownStyle = 'DropDownList'; $cd.SetBounds(140, 62, 404, 26)
-    foreach ($x in $dests) { [void]$cd.Items.Add(('{0}  {1}  （{2}）' -f $x.Letter, $x.Label, ((L 'k_free') -f $x.FreeGB))) }
-    # 空きが足りる中で、いちばん空いているものを選んでおく
-    $best = 0; for ($i = 0; $i -lt $dests.Count; $i++) { if ($dests[$i].FreeGB -gt $dests[$best].FreeGB) { $best = $i } }
-    $cd.SelectedIndex = $best
-    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'i_memo'; $l2.SetBounds(16, 104, 120, 24)
-    $tm = New-Object System.Windows.Forms.TextBox; $tm.SetBounds(140, 100, 404, 26); $tm.Text = L 'i_memo_default'
-    $l3 = New-Object System.Windows.Forms.Label; $l3.Text = L 'i_cap_hint'; $l3.SetBounds(16, 136, 528, 90); $l3.ForeColor = [System.Drawing.Color]::DimGray
-    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'i_cap_start'; $ok.SetBounds(300, 230, 140, 36); $ok.DialogResult = 'OK'
-    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 230, 96, 36); $cn.DialogResult = 'Cancel'
-    $d.Controls.AddRange(@($l0, $l1, $cd, $l2, $tm, $l3, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    foreach ($x in $dests) {
+        $nm = if ($x.Letter -eq $script:LocalImgLetter) { L 'i_loc_name' } else { $x.Label }
+        [void]$cd.Items.Add(('{0}  {1}  （{2}）' -f $x.Letter, $nm, ((L 'k_free') -f $x.FreeGB)))
+    }
+    $makeIdx = -1
+    if ($canMake -and $maxGB -ge $needGB) { $makeIdx = $cd.Items.Add((L 'i_loc_make')) }
+    # 外付けを優先。無ければ PC の中
+    $best = 0
+    for ($i = 0; $i -lt $dests.Count; $i++) { if ($dests[$i].FreeGB -gt $dests[$best].FreeGB) { $best = $i } }
+    $cd.SelectedIndex = $(if ($dests.Count) { $best } else { $makeIdx })
+    $lsz = New-Object System.Windows.Forms.Label; $lsz.Text = ((L 'i_loc_size') -f $maxGB); $lsz.SetBounds(30, 100, 330, 24)
+    $nsz = New-Object System.Windows.Forms.NumericUpDown; $nsz.SetBounds(364, 98, 90, 26)
+    $mn = [double][Math]::Max(1, [double]$needGB); $mx = [double][Math]::Max($mn, [double]$maxGB)
+    $nsz.Maximum = [decimal]$mx; $nsz.Minimum = [decimal]$mn
+    $nsz.Value = [decimal][Math]::Min($mx, [Math]::Max($mn, [Math]::Ceiling([double]$needGB * 1.3)))
+    $lgb = New-Object System.Windows.Forms.Label; $lgb.Text = 'GB'; $lgb.SetBounds(460, 100, 40, 24)
+    $showSize = { $on = ($cd.SelectedIndex -eq $makeIdx -and $makeIdx -ge 0); $lsz.Visible = $on; $nsz.Visible = $on; $lgb.Visible = $on }
+    $cd.Add_SelectedIndexChanged($showSize); & $showSize
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'i_memo'; $l2.SetBounds(16, 140, 120, 24)
+    $tm = New-Object System.Windows.Forms.TextBox; $tm.SetBounds(140, 136, 404, 26); $tm.Text = L 'i_memo_default'
+    $l3 = New-Object System.Windows.Forms.Label; $l3.Text = L 'i_cap_hint'; $l3.SetBounds(16, 172, 528, 100); $l3.ForeColor = [System.Drawing.Color]::DimGray
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'i_cap_start'; $ok.SetBounds(300, 282, 140, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 282, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($l0, $l1, $cd, $lsz, $nsz, $lgb, $l2, $tm, $l3, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
     $res = $d.ShowDialog($script:MainForm)
-    $dest = $dests[$cd.SelectedIndex]
+    $sel = $cd.SelectedIndex
+    $sizeGB = [int]$nsz.Value
     $memo = ($tm.Text -replace '["\r\n]', ' ').Trim()
     $d.Dispose()
-    if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return 0 }
-    if ($dest.FreeGB -lt $needGB) {
-        if (-not (Confirm-Yes ((L 'i_cap_low') -f $dest.FreeGB, $needGB))) { return 0 }
-    }
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK -or $sel -lt 0) { return 0 }
 
     $serial = Get-PcSerial
     $pcName = if ($T.Name) { $T.Name } else { 'PC' }
     $key = ConvertTo-SafeName $(if ($serial) { $serial } else { $pcName })
+
+    if ($sel -eq $makeIdx) {
+        # C を縮めて保存領域を作る（打ち込んで確かめる）
+        if (-not (Confirm-Typed ((L 'i_loc_confirm') -f $T.Letter, $sizeGB, $script:CKeepFreeGB) 'YES')) { return 0 }
+        try { $letter = New-LocalImagePartition $T $sizeGB }
+        catch {
+            Write-Act ((L 'i_loc_ng') + ' ' + $_.Exception.Message) 'Error'
+            Add-ActionRecord 'imgsave' 'PC の中の保存領域を作れず中止'
+            return 1
+        }
+        $destLetter = $letter
+        $destFree = [Math]::Round((New-Object System.IO.DriveInfo($letter)).AvailableFreeSpace / 1GB, 1)
+    } else {
+        $destLetter = $dests[$sel].Letter
+        $destFree = $dests[$sel].FreeGB
+    }
+    if ($destFree -lt $needGB) {
+        [void](Remove-OldImages $destLetter $key $needGB)
+        $destFree = [Math]::Round((New-Object System.IO.DriveInfo($destLetter)).AvailableFreeSpace / 1GB, 1)
+        if ($destFree -lt $needGB -and -not (Confirm-Yes ((L 'i_cap_low') -f $destFree, $needGB))) { return 0 }
+    }
+
     $stamp = Get-Date -Format 'yyyyMMdd_HHmm'
-    $dir = Join-Path $dest.Letter ('PCImages\{0}\{1}' -f $key, $stamp)
+    $dir = Join-Path $destLetter ('PCImages\{0}\{1}' -f $key, $stamp)
     try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { Write-Act ('フォルダーを作れませんでした：' + $_.Exception.Message) 'Error'; return 1 }
     $wim = Join-Path $dir 'image.wim'
     Write-Act ((L 'i_cap_to') -f $wim) 'Info'
@@ -1108,15 +1262,16 @@ function Invoke-ImageCapture($T) {
         Add-ActionRecord 'imgsave' "失敗（コード $code）"
         return $(if ($code -ne 0) { $code } else { 1 })
     }
-    $sizeGB = 0
-    try { $sizeGB = [Math]::Round((Get-Item -LiteralPath $wim).Length / 1GB, 1) } catch {}
+    $imgGB = 0
+    try { $imgGB = [Math]::Round((Get-Item -LiteralPath $wim).Length / 1GB, 1) } catch {}
+    $where = if ($destLetter -eq $script:LocalImgLetter) { 'PC内' } else { $destLetter }
     $info = @(
         "Serial=$serial", "PCName=$pcName", "Product=$($T.Product)", "Build=$($T.Build)", "Date=$(Get-Date -Format 'yyyy/MM/dd HH:mm')",
-        "UsedGB=$usedGB", "ImageGB=$sizeGB", "VolumeGB=$($T.SizeGB)", "Firmware=$(Get-FirmwareType)", "Memo=$memo"
+        "UsedGB=$usedGB", "ImageGB=$imgGB", "VolumeGB=$($T.SizeGB)", "Firmware=$(Get-FirmwareType)", "Memo=$memo"
     )
     try { [System.IO.File]::WriteAllLines((Join-Path $dir 'info.txt'), $info, (New-Object System.Text.UTF8Encoding($true))) } catch {}
-    Write-Act ((L 'i_cap_ok') -f $wim, $sizeGB) 'OK'
-    Add-ActionRecord 'imgsave' ("$stamp（$memo）→ $($dest.Letter) $sizeGB GB")
+    Write-Act ((L 'i_cap_ok') -f $wim, $imgGB) 'OK'
+    Add-ActionRecord 'imgsave' ("$stamp（$memo）→ $where $imgGB GB")
     return 0
 }
 
@@ -1136,6 +1291,7 @@ function Find-SavedImages([string]$Exclude) {
                 if (-not (Test-Path -LiteralPath $wim)) { continue }
                 $h = Read-ImageInfo $inf.FullName
                 $h['Wim'] = $wim
+                if ($l -eq $script:LocalImgLetter) { $h['Where'] = (L 'i_loc_name') } else { $h['Where'] = $wim }
                 $h['Match'] = [bool]($serial -and $h['Serial'] -and ($h['Serial'] -eq $serial))
                 $list += $h
             }
@@ -1159,7 +1315,7 @@ function Invoke-ImageRestore($T) {
     foreach ($c in @(@('i_col_date', 130), @('i_col_pc', 120), @('i_col_serial', 130), @('i_col_memo', 180), @('i_col_size', 70), @('i_col_path', 150))) { [void]$lv.Columns.Add((L $c[0]), $c[1]) }
     foreach ($h in $imgs) {
         $it = New-Object System.Windows.Forms.ListViewItem([string]$h['Date'])
-        foreach ($v in @($h['PCName'], $h['Serial'], $h['Memo'], ("$($h['ImageGB']) GB"), $h['Wim'])) { [void]$it.SubItems.Add([string]$v) }
+        foreach ($v in @($h['PCName'], $h['Serial'], $h['Memo'], ("$($h['ImageGB']) GB"), $h['Where'])) { [void]$it.SubItems.Add([string]$v) }
         if (-not $h['Match']) { $it.ForeColor = [System.Drawing.Color]::Gray }
         [void]$lv.Items.Add($it)
     }
