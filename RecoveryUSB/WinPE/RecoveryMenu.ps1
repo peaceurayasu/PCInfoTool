@@ -15,6 +15,8 @@
 #   8. データを退避する（ユーザーのフォルダーを robocopy でコピー）
 #   9. ログを保存する（失敗の原因が分かるログを USB に集める）
 #  10. 純正の回復環境（WinRE）で再起動（スタートアップ修復・復元ポイントなど）
+#  11. イメージを保存（DISM /Capture-Image。代替機の貸出前の状態を丸ごと残す）
+#  12. イメージから戻す（フォーマット → DISM /Apply-Image → bcdboot。返却後に貸出前へ戻す）
 #
 # やったことは USB の PCRecoveryLogs と、直した PC の ProgramData\PCInfoTool に残す。
 # 次に Windows が起動して PCInfoTool が動くと、その記録を PC管理へ送る。
@@ -23,7 +25,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '1.0.0'
+$script:RecVersion = '1.1.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -71,6 +73,41 @@ $script:Str = @{
         t8              = '直す前に、デスクトップ・ドキュメント・写真などを USB や外付けディスクにコピーします。'
         t9              = '失敗の原因が分かるログを USB に集めます（CBS.log・SrtTrail.txt・イベントログなど）。'
         t10             = 'USB の中の純正の回復環境で起動し直します（スタートアップ修復・システムの復元など）。'
+        b11             = '11. イメージを保存（貸出前）'
+        b12             = '12. イメージから戻す（返却後）'
+        t11             = 'Windows のドライブを丸ごとイメージ（WIM）にして、外付けディスクなどに保存します。代替機を貸し出す前に。'
+        t12             = '保存したイメージの時点に戻します。あとから入れたソフト・ファイルはすべて消えます。代替機が返ってきたら。'
+        i_type          = '続けるには、半角大文字で {0} と入れてください：'
+        i_no_dest       = 'イメージの保存先にできるドライブ（NTFS / exFAT）が見つかりません。外付けの SSD / HDD をつないで「探し直す」を押してください。'
+        i_cap_title     = 'イメージを保存'
+        i_cap_size      = 'Windows のドライブの使用量：{0} GB（保存先に {1} GB くらいの空きが要ります）'
+        i_dest          = '保存先：'
+        i_memo          = 'メモ：'
+        i_memo_default  = '貸出前'
+        i_cap_hint      = 'Office のライセンス認証・PCInfoTool の「代替機の同期対策」・更新まで済ませた、お客様に渡せる状態で保存してください。30分〜1時間ほどかかります（使用量と保存先の速さしだい）。USB 3.0 以上の外付け SSD がおすすめです。Windows の「再起動」から USB で起動してください（「シャットダウン」のあとだと高速スタートアップで正しく保存できないことがあります）。'
+        i_cap_start     = '保存を始める'
+        i_cap_low       = '保存先の空き（{0} GB）が足りないかもしれません（目安 {1} GB）。それでも続けますか？'
+        i_cap_to        = '保存先：{0}'
+        i_cap_ok        = 'イメージを保存しました：{0}（{1} GB）'
+        i_none          = '保存したイメージが見つかりません。イメージの入った外付けディスクをつないで「探し直す」を押してください（PCImages フォルダーを探します）。'
+        i_res_title     = 'イメージから戻す'
+        i_res_hint      = 'この PC（シリアル {0}）のイメージが上に並びます。灰色はほかの PC のイメージです。戻すイメージを選んでください。'
+        i_col_date      = '保存した日時'
+        i_col_pc        = 'PC 名'
+        i_col_serial    = 'シリアル'
+        i_col_memo      = 'メモ'
+        i_col_size      = '大きさ'
+        i_col_path      = '場所'
+        i_res_start     = 'このイメージに戻す'
+        i_res_other     = 'このイメージはほかの PC（シリアル {0}）のものです。この PC はシリアル {1} です。`n`nほかの PC のイメージを戻すと、起動しない・ライセンス認証が外れることがあります。本当に続けますか？'
+        i_res_noserial  = 'シリアルが読めないので、同じ PC のイメージか確かめられません。PC 名と日時を確かめてから続けてください。続けますか？'
+        i_res_small     = 'このイメージ（使用量 {0} GB）は、この PC の Windows のドライブ（{1} GB）に入りきりません。'
+        i_res_confirm   = '{0} の中身をすべて消して、イメージの時点に戻します。`n`n直す Windows：{1}`n戻すイメージ：{2}（{3}）`n`nイメージのあとに入れたソフト・保存したファイルはすべて消えます。お客様のデータが残っていそうなら、やめて先に「8. データを退避する」をしてください。'
+        i_res_formatted = 'Windows のドライブをフォーマットしました'
+        i_res_format_ng = 'フォーマットできませんでした（Windows はそのままです）：'
+        i_res_apply_ng  = 'イメージを戻せませんでした。この PC は今は起動しません。原因（ログ）を確かめて、もう一度「12. イメージから戻す」をしてください。'
+        i_res_boot_ng   = '起動の仕組みを作り直せませんでした。「4. 起動の仕組みを作り直す」を試してください。'
+        i_res_ok        = '{0} のイメージに戻しました。USB を抜いて再起動してください。'
         cmd             = 'コマンドプロンプト'
         reboot          = '再起動'
         shutdown        = '電源を切る'
@@ -175,6 +212,41 @@ $script:Str = @{
         t8              = '복구 전에 바탕 화면・문서・사진 등을 USB나 외장 디스크에 복사합니다.'
         t9              = '실패 원인을 알 수 있는 로그를 USB에 모읍니다（CBS.log・SrtTrail.txt・이벤트 로그 등）.'
         t10             = 'USB 안의 기본 복구 환경으로 다시 시작합니다（시동 복구・시스템 복원 등）.'
+        b11             = '11. 이미지 저장（대여 전）'
+        b12             = '12. 이미지로 되돌리기（반납 후）'
+        t11             = 'Windows 드라이브를 통째로 이미지（WIM）로 만들어 외장 디스크 등에 저장합니다. 대체기를 대여하기 전에.'
+        t12             = '저장한 이미지 시점으로 되돌립니다. 이후에 설치한 소프트웨어・파일은 모두 지워집니다. 대체기가 반납되면.'
+        i_type          = '계속하려면 반각 대문자로 {0} 를 입력하세요：'
+        i_no_dest       = '이미지 저장 위치로 쓸 드라이브（NTFS / exFAT）를 찾을 수 없습니다. 외장 SSD / HDD를 연결하고「다시 찾기」를 누르세요.'
+        i_cap_title     = '이미지 저장'
+        i_cap_size      = 'Windows 드라이브 사용량：{0} GB（저장 위치에 {1} GB 정도의 여유 공간이 필요합니다）'
+        i_dest          = '저장 위치：'
+        i_memo          = '메모：'
+        i_memo_default  = '대여 전'
+        i_cap_hint      = 'Office 정품 인증・PCInfoTool의「대체기 동기화 대책」・업데이트까지 마친, 고객에게 건넬 수 있는 상태로 저장하세요. 30분～1시간 정도 걸립니다（사용량과 저장 위치의 속도에 따라）. USB 3.0 이상의 외장 SSD를 추천합니다. Windows의「다시 시작」에서 USB로 부팅하세요（「종료」후에는 빠른 시작 때문에 제대로 저장되지 않을 수 있습니다）.'
+        i_cap_start     = '저장 시작'
+        i_cap_low       = '저장 위치의 여유 공간（{0} GB）이 부족할 수 있습니다（기준 {1} GB）. 그래도 계속하시겠습니까？'
+        i_cap_to        = '저장 위치：{0}'
+        i_cap_ok        = '이미지를 저장했습니다：{0}（{1} GB）'
+        i_none          = '저장한 이미지를 찾을 수 없습니다. 이미지가 든 외장 디스크를 연결하고「다시 찾기」를 누르세요（PCImages 폴더를 찾습니다）.'
+        i_res_title     = '이미지로 되돌리기'
+        i_res_hint      = '이 PC（시리얼 {0}）의 이미지가 위에 표시됩니다. 회색은 다른 PC의 이미지입니다. 되돌릴 이미지를 선택하세요.'
+        i_col_date      = '저장 일시'
+        i_col_pc        = 'PC 이름'
+        i_col_serial    = '시리얼'
+        i_col_memo      = '메모'
+        i_col_size      = '크기'
+        i_col_path      = '위치'
+        i_res_start     = '이 이미지로 되돌리기'
+        i_res_other     = '이 이미지는 다른 PC（시리얼 {0}）의 것입니다. 이 PC는 시리얼 {1}입니다.`n`n다른 PC의 이미지를 되돌리면 부팅되지 않거나 정품 인증이 해제될 수 있습니다. 정말 계속하시겠습니까？'
+        i_res_noserial  = '시리얼을 읽을 수 없어 같은 PC의 이미지인지 확인할 수 없습니다. PC 이름과 일시를 확인한 뒤 계속하세요. 계속하시겠습니까？'
+        i_res_small     = '이 이미지（사용량 {0} GB）는 이 PC의 Windows 드라이브（{1} GB）에 들어가지 않습니다.'
+        i_res_confirm   = '{0}의 내용을 모두 지우고 이미지 시점으로 되돌립니다.`n`n복구할 Windows：{1}`n되돌릴 이미지：{2}（{3}）`n`n이미지 이후에 설치한 소프트웨어・저장한 파일은 모두 지워집니다. 고객 데이터가 남아 있을 것 같으면 그만두고 먼저「8. 데이터 백업」을 하세요.'
+        i_res_formatted = 'Windows 드라이브를 포맷했습니다'
+        i_res_format_ng = '포맷하지 못했습니다（Windows는 그대로입니다）：'
+        i_res_apply_ng  = '이미지를 되돌리지 못했습니다. 이 PC는 지금 부팅되지 않습니다. 원인（로그）을 확인하고 다시「12. 이미지로 되돌리기」를 하세요.'
+        i_res_boot_ng   = '부팅 구성을 다시 만들지 못했습니다.「4. 부팅 구성 다시 만들기」를 시도하세요.'
+        i_res_ok        = '{0}의 이미지로 되돌렸습니다. USB를 빼고 다시 시작하세요.'
         cmd             = '명령 프롬프트'
         reboot          = '다시 시작'
         shutdown        = '전원 끄기'
@@ -266,6 +338,7 @@ $script:ActNames = @{
     auto = 'おまかせ修復'; revert = '途中の更新の取り消し'; removepkg = '更新プログラムの削除'; boot = '起動の仕組みの再作成'
     chkdsk = 'ディスクのエラーチェック'; repair = 'システムファイルの修復'; safe = 'セーフモードの切り替え'
     backup = 'データの退避'; logs = 'ログの保存'; unlock = 'BitLocker の解除'
+    imgsave = 'イメージの保存'; imgrestore = 'イメージからの復元'
 }
 
 # -----------------------------------------------------
@@ -935,6 +1008,213 @@ function Invoke-BootWinRE {
     if ($code -eq 0) { Complete-Session; & wpeutil.exe reboot }
 }
 
+# ----- 11・12. イメージの保存と復元（代替機の貸出前に保存 → 返却後に戻す） -----
+# DISM で Windows のドライブを丸ごと WIM に保存し、返ってきたらその時点に戻す。
+# 保存先：<ドライブ>\PCImages\<シリアル>\<日時>\image.wim と info.txt（PC名・シリアル・版・メモ）
+# 戻すとき：Windows のドライブをフォーマット → DISM /Apply-Image → bcdboot（起動の仕組みも作り直す）。
+# EFI・回復パーティションはそのまま。同じ PC（シリアル）のイメージだけを戻すのが前提（違えば強く止める）。
+function Get-PcSerial {
+    try {
+        $s = [string](Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop).SerialNumber
+        $s = $s.Trim()
+        if ($s -and $s -notmatch '^(To be filled|Default string|System Serial|None|0+)$') { return $s }
+    } catch {}
+    return ''
+}
+
+function ConvertTo-SafeName([string]$s) { return (($s -replace '[\\/:*?"<>|\s]', '_').Trim('_')) }
+
+# NTFS か exFAT のドライブだけ（FAT32 は 4GB を超えるファイルを置けない）
+function Get-ImageDestinations([string]$Exclude) {
+    $out = @()
+    foreach ($x in (Get-BackupDestinations $Exclude)) {
+        try {
+            $di = New-Object System.IO.DriveInfo($x.Letter)
+            if ($di.DriveFormat -in @('NTFS', 'exFAT')) { $out += $x }
+        } catch {}
+    }
+    return $out
+}
+
+function Read-ImageInfo([string]$Path) {
+    $h = @{}
+    try {
+        foreach ($l in [System.IO.File]::ReadAllLines($Path)) { if ($l -match '^(\w+)=(.*)$') { $h[$Matches[1]] = $Matches[2] } }
+    } catch {}
+    return $h
+}
+
+# 打ち込んで確かめる（消える作業の前に。押し間違いを防ぐ）
+function Confirm-Typed([string]$Text, [string]$Word) {
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'confirm_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 300); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $l = New-Object System.Windows.Forms.Label; $l.Text = $Text; $l.SetBounds(16, 14, 528, 180); $l.ForeColor = [System.Drawing.Color]::Firebrick
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = ((L 'i_type') -f $Word); $l2.SetBounds(16, 200, 528, 24)
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.SetBounds(16, 226, 200, 26)
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'ok'; $ok.SetBounds(336, 254, 100, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(444, 254, 100, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($l, $l2, $tb, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $res = $d.ShowDialog($script:MainForm)
+    $typed = $tb.Text.Trim()
+    $d.Dispose()
+    return ($res -eq [System.Windows.Forms.DialogResult]::OK -and $typed -ceq $Word)
+}
+
+function Invoke-ImageCapture($T) {
+    $dests = Get-ImageDestinations $T.Letter
+    if ($dests.Count -eq 0) { Show-Msg (L 'i_no_dest') 'err_title' 'Warning' | Out-Null; return 1 }
+    $usedGB = 0
+    try { $di = New-Object System.IO.DriveInfo($T.Letter); $usedGB = [Math]::Round(($di.TotalSize - $di.AvailableFreeSpace) / 1GB, 1) } catch {}
+    $needGB = [Math]::Ceiling($usedGB * 0.7)
+
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'i_cap_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 280); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $l0 = New-Object System.Windows.Forms.Label; $l0.Text = ((L 'i_cap_size') -f $usedGB, $needGB); $l0.SetBounds(16, 14, 528, 44)
+    $l1 = New-Object System.Windows.Forms.Label; $l1.Text = L 'i_dest'; $l1.SetBounds(16, 66, 120, 24)
+    $cd = New-Object System.Windows.Forms.ComboBox; $cd.DropDownStyle = 'DropDownList'; $cd.SetBounds(140, 62, 404, 26)
+    foreach ($x in $dests) { [void]$cd.Items.Add(('{0}  {1}  （{2}）' -f $x.Letter, $x.Label, ((L 'k_free') -f $x.FreeGB))) }
+    # 空きが足りる中で、いちばん空いているものを選んでおく
+    $best = 0; for ($i = 0; $i -lt $dests.Count; $i++) { if ($dests[$i].FreeGB -gt $dests[$best].FreeGB) { $best = $i } }
+    $cd.SelectedIndex = $best
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'i_memo'; $l2.SetBounds(16, 104, 120, 24)
+    $tm = New-Object System.Windows.Forms.TextBox; $tm.SetBounds(140, 100, 404, 26); $tm.Text = L 'i_memo_default'
+    $l3 = New-Object System.Windows.Forms.Label; $l3.Text = L 'i_cap_hint'; $l3.SetBounds(16, 136, 528, 90); $l3.ForeColor = [System.Drawing.Color]::DimGray
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'i_cap_start'; $ok.SetBounds(300, 230, 140, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 230, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($l0, $l1, $cd, $l2, $tm, $l3, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $res = $d.ShowDialog($script:MainForm)
+    $dest = $dests[$cd.SelectedIndex]
+    $memo = ($tm.Text -replace '["\r\n]', ' ').Trim()
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return 0 }
+    if ($dest.FreeGB -lt $needGB) {
+        if (-not (Confirm-Yes ((L 'i_cap_low') -f $dest.FreeGB, $needGB))) { return 0 }
+    }
+
+    $serial = Get-PcSerial
+    $pcName = if ($T.Name) { $T.Name } else { 'PC' }
+    $key = ConvertTo-SafeName $(if ($serial) { $serial } else { $pcName })
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmm'
+    $dir = Join-Path $dest.Letter ('PCImages\{0}\{1}' -f $key, $stamp)
+    try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { Write-Act ('フォルダーを作れませんでした：' + $_.Exception.Message) 'Error'; return 1 }
+    $wim = Join-Path $dir 'image.wim'
+    Write-Act ((L 'i_cap_to') -f $wim) 'Info'
+    $name = ('{0} {1}' -f $pcName, $stamp)
+    $code = Invoke-Tool 'dism.exe' ('/Capture-Image /ImageFile:"{0}" /CaptureDir:{1}\ /Name:"{2}" /Description:"{3}" /Compress:fast /CheckIntegrity /ScratchDir:"{4}"' -f $wim, $T.Letter, $name, $memo, (Get-ScratchDir $T))
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath $wim)) {
+        try { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+        Add-ActionRecord 'imgsave' "失敗（コード $code）"
+        return $(if ($code -ne 0) { $code } else { 1 })
+    }
+    $sizeGB = 0
+    try { $sizeGB = [Math]::Round((Get-Item -LiteralPath $wim).Length / 1GB, 1) } catch {}
+    $info = @(
+        "Serial=$serial", "PCName=$pcName", "Product=$($T.Product)", "Build=$($T.Build)", "Date=$(Get-Date -Format 'yyyy/MM/dd HH:mm')",
+        "UsedGB=$usedGB", "ImageGB=$sizeGB", "VolumeGB=$($T.SizeGB)", "Firmware=$(Get-FirmwareType)", "Memo=$memo"
+    )
+    try { [System.IO.File]::WriteAllLines((Join-Path $dir 'info.txt'), $info, (New-Object System.Text.UTF8Encoding($true))) } catch {}
+    Write-Act ((L 'i_cap_ok') -f $wim, $sizeGB) 'OK'
+    Add-ActionRecord 'imgsave' ("$stamp（$memo）→ $($dest.Letter) $sizeGB GB")
+    return 0
+}
+
+# つながっているドライブから、保存したイメージを探す（同じ PC のものを上に）
+function Find-SavedImages([string]$Exclude) {
+    $serial = Get-PcSerial
+    $list = @()
+    foreach ($drv in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if (-not $drv.IsReady) { continue }
+            $l = $drv.Name.Substring(0, 2)
+            if ($l -eq 'X:' -or $l -eq $Exclude) { continue }
+            $root = Join-Path $l 'PCImages'
+            if (-not (Test-Path -LiteralPath $root)) { continue }
+            foreach ($inf in @(Get-ChildItem -LiteralPath $root -Recurse -Filter 'info.txt' -File -ErrorAction SilentlyContinue)) {
+                $wim = Join-Path $inf.DirectoryName 'image.wim'
+                if (-not (Test-Path -LiteralPath $wim)) { continue }
+                $h = Read-ImageInfo $inf.FullName
+                $h['Wim'] = $wim
+                $h['Match'] = [bool]($serial -and $h['Serial'] -and ($h['Serial'] -eq $serial))
+                $list += $h
+            }
+        } catch {}
+    }
+    return @($list | Sort-Object @{ Expression = { if ($_['Match']) { 0 } else { 1 } } }, @{ Expression = { [string]$_['Date'] }; Descending = $true })
+}
+
+function Invoke-ImageRestore($T) {
+    $imgs = @(Find-SavedImages $T.Letter)
+    if ($imgs.Count -eq 0) { Show-Msg (L 'i_none') 'err_title' 'Warning' | Out-Null; return 1 }
+    $serial = Get-PcSerial
+
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'i_res_title'; $d.ClientSize = New-Object System.Drawing.Size(820, 420); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $lh = New-Object System.Windows.Forms.Label; $lh.Text = ((L 'i_res_hint') -f $(if ($serial) { $serial } else { '?' })); $lh.SetBounds(16, 12, 788, 40)
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $false; $lv.HideSelection = $false
+    $lv.SetBounds(16, 56, 788, 300)
+    foreach ($c in @(@('i_col_date', 130), @('i_col_pc', 120), @('i_col_serial', 130), @('i_col_memo', 180), @('i_col_size', 70), @('i_col_path', 150))) { [void]$lv.Columns.Add((L $c[0]), $c[1]) }
+    foreach ($h in $imgs) {
+        $it = New-Object System.Windows.Forms.ListViewItem([string]$h['Date'])
+        foreach ($v in @($h['PCName'], $h['Serial'], $h['Memo'], ("$($h['ImageGB']) GB"), $h['Wim'])) { [void]$it.SubItems.Add([string]$v) }
+        if (-not $h['Match']) { $it.ForeColor = [System.Drawing.Color]::Gray }
+        [void]$lv.Items.Add($it)
+    }
+    if ($lv.Items.Count) { $lv.Items[0].Selected = $true }
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'i_res_start'; $ok.SetBounds(560, 370, 140, 36); $ok.DialogResult = 'OK'
+    $ok.BackColor = [System.Drawing.Color]::FromArgb(255, 235, 230)
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(708, 370, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($lh, $lv, $ok, $cn)); $d.CancelButton = $cn
+    $res = $d.ShowDialog($script:MainForm)
+    $idx = if ($lv.SelectedIndices.Count) { $lv.SelectedIndices[0] } else { -1 }
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK -or $idx -lt 0) { return 0 }
+    $img = $imgs[$idx]
+
+    # ほかの PC のイメージは戻さないのが原則（ドライバー・ライセンスが合わない）
+    if (-not $img['Match']) {
+        $msg = if ($serial -and $img['Serial']) { (L 'i_res_other') -f $img['Serial'], $serial } else { L 'i_res_noserial' }
+        if (-not (Confirm-Yes $msg)) { return 0 }
+    }
+    # 入りきるか
+    $volGB = 0
+    try { $volGB = [Math]::Round((New-Object System.IO.DriveInfo($T.Letter)).TotalSize / 1GB, 1) } catch {}
+    if ($img['UsedGB'] -and $volGB -and ([double]$img['UsedGB'] -gt $volGB * 0.98)) {
+        Show-Msg ((L 'i_res_small') -f $img['UsedGB'], $volGB) 'err_title' 'Warning' | Out-Null
+        return 1
+    }
+    if (-not (Confirm-Typed ((L 'i_res_confirm') -f $T.Letter, (Format-Target $T), $img['Date'], $img['Memo']) 'YES')) { return 0 }
+
+    # 1) Windows のドライブをフォーマット
+    $vl = $T.Letter.Substring(0, 1)
+    try {
+        Write-Act ('> Format-Volume ' + $T.Letter + ' NTFS') 'Cmd'
+        Format-Volume -DriveLetter $vl -FileSystem NTFS -NewFileSystemLabel 'Windows' -Force -Confirm:$false -ErrorAction Stop | Out-Null
+        Write-Act (L 'i_res_formatted') 'OK'
+    } catch {
+        Write-Act ((L 'i_res_format_ng') + ' ' + $_.Exception.Message) 'Error'
+        Add-ActionRecord 'imgrestore' 'フォーマットできず中止（Windows はそのまま）'
+        return 1
+    }
+    # 2) イメージを戻す
+    $code = Invoke-Tool 'dism.exe' ('/Apply-Image /ImageFile:"{0}" /Index:1 /ApplyDir:{1}\ /CheckIntegrity /ScratchDir:"{2}"' -f $img['Wim'], $T.Letter, (Get-ScratchDir $T))
+    if ($code -ne 0) {
+        Write-Act (L 'i_res_apply_ng') 'Error'
+        Add-ActionRecord 'imgrestore' "イメージを戻せなかった（コード $code）"
+        return $code
+    }
+    # 3) 起動の仕組みを作り直す
+    $bc = @(Invoke-RebuildBoot $T -NoAsk)[-1]
+    if ([int]$bc -ne 0) { Write-Act (L 'i_res_boot_ng') 'Warn' }
+    Write-Act ((L 'i_res_ok') -f $img['Date']) 'OK'
+    Add-ActionRecord 'imgrestore' ("$($img['Date'])（$($img['Memo'])）に戻した")
+    Find-Targets; Update-TargetList
+    return $(if ([int]$bc -ne 0) { $bc } else { 0 })
+}
+
 # ----- BitLocker の解除 -----
 function Invoke-Unlock {
     $locked = @(Get-LockedVolumes)
@@ -1112,16 +1392,17 @@ function New-MainForm {
     $tip = New-Object System.Windows.Forms.ToolTip
     $tip.AutoPopDelay = 15000
     $script:ActionButtons = @()
-    for ($i = 1; $i -le 10; $i++) {
+    for ($i = 1; $i -le 12; $i++) {
         $b = New-Object System.Windows.Forms.Button
         $b.Text = L "b$i"
         $b.TextAlign = 'MiddleLeft'
-        $b.SetBounds(14, (108 + ($i - 1) * 50), 310, 44)
+        $b.SetBounds(14, (108 + ($i - 1) * 44), 310, 40)
         $b.Tag = $i
         if ($i -eq 1) {
             $b.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71); $b.ForeColor = [System.Drawing.Color]::White
             $b.FlatStyle = 'Flat'; $b.Font = $fontBold
         }
+        if ($i -ge 11) { $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250) }   # 代替機のイメージ（青）
         $tip.SetToolTip($b, (L "t$i"))
         $f.Controls.Add($b)
         $script:ActionButtons += $b
@@ -1189,6 +1470,8 @@ function New-MainForm {
                 7 { Start-Action 'safe' { Invoke-SafeModeToggle $T } }
                 8 { Start-Action 'backup' { Invoke-Backup $T } }
                 9 { Start-Action 'logs' { Invoke-CollectLogs $T } }
+                11 { Start-Action 'imgsave' { Invoke-ImageCapture $T } }
+                12 { Start-Action 'imgrestore' { Invoke-ImageRestore $T } }
             }
         })
     }
