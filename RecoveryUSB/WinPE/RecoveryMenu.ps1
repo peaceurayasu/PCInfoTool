@@ -19,6 +19,9 @@
 #  12. イメージから戻す（フォーマット → DISM /Apply-Image → bcdboot。返却後に貸出前へ戻す）
 #      ディスクが1台だけの PC は、C を縮めて PC の中に保存領域（PCIMAGES。Windows には見せない）を作って保存できる
 #
+# Ventoy の USB に ISO を置いて起動してもよい（v1.3.0）。そのときは Ventoy のパーティションの PCRecovery フォルダーを
+# データ用（ログ・install.wim・退避・イメージ）に使う。純正の回復環境への切り替え（10）は使えない。
+#
 # やったことは USB の PCRecoveryLogs と、直した PC の ProgramData\PCInfoTool に残す。
 # 次に Windows が起動して PCInfoTool が動くと、その記録を PC管理へ送る。
 #
@@ -26,7 +29,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '1.2.0'
+$script:RecVersion = '1.3.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -168,6 +171,8 @@ $script:Str = @{
         s_logs_ok       = 'ログを保存しました：{0}'
         s_marker        = '直した PC に作業の記録を残しました（次に PCInfoTool が動くと PC管理へ送ります）'
         s_winre_none    = 'USB の中に純正の回復環境が見つかりません（ISO から作ったときや、作成時に省いたとき）。'
+        s_winre_ventoy  = 'Ventoy から起動したときは、ここからは切り替えられません。いったん再起動し、Ventoy のメニューで Windows 11 のインストール ISO を起動して「コンピューターを修復する」を選ぶと、純正の回復環境（スタートアップ修復・システムの復元など）が使えます。'
+        data_ventoy     = 'Ventoy の USB から起動しています。データ用フォルダー：{0}（ログ・退避先・修復用イメージ）'
         s_unlock_ok     = '{0} のロックを解除しました'
         s_unlock_ng     = '{0} のロックを解除できませんでした（回復キーを確かめてください）'
         s_progress      = '進み具合：{0}'
@@ -318,6 +323,8 @@ $script:Str = @{
         s_logs_ok       = '로그를 저장했습니다：{0}'
         s_marker        = '복구한 PC에 작업 기록을 남겼습니다（다음에 PCInfoTool이 실행되면 PC 관리로 보냅니다）'
         s_winre_none    = 'USB 안에서 기본 복구 환경을 찾을 수 없습니다（ISO로 만들었거나 만들 때 생략한 경우）.'
+        s_winre_ventoy  = 'Ventoy로 부팅한 경우 여기서는 전환할 수 없습니다. 다시 시작한 뒤 Ventoy 메뉴에서 Windows 11 설치 ISO를 부팅하고「컴퓨터 복구」를 선택하면 기본 복구 환경（시동 복구・시스템 복원 등）을 사용할 수 있습니다.'
+        data_ventoy     = 'Ventoy USB로 부팅했습니다. 데이터용 폴더：{0}（로그・백업 위치・복구용 이미지）'
         s_unlock_ok     = '{0}의 잠금을 해제했습니다'
         s_unlock_ng     = '{0}의 잠금을 해제하지 못했습니다（복구 키를 확인하세요）'
         s_progress      = '진행 상황：{0}'
@@ -376,8 +383,55 @@ function Find-TaggedDrive([string]$Tag) {
     }
     return $null
 }
+# v1.3.0：Ventoy の USB から ISO で起動したとき。データ用パーティションの代わりに、Ventoy のパーティションの
+#   PCRecovery フォルダー（PCRecovery\PCRecoveryData.tag）を使う。フォルダーが無ければ作る（ISO を置いただけでも動く）
+$script:IsVentoy = $false
+function Find-VentoyDataDir {
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if (-not $d.IsReady) { continue }
+            $l = $d.Name.Substring(0, 2)
+            if ($l -eq 'X:') { continue }
+            $dir = Join-Path $l 'PCRecovery'
+            if (Test-Path -LiteralPath (Join-Path $dir 'PCRecoveryData.tag')) { return $dir }
+        } catch {}
+    }
+    # 目印が無ければ、ラベルが Ventoy のパーティションに作る
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if (-not $d.IsReady -or $d.VolumeLabel -ne 'Ventoy') { continue }
+            $dir = Join-Path $d.Name.Substring(0, 2) 'PCRecovery'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $dir 'PCRecoveryData.tag'), 'PC Recovery data folder (Ventoy)')
+            return $dir
+        } catch {}
+    }
+    return $null
+}
+# Ventoy は .wim・.iso を起動メニューに出すので、イメージ・ログ・退避のフォルダーには .ventoyignore を置いて隠す
+function Set-VentoyIgnore([string]$Dir) {
+    try {
+        if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
+        $f = Join-Path $Dir '.ventoyignore'
+        if (-not (Test-Path -LiteralPath $f)) { [System.IO.File]::WriteAllText($f, '') }
+    } catch {}
+}
+function Test-VentoyDrive([string]$Letter) {
+    try { return ((New-Object System.IO.DriveInfo($Letter)).VolumeLabel -eq 'Ventoy') } catch { return $false }
+}
 $script:DataDrive = Find-TaggedDrive 'PCRecoveryData.tag'
 $script:BootDrive = Find-TaggedDrive 'PCRecoveryBoot.tag'
+if (-not $script:DataDrive) {
+    $vd = Find-VentoyDataDir
+    if ($vd) {
+        $script:DataDrive = $vd; $script:IsVentoy = $true
+        foreach ($sub in @('sources', 'PCRecoveryLogs', 'Backup', 'scratch')) { Set-VentoyIgnore (Join-Path $vd $sub) }
+    }
+}
+# ISO で起動したときの「起動用」は読み取り専用の CD なので、純正の回復環境への切り替えには使わない
+if ($script:BootDrive) {
+    try { if ((New-Object System.IO.DriveInfo($script:BootDrive)).DriveType -eq 'CDRom') { $script:BootDrive = $null } } catch {}
+}
 $script:SessionStamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logRoot = if ($script:DataDrive) { Join-Path $script:DataDrive 'PCRecoveryLogs' } else { 'X:\PCRecoveryLogs' }
 $script:SessionDir = Join-Path $logRoot $script:SessionStamp
@@ -873,7 +927,7 @@ function Get-BackupDestinations([string]$Exclude) {
         } catch {}
     }
     # USB のデータ用パーティションを先頭に
-    return @($list | Sort-Object @{ Expression = { if ($_.Letter -eq $script:DataDrive) { 0 } else { 1 } } }, @{ Expression = { $_.Letter } })
+    return @($list | Sort-Object @{ Expression = { if ($script:DataDrive -and $_.Letter -eq $script:DataDrive.Substring(0, 2)) { 0 } else { 1 } } }, @{ Expression = { $_.Letter } })
 }
 
 function Invoke-Backup($T) {
@@ -927,6 +981,7 @@ function Invoke-Backup($T) {
 
     $pcName = if ($T.Name) { $T.Name } else { 'PC' }
     $root = Join-Path $dest.Letter ('Backup\{0}_{1}\{2}' -f $pcName, (Get-Date -Format 'yyyyMMdd_HHmm'), $user)
+    if (Test-VentoyDrive $dest.Letter) { Set-VentoyIgnore (Join-Path $dest.Letter 'Backup') }
     $src = Join-Path $T.Letter ('Users\' + $user)
     $rlog = Join-Path $script:SessionDir ('robocopy_' + $user + '.log')
     $worst = 0
@@ -1018,7 +1073,7 @@ function Invoke-CollectLogs($T) {
 
 # ----- 10. 純正の回復環境で再起動 -----
 function Invoke-BootWinRE {
-    if (-not $script:BootDrive) { Show-Msg (L 's_winre_none') 'err_title' 'Warning' | Out-Null; return }
+    if (-not $script:BootDrive) { Show-Msg $(if ($script:IsVentoy) { L 's_winre_ventoy' } else { L 's_winre_none' }) 'err_title' 'Warning' | Out-Null; return }
     $idFile = Join-Path $script:BootDrive 'PCRecoveryWinRE.txt'
     if (-not (Test-Path -LiteralPath $idFile)) { Show-Msg (L 's_winre_none') 'err_title' 'Warning' | Out-Null; return }
     if (-not (Confirm-Yes (L 'c10'))) { return }
@@ -1252,6 +1307,7 @@ function Invoke-ImageCapture($T) {
 
     $stamp = Get-Date -Format 'yyyyMMdd_HHmm'
     $dir = Join-Path $destLetter ('PCImages\{0}\{1}' -f $key, $stamp)
+    Set-VentoyIgnore (Join-Path $destLetter 'PCImages')   # Ventoy のメニューに image.wim を出さない（Ventoy 以外では何もしないのと同じ）
     try { New-Item -ItemType Directory -Path $dir -Force | Out-Null } catch { Write-Act ('フォルダーを作れませんでした：' + $_.Exception.Message) 'Error'; return 1 }
     $wim = Join-Path $dir 'image.wim'
     Write-Act ((L 'i_cap_to') -f $wim) 'Info'
@@ -1639,7 +1695,8 @@ function New-MainForm {
     })
     $f.Add_Shown({
         Write-Act ('{0} v{1}' -f (L 'title'), $script:RecVersion) 'Info'
-        if ($script:DataDrive) { Write-Act ((L 'data_part') -f $script:DataDrive) 'Info' } else { Write-Act (L 'data_none') 'Warn' }
+        if ($script:IsVentoy) { Write-Act ((L 'data_ventoy') -f $script:DataDrive) 'Info' }
+        elseif ($script:DataDrive) { Write-Act ((L 'data_part') -f $script:DataDrive) 'Info' } else { Write-Act (L 'data_none') 'Warn' }
         Find-Targets
         Update-TargetList
         Write-Act (L 'ready') 'Info'

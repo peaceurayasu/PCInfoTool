@@ -95,7 +95,7 @@ OneDrive の無効化（v1.28.0〜）は、昇格したユーザーだけでな�
 
 ### Windows が起動しない PC には「PC 回復 USB」
 
-Windows Update の失敗などで起動しなくなった PC は、PCInfoTool では直せない（Windows の上で動くため）。`RecoveryUSB` フォルダーの回復 USB（Windows ADK の WinPE で作る）から起動して直す。途中で止まった更新の取り消し・更新プログラムの削除・ブートの作り直し・chkdsk・オフラインの DISM/SFC・データの退避・ログの保存ができる。作り方と使い方は [RecoveryUSB/README.md](RecoveryUSB/README.md)。代替機の「貸出前にイメージを保存 → 返却後に戻す」もこの USB でできる（回復メニューの 11・12）。回復 USB でやった作業は、次に Windows が起動したとき PCInfoTool が PC管理へ送る（v1.26.0〜）。
+Windows Update の失敗などで起動しなくなった PC は、PCInfoTool では直せない（Windows の上で動くため）。`RecoveryUSB` フォルダーの回復 USB（Windows ADK の WinPE で作る）から起動して直す。途中で止まった更新の取り消し・更新プログラムの削除・ブートの作り直し・chkdsk・オフラインの DISM/SFC・データの退避・ログの保存ができる。作り方と使い方は [RecoveryUSB/README.md](RecoveryUSB/README.md)。代替機の「貸出前にイメージを保存 → 返却後に戻す」もこの USB でできる（回復メニューの 11・12）。Ventoy の USB に ISO を置いて使うこともできる（`-Ventoy`）。回復 USB でやった作業は、次に Windows が起動したとき PCInfoTool が PC管理へ送る（v1.26.0〜）。
 
 ---
 

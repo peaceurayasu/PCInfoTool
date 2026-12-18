@@ -72,6 +72,35 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 | USB から起動しない（セキュアブートの警告など） | ADK と ISO を新しい版にして作り直す。だめなら BIOS でセキュアブートを一時的に切る |
 | 回復メニューで文字が □ になる | 作成時に「FontSupport が見つかりません」と出ていないか確かめ、WinPE アドオンを入れ直して作り直す |
 
+## Ventoy で使う（v1.3.0〜）
+
+Ventoy の USB をもう使っているなら、専用の USB を作らなくてよい。回復メニューを ISO にして、Ventoy の USB に置く。**Ventoy の USB の中身は消さない。**
+
+1. Ventoy の USB を差す（ラベルが `Ventoy` のまま）
+2. 管理者の PowerShell で、`-Ventoy` を付けて作成スクリプトを動かす
+
+```powershell
+cd C:\Tools\PCInfoTool\RecoveryUSB
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\Build-RecoveryUsb.ps1 -IsoPath D:\ISO\Win11_24H2_Japanese_x64.iso -Ventoy
+```
+
+3. Ventoy の USB に次ができる（Ventoy の USB が複数あるときは `-VentoyDrive E:` で指定）
+
+| 場所 | 中身 |
+|---|---|
+| `PCRecovery\PCRecovery_日付.iso` | 回復メニューの ISO。Ventoy のメニューでこれを選ぶ（前の版の ISO は消して置き換える） |
+| `PCRecovery\sources\install.wim` | システムファイル修復の材料 |
+| `PCRecovery\PCRecoveryLogs\`・`Backup\`・`scratch\` | 作業記録・ログ、データの退避先、DISM の作業場所 |
+
+4. 直したい PC で Ventoy から起動し、`PCRecovery_日付.iso` を選ぶ（モードを聞かれたら「通常モード」）。あとは専用 USB と同じ回復メニューが開く。
+
+- ISO だけを Ventoy の USB にコピーしても動く（最初の起動で、回復メニューがラベル `Ventoy` のパーティションに `PCRecovery` フォルダーを作る）。ただし install.wim が無いので、修復は PC の中の部品だけで行う。
+- Ventoy は `.wim`・`.iso` も起動メニューに出すので、ログ・退避・イメージ（`PCImages`）のフォルダーには `.ventoyignore` を置いて、メニューに出ないようにしている。
+- 代替機のイメージ（11・12）は Ventoy の USB にも保存できる（exFAT なので 4GB を超えても大丈夫）。容量が足りなければ外付けディスクか、PC の中の保存領域を使う。
+- 「10. 純正の回復環境で再起動」は Ventoy では使えない。Ventoy で Windows 11 のインストール ISO を起動して「コンピューターを修復する」を選べば、同じ回復環境が使える。
+- セキュアブートの PC では、Ventoy の初回起動で鍵の登録（Enroll Key）が要る（Ventoy の説明どおり）。
+
 ## 作り方（オプションの説明）
 
 1. [Windows ADK](https://learn.microsoft.com/windows-hardware/get-started/adk-install) と、同じ版の「Windows PE アドオン」を入れる（ADK は「展開ツール」だけで足りる）
@@ -94,6 +123,7 @@ USB の番号を聞かれるので入れ、確認で `YES` と入れる（**USB 
 | `-Edition Pro` | install.wim から取り出すエディション（既定 Pro。Home の PC 用なら `Home`） |
 | `-Lang ko` | メニューの最初の言語（既定 `ja`。メニューの右上でも切り替えられる） |
 | `-IsoOnly` | USB に書かず、起動用 ISO だけ作る（install.wim は入らない） |
+| `-Ventoy` / `-VentoyDrive E:` | Ventoy の USB に ISO と PCRecovery フォルダー（install.wim など）を置く。USB の中身は消さない |
 | `-SkipInstallWim` / `-SkipWinRE` | install.wim／純正の回復環境を入れない（小さい USB 用） |
 
 ### USB の中身

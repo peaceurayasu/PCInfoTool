@@ -14,6 +14,8 @@
 #   .\Build-RecoveryUsb.ps1 -IsoPath D:\ISO\Win11_24H2_Japanese_x64.iso
 #   .\Build-RecoveryUsb.ps1 -IsoPath ... -UsbDiskNumber 2 -Edition "Pro" -Lang ja
 #   .\Build-RecoveryUsb.ps1 -IsoPath ... -IsoOnly          # USB に書かず、起動用 ISO だけ作る（install.wim は入らない）
+#   .\Build-RecoveryUsb.ps1 -IsoPath ... -Ventoy           # Ventoy の USB に ISO と PCRecovery フォルダー（install.wim など）を置く
+#   .\Build-RecoveryUsb.ps1 -IsoPath ... -Ventoy -VentoyDrive E:   # Ventoy の USB のドライブを指定（省くとラベル Ventoy を探す）
 #
 # 用意するもの
 #   ・Windows ADK と「Windows PE アドオン」（同じ版。Windows 11 24H2 用など）
@@ -30,6 +32,8 @@ param(
     [ValidateSet('ja', 'ko')][string]$Lang = 'ja',
     [string]$WorkDir = 'C:\PCRecoveryBuild',
     [switch]$IsoOnly,
+    [switch]$Ventoy,          # v1.3.0：Ventoy の USB に置く（USB は消さない）
+    [string]$VentoyDrive = '',
     [switch]$SkipInstallWim,
     [switch]$SkipWinRE,
     [switch]$Force           # USB 以外のディスクでも書き込みを許す（ふつうは使わない）
@@ -73,7 +77,22 @@ if (-not $IsoPath) { Warn 'ISO を指定していないので、install.wim（�
 # 2. 書き込む USB を決める（先に決めて、間違いを防ぐ）
 # -----------------------------------------------------
 $disk = $null
-if (-not $IsoOnly) {
+# v1.3.0：Ventoy の USB を先に探しておく（消さずに ISO とフォルダーを置くだけ）
+$vDrive = $null
+if ($Ventoy) {
+    Step '2. Ventoy の USB を探す'
+    if ($VentoyDrive) {
+        $vDrive = $VentoyDrive.TrimEnd('\').Substring(0, 2).ToUpper()
+        if (-not (Test-Path "$vDrive\")) { Fail "ドライブ $vDrive が見つかりません。" }
+    } else {
+        $vv = @(Get-Volume | Where-Object { $_.FileSystemLabel -eq 'Ventoy' -and $_.DriveLetter })
+        if ($vv.Count -eq 1) { $vDrive = "$($vv[0].DriveLetter):" }
+        elseif ($vv.Count -gt 1) { Fail ('Ventoy の USB が複数あります。-VentoyDrive E: のように指定してください：' + (($vv | ForEach-Object { "$($_.DriveLetter):" }) -join ' ')) }
+        else { Warn 'Ventoy の USB が見つかりません。ISO だけ作るので、あとで手で Ventoy の USB にコピーしてください。' }
+    }
+    if ($vDrive) { Info "Ventoy の USB：$vDrive（中身は消しません）" }
+}
+if (-not $IsoOnly -and -not $Ventoy) {
     Step '2. USB メモリを選ぶ'
     $cands = @(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem })
     if ($UsbDiskNumber -lt 0) {
@@ -261,13 +280,59 @@ if ($ids.Count) {
 # -----------------------------------------------------
 # 7a. ISO だけ作る
 # -----------------------------------------------------
-if ($IsoOnly) {
+if ($IsoOnly -or $Ventoy) {
     Step '7. 起動用 ISO を作る'
     $out = Join-Path $WorkDir ('PCRecovery_{0}.iso' -f (Get-Date -Format 'yyyyMMdd'))
     $etfs = Join-Path $dtRoot 'Oscdimg\etfsboot.com'
     $efis = Join-Path $dtRoot 'Oscdimg\efisys.bin'
     Invoke-Exe $oscdimg @('-m', '-o', '-u2', '-udfver102', "-bootdata:2#p0,e,b$etfs#pEF,e,b$efis", $media, $out) | Out-Null
     Write-Host ''
+    if ($Ventoy) {
+        if (-not $vDrive) {
+            Write-Host "ISO を作りました：$out" -ForegroundColor Green
+            Write-Host 'Ventoy の USB の好きなフォルダー（例：PCRecovery）にコピーしてください。最初に起動したとき、回復メニューが PCRecovery フォルダーを作ります。'
+            if (Test-Path $installWim) { Write-Host "修復の材料（$installWim）は、Ventoy の USB の PCRecovery\sources\install.wim にコピーしてください。" }
+            exit 0
+        }
+        Step '8. Ventoy の USB に置く'
+        $vd = Join-Path $vDrive 'PCRecovery'
+        New-Item -ItemType Directory -Path $vd -Force | Out-Null
+        # 前の版の ISO は消してから置く（Ventoy のメニューに2つ出ないように）
+        Get-ChildItem -Path $vd -Filter 'PCRecovery_*.iso' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        $isoName = Split-Path $out -Leaf
+        $needGB = [Math]::Ceiling((Get-Item $out).Length / 1GB) + $(if (Test-Path $installWim) { [Math]::Ceiling((Get-Item $installWim).Length / 1GB) } else { 0 }) + 1
+        $freeGB = [Math]::Floor((Get-PSDrive -Name $vDrive.Substring(0, 1)).Free / 1GB)
+        if ($freeGB -lt $needGB) { Fail ("Ventoy の USB の空きが足りません（{0} GB 必要、空き {1} GB）。" -f $needGB, $freeGB) }
+        Info "ISO をコピーしています… → $vd\$isoName"
+        Copy-Item $out (Join-Path $vd $isoName) -Force
+        foreach ($sub in @('sources', 'PCRecoveryLogs', 'Backup', 'scratch')) {
+            New-Item -ItemType Directory -Path (Join-Path $vd $sub) -Force | Out-Null
+            # Ventoy は .wim・.iso もメニューに出すので、このフォルダーは見ないようにさせる
+            [System.IO.File]::WriteAllText((Join-Path $vd "$sub\.ventoyignore"), '')
+        }
+        [System.IO.File]::WriteAllText((Join-Path $vd 'PCRecoveryData.tag'), 'PC Recovery data folder (Ventoy)')
+        if (Test-Path $installWim) {
+            Info 'install.wim をコピーしています…'
+            Copy-Item $installWim (Join-Path $vd 'sources\install.wim') -Force
+        }
+        $readme = @(
+            'PC 回復 USB（Ventoy 版）',
+            '',
+            "$isoName       … Ventoy のメニューでこれを選んで起動する",
+            'sources\install.wim  … システムファイル修復の材料',
+            'PCRecoveryLogs\      … 回復メニューの作業記録とログ（日時ごと）',
+            'Backup\              … 「データを退避する」でコピーしたもの',
+            '（イメージは保存先のドライブの PCImages フォルダー）',
+            '',
+            ('作成日：{0}' -f (Get-Date -Format 'yyyy/MM/dd HH:mm'))
+        )
+        [System.IO.File]::WriteAllText((Join-Path $vd 'README.txt'), ($readme -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+        Write-Host ''
+        Write-Host '完成しました。' -ForegroundColor Green
+        Write-Host "Ventoy のメニューで「$isoName」を選ぶと回復メニューが開きます（起動のモードを聞かれたら「通常モード」）。"
+        Write-Host '※ 純正の回復環境への切り替え（ボタン 10）は Ventoy では使えません。Windows 11 のインストール ISO の「コンピューターを修復する」を使ってください。'
+        exit 0
+    }
     Write-Host "完成しました：$out" -ForegroundColor Green
     Write-Host '（ISO には install.wim が入らないので、システムファイルの修復は PC の中の部品だけで行います）'
     exit 0
