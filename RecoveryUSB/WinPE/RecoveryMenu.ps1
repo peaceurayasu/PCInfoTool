@@ -17,6 +17,7 @@
 #  10. 純正の回復環境（WinRE）で再起動（スタートアップ修復・復元ポイントなど）
 #  11. イメージを保存（DISM /Capture-Image。代替機の貸出前の状態を丸ごと残す）
 #  12. イメージから戻す（フォーマット → DISM /Apply-Image → bcdboot。返却後に貸出前へ戻す）
+#  13. ローカルアカウントのパスワードを空にする（忘れたお客様用。次の起動で SYSTEM として net user）
 #      ディスクが1台だけの PC は、C を縮めて PC の中に保存領域（PCIMAGES。Windows には見せない）を作って保存できる
 #
 # Ventoy の USB に ISO を置いて起動してもよい（v1.3.0）。そのときは Ventoy のパーティションの PCRecovery フォルダーを
@@ -29,7 +30,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '1.3.0'
+$script:RecVersion = '1.4.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -123,6 +124,27 @@ $script:Str = @{
         i_loc_nodl_ng   = '保存領域を Windows から隠す設定ができませんでした（Windows でドライブとして見えることがあります）'
         i_old_delete    = '保存先の空きが足りません。この PC の古いイメージ（{0} 個：{1}）を古い順に消して空けますか？'
         i_old_deleted   = '古いイメージを消しました：{0}'
+        b13             = '13. パスワードを消す（ローカル）'
+        t13             = 'ローカルアカウントのパスワードを忘れたお客様用。選んだアカウントのパスワードを、次の起動で空にします。Microsoft アカウントには効きません。'
+        b_esp_missing   = '起動用パーティション（EFI システム）が見つかりません。'
+        b_esp_make      = '起動用パーティション（EFI システム）が見つかりません。C ドライブを少し（約 300MB）縮めて作り直しますか？'
+        b_esp_confirm   = '{0} を約 300MB 縮めて、EFI システムパーティションを作ります。`n`n・Windows やデータは消えません（末尾の空きを使います）`n・うまくいかないこともあります。大事なデータは先に「8. データを退避する」をおすすめします`n`n続けますか？'
+        b_esp_notgpt    = 'このディスクは GPT ではありません（UEFI 用の EFI パーティションは作れません）。'
+        b_esp_nospace   = 'C ドライブを縮める余地がありません（空きが足りません）。'
+        b_esp_ng        = 'EFI システムパーティションを作れませんでした：'
+        b_esp_made      = 'EFI システムパーティションを作りました：{0}'
+        b_set_active    = 'Windows のパーティションをアクティブにしました。'
+        b_safeboot      = 'セーフモードで止まる設定（safeboot）を解除しました。'
+        b_bcd_corrupt   = 'BCD が壊れているようなので、名前を変えて新しく作り直します。'
+        pw_none         = 'ローカルアカウントが見つかりませんでした。'
+        pw_title        = 'ローカルパスワードを消す'
+        pw_pick         = 'パスワードを空にするアカウントにチェックを付けてください：'
+        pw_hint         = '※ ローカルアカウントのパスワードだけを空にします。Microsoft アカウント（メールでサインイン）や PIN、BitLocker には効きません。`n※ 次に Windows が起動したとき、黒い画面が少し出てから消えます（そこで処理しています）。そのあとパスワードなしでサインインできます。'
+        pw_confirm      = '次のアカウントのパスワードを空にします：`n{0}`n`n次に Windows を起動したときに実行されます。続けるなら YES と入れてください。'
+        pw_start        = 'パスワードを空にする'
+        pw_ng           = 'パスワードを空にする設定ができませんでした。'
+        pw_ok           = 'パスワードを空にする予約をしました：{0}'
+        pw_done         = '設定しました。USB を抜いて Windows を起動してください。`n起動のとき黒い画面が少し出たあと、パスワードなしでサインインできます。'
         cmd             = 'コマンドプロンプト'
         reboot          = '再起動'
         shutdown        = '電源を切る'
@@ -275,6 +297,27 @@ $script:Str = @{
         i_loc_nodl_ng   = '저장 영역을 Windows에서 숨기는 설정을 하지 못했습니다（Windows에서 드라이브로 보일 수 있습니다）'
         i_old_delete    = '저장 위치의 여유 공간이 부족합니다. 이 PC의 오래된 이미지（{0}개：{1}）를 오래된 순으로 지워 공간을 만드시겠습니까？'
         i_old_deleted   = '오래된 이미지를 지웠습니다：{0}'
+        b13             = '13. 비밀번호 지우기（로컬）'
+        t13             = '로컬 계정 비밀번호를 잊은 고객용. 선택한 계정의 비밀번호를 다음 부팅 때 비웁니다. Microsoft 계정에는 효과가 없습니다.'
+        b_esp_missing   = '부팅용 파티션（EFI 시스템）을 찾을 수 없습니다.'
+        b_esp_make      = '부팅용 파티션（EFI 시스템）을 찾을 수 없습니다. C 드라이브를 조금（약 300MB）줄여서 다시 만드시겠습니까？'
+        b_esp_confirm   = '{0}을 약 300MB 줄여서 EFI 시스템 파티션을 만듭니다.`n`n・Windows와 데이터는 지워지지 않습니다（끝부분의 빈 공간을 사용）`n・잘 안 될 수도 있습니다. 중요한 데이터는 먼저「8. 데이터 백업」을 권장합니다`n`n계속하시겠습니까？'
+        b_esp_notgpt    = '이 디스크는 GPT가 아닙니다（UEFI용 EFI 파티션을 만들 수 없습니다）.'
+        b_esp_nospace   = 'C 드라이브를 줄일 여유가 없습니다（공간이 부족합니다）.'
+        b_esp_ng        = 'EFI 시스템 파티션을 만들지 못했습니다：'
+        b_esp_made      = 'EFI 시스템 파티션을 만들었습니다：{0}'
+        b_set_active    = 'Windows 파티션을 활성으로 설정했습니다.'
+        b_safeboot      = '안전 모드로 멈추는 설정（safeboot）을 해제했습니다.'
+        b_bcd_corrupt   = 'BCD가 손상된 것 같아 이름을 바꾸고 새로 다시 만듭니다.'
+        pw_none         = '로컬 계정을 찾을 수 없습니다.'
+        pw_title        = '로컬 비밀번호 지우기'
+        pw_pick         = '비밀번호를 비울 계정에 체크하세요：'
+        pw_hint         = '※ 로컬 계정 비밀번호만 비웁니다. Microsoft 계정（이메일 로그인）이나 PIN, BitLocker에는 효과가 없습니다.`n※ 다음에 Windows가 부팅될 때 검은 화면이 잠깐 나왔다 사라집니다（거기서 처리합니다）. 그 후 비밀번호 없이 로그인할 수 있습니다.'
+        pw_confirm      = '다음 계정의 비밀번호를 비웁니다：`n{0}`n`n다음에 Windows를 부팅할 때 실행됩니다. 계속하려면 YES를 입력하세요.'
+        pw_start        = '비밀번호 비우기'
+        pw_ng           = '비밀번호를 비우는 설정을 하지 못했습니다.'
+        pw_ok           = '비밀번호를 비우는 예약을 했습니다：{0}'
+        pw_done         = '설정했습니다. USB를 빼고 Windows를 부팅하세요.`n부팅할 때 검은 화면이 잠깐 나온 뒤 비밀번호 없이 로그인할 수 있습니다.'
         cmd             = '명령 프롬프트'
         reboot          = '다시 시작'
         shutdown        = '전원 끄기'
@@ -368,7 +411,7 @@ $script:ActNames = @{
     auto = 'おまかせ修復'; revert = '途中の更新の取り消し'; removepkg = '更新プログラムの削除'; boot = '起動の仕組みの再作成'
     chkdsk = 'ディスクのエラーチェック'; repair = 'システムファイルの修復'; safe = 'セーフモードの切り替え'
     backup = 'データの退避'; logs = 'ログの保存'; unlock = 'BitLocker の解除'
-    imgsave = 'イメージの保存'; imgrestore = 'イメージからの復元'
+    imgsave = 'イメージの保存'; imgrestore = 'イメージからの復元'; pwreset = 'ローカルパスワードの消去'
 }
 
 # -----------------------------------------------------
@@ -807,21 +850,75 @@ function Invoke-RemoveUpdates($T) {
     return $worst
 }
 
-# ----- 4. 起動の仕組みを作り直す -----
+# ----- ESP（EFI システムパーティション）が無い PC に、C を少し縮めて作る（v1.4.0） -----
+function New-EspPartition($T) {
+    $wp = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop
+    $disk = Get-Disk -Number $wp.DiskNumber -ErrorAction Stop
+    if ($disk.PartitionStyle -ne 'GPT') { throw (L 'b_esp_notgpt') }
+    if (-not (Confirm-Typed ((L 'b_esp_confirm') -f $T.Letter) 'YES')) { throw 'cancel' }
+    $espBytes = 300MB
+    $sup = Get-PartitionSupportedSize -DiskNumber $wp.DiskNumber -PartitionNumber $wp.PartitionNumber -ErrorAction Stop
+    if (($wp.Size - $sup.SizeMin) -lt ($espBytes + 32MB)) { throw (L 'b_esp_nospace') }
+    $newC = [int64]([Math]::Floor(($wp.Size - $espBytes - 2MB) / 1MB) * 1MB)
+    Write-Act ((L 'i_loc_shrink') -f $T.Letter, [Math]::Round($wp.Size / 1GB, 1), [Math]::Round($newC / 1GB, 1)) 'Cmd'
+    Resize-Partition -DiskNumber $wp.DiskNumber -PartitionNumber $wp.PartitionNumber -Size $newC -ErrorAction Stop
+    $offset = [int64]$wp.Offset + $newC
+    $np = New-Partition -DiskNumber $wp.DiskNumber -Offset $offset -Size $espBytes -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -ErrorAction Stop
+    Format-Volume -Partition $np -FileSystem FAT32 -NewFileSystemLabel 'SYSTEM' -Force -Confirm:$false -ErrorAction Stop | Out-Null
+    $c = Get-FreeLetter
+    if (-not $c) { throw 'no letter' }
+    Add-PartitionAccessPath -DiskNumber $np.DiskNumber -PartitionNumber $np.PartitionNumber -AccessPath "$($c):\" -ErrorAction Stop
+    Write-Act ((L 'b_esp_made') -f "$($c):") 'OK'
+    return @{ Firmware = 'UEFI'; Letter = "$($c):"; Disk = $np.DiskNumber; Part = $np.PartitionNumber; Added = $true; Partition = $np }
+}
+
+# ----- 4. 起動の仕組みを作り直す（v1.4.0 で強化） -----
+# ・起動用パーティションが無い：UEFI は ESP を作る／BIOS は Windows をアクティブにする
+# ・セーフモードで止まっている（safeboot）を解除する
+# ・BCD が壊れていたら、退避してから作り直す
 function Invoke-RebuildBoot($T, [switch]$NoAsk) {
     $S = Mount-SystemPartition $T
-    if (-not $S) { Write-Act (L 's_sys_none') 'Error'; Add-ActionRecord 'boot' '起動用パーティションが見つからない'; return 1 }
+    if (-not $S) {
+        $fw = Get-FirmwareType
+        if ($fw -eq 'UEFI') {
+            Write-Act (L 'b_esp_missing') 'Warn'
+            if ($NoAsk -or (Confirm-Yes (L 'b_esp_make'))) {
+                try { $S = New-EspPartition $T } catch { if ("$($_.Exception.Message)" -ne 'cancel') { Write-Act ((L 'b_esp_ng') + ' ' + $_.Exception.Message) 'Error' } }
+            }
+        } else {
+            # BIOS：システム予約が無い PC は、Windows のパーティションをアクティブにして使う
+            try {
+                $wp = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop
+                if ((Get-Disk -Number $wp.DiskNumber).PartitionStyle -eq 'MBR') {
+                    $wp | Set-Partition -IsActive $true -ErrorAction SilentlyContinue
+                    Write-Act (L 'b_set_active') 'Info'
+                    $S = Mount-SystemPartition $T
+                }
+            } catch {}
+        }
+        if (-not $S) { Write-Act (L 's_sys_none') 'Error'; Add-ActionRecord 'boot' '起動用パーティションが見つからない'; return 1 }
+    }
     try {
         Write-Act ((L 's_fw') -f $(if ($S.Firmware -eq 'UEFI') { L 'fw_uefi' } else { L 'fw_bios' })) 'Info'
         Write-Act ((L 's_sys_part') -f $S.Disk, $S.Part, $S.Letter) 'Info'
-        # 今の BCD を残してから作り直す
+        # 今の BCD を残す。壊れていたら退避してから作り直す。セーフモードで止まっているのを解除する
         $bcd = Get-BcdStorePath $S
         if (Test-Path -LiteralPath $bcd) {
             $save = Join-Path $script:SessionDir ('BCD_backup_' + (Get-Date -Format 'HHmmss'))
             try { & bcdedit.exe /export $save 2>$null | Out-Null } catch {}
             try { Copy-Item -LiteralPath $bcd -Destination ($save + '_file') -Force -ErrorAction Stop } catch {}
-            try { (& bcdedit.exe /store $bcd /enum all 2>&1) | Out-File -FilePath ($save + '.txt') -Encoding UTF8 } catch {}
-            Write-Act ((L 's_bcd_saved') -f $save) 'Info'
+            $enumOk = $false
+            try { $null = (& bcdedit.exe /store $bcd /enum '{default}' 2>&1); $enumOk = ($LASTEXITCODE -eq 0) } catch {}
+            if ($enumOk) {
+                try { (& bcdedit.exe /store $bcd /enum all 2>&1) | Out-File -FilePath ($save + '.txt') -Encoding UTF8 } catch {}
+                Write-Act ((L 's_bcd_saved') -f $save) 'Info'
+                & bcdedit.exe /store $bcd /deletevalue '{default}' safeboot 2>$null | Out-Null
+                & bcdedit.exe /store $bcd /deletevalue '{default}' safebootalternateshell 2>$null | Out-Null
+                Write-Act (L 'b_safeboot') 'Info'
+            } else {
+                $bad = $bcd + '.bad_' + (Get-Date -Format 'HHmmss')
+                try { Rename-Item -LiteralPath $bcd -NewName (Split-Path $bad -Leaf) -Force -ErrorAction Stop; Write-Act (L 'b_bcd_corrupt') 'Warn' } catch {}
+            }
         }
         $loc = ''
         foreach ($c in @('ja-JP', 'ko-KR', 'en-US')) { if (Test-Path -LiteralPath (Join-Path $T.Letter "Windows\Boot\EFI\$c")) { $loc = " /l $($c.ToLower())"; break } }
@@ -837,8 +934,11 @@ function Invoke-RebuildBoot($T, [switch]$NoAsk) {
             }
         }
         if ($code -eq 0 -and $S.Firmware -eq 'BIOS') {
+            # ブートセクター（VBR・MBR）も書き直す。アクティブにもしておく
+            try { Set-Partition -DiskNumber $S.Disk -PartitionNumber $S.Part -IsActive $true -ErrorAction SilentlyContinue } catch {}
             $bs = Join-Path $script:Here 'bin\bootsect.exe'
-            if (Test-Path -LiteralPath $bs) { [void](Invoke-Tool $bs ('/nt60 {0} /mbr /force' -f $S.Letter)) }
+            if (-not (Test-Path -LiteralPath $bs)) { $bs = 'bootsect.exe' }
+            [void](Invoke-Tool $bs ('/nt60 {0} /mbr /force' -f $S.Letter))
         }
         Add-ActionRecord 'boot' $(if ($code -eq 0) { '正常' } else { "失敗（コード $code）" })
         return $code
@@ -1427,6 +1527,90 @@ function Invoke-ImageRestore($T) {
     return $(if ([int]$bc -ne 0) { $bc } else { 0 })
 }
 
+# ----- 13. ローカルアカウントのパスワードを消す（パスワードを忘れたお客様用。v1.4.0） -----
+# ログイン画面に穴を残す方法（utilman すり替え）ではなく、次に Windows が起動したときに
+# いちど SYSTEM 権限でパスワードを空にする小さなスクリプトを流す方法を使う（終わると自分を消す）。
+#   ・オフラインの SAM から、ローカルアカウントの名前を読む（SAM\...\Users\Names のサブキー）
+#   ・選んだアカウントについて、起動時に net user "<名前>" "" を流す .ps1 を Windows\Temp に置く
+#   ・オフラインの SYSTEM に Setup\CmdLine と SetupType=2 を書く（Windows が最初の起動で SYSTEM として実行）
+# Microsoft アカウント（オンライン）のサインインには効かない（ローカルのパスワードのみ）。
+function Get-LocalAccounts($T) {
+    $hs = 'HKLM\PCR_SAM'
+    $names = @()
+    try {
+        & reg.exe load $hs (Join-Path $T.Letter 'Windows\System32\config\SAM') 2>$null | Out-Null
+        $base = "$hs\SAM\Domains\Account\Users\Names"
+        foreach ($l in (& reg.exe query $base 2>$null)) {
+            $t = ([string]$l).Trim()
+            if ($t.StartsWith($base + '\')) { $names += $t.Substring($base.Length + 1) }
+        }
+    } catch {} finally { & reg.exe unload $hs 2>$null | Out-Null }
+    return @($names)
+}
+
+function Invoke-PasswordClear($T) {
+    $names = @(Get-LocalAccounts $T)
+    if ($names.Count -eq 0) { Show-Msg (L 'pw_none') 'err_title' 'Warning' | Out-Null; return 1 }
+    $special = @('Guest', 'DefaultAccount', 'WDAGUtilityAccount', 'defaultuser0')
+
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = L 'pw_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 420); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+    $l1 = New-Object System.Windows.Forms.Label; $l1.Text = L 'pw_pick'; $l1.SetBounds(16, 14, 528, 24)
+    $clb = New-Object System.Windows.Forms.CheckedListBox; $clb.SetBounds(16, 42, 528, 230); $clb.CheckOnClick = $true
+    foreach ($n in $names) { $i = $clb.Items.Add($n); if ($special -notcontains $n) { $clb.SetItemChecked($i, $true) } }
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'pw_hint'; $l2.SetBounds(16, 280, 528, 84); $l2.ForeColor = [System.Drawing.Color]::DimGray
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'pw_start'; $ok.SetBounds(300, 374, 140, 36); $ok.DialogResult = 'OK'
+    $ok.BackColor = [System.Drawing.Color]::FromArgb(255, 236, 225)
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 374, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($l1, $clb, $l2, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $res = $d.ShowDialog($script:MainForm)
+    $sel = @($clb.CheckedItems | ForEach-Object { [string]$_ })
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK -or $sel.Count -eq 0) { return 0 }
+    if (-not (Confirm-Typed ((L 'pw_confirm') -f ($sel -join '、')) 'YES')) { return 0 }
+
+    # 起動時に走らせる小さなスクリプト（UTF-8 BOM。名前が日本語でも大丈夫なように）
+    $tmp = Join-Path $T.Letter 'Windows\Temp'
+    try { New-Item -ItemType Directory -Path $tmp -Force | Out-Null } catch {}
+    $ps1 = Join-Path $tmp 'pcpwreset.ps1'
+    $lines = New-Object System.Collections.ArrayList
+    [void]$lines.Add('$ErrorActionPreference = ''SilentlyContinue''')
+    foreach ($u in $sel) {
+        $q = $u.Replace('''', '''''')
+        [void]$lines.Add('try { $e = New-Object System.Security.SecureString; Set-LocalUser -Name ''' + $q + ''' -Password $e; Enable-LocalUser -Name ''' + $q + ''' } catch {}')
+        [void]$lines.Add('cmd.exe /c ''net user "' + $u.Replace('"', '') + '" ""'' | Out-Null')
+    }
+    # 自分と、起動時に実行する仕掛け（SetupType）を片付ける
+    [void]$lines.Add('try { reg.exe add "HKLM\SYSTEM\Setup" /v SetupType /t REG_DWORD /d 0 /f | Out-Null } catch {}')
+    [void]$lines.Add('try { reg.exe delete "HKLM\SYSTEM\Setup" /v CmdLine /f | Out-Null } catch {}')
+    [void]$lines.Add('try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force } catch {}')
+    try { [System.IO.File]::WriteAllText($ps1, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($true))) }
+    catch { Write-Act ((L 'pw_ng') + ' ' + $_.Exception.Message) 'Error'; return 1 }
+
+    # オフラインの SYSTEM に、最初の起動で流す仕掛けを書く
+    $hy = 'HKLM\PCR_PWSYS'
+    $okSet = $false
+    try {
+        & reg.exe load $hy (Join-Path $T.Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
+        $cmd = 'cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File %SystemRoot%\Temp\pcpwreset.ps1'
+        & reg.exe add "$hy\Setup" /v CmdLine /t REG_SZ /d $cmd /f 2>$null | Out-Null
+        $r1 = $LASTEXITCODE
+        & reg.exe add "$hy\Setup" /v SetupType /t REG_DWORD /d 2 /f 2>$null | Out-Null
+        $okSet = ($r1 -eq 0 -and $LASTEXITCODE -eq 0)
+    } catch {} finally { & reg.exe unload $hy 2>$null | Out-Null }
+
+    if (-not $okSet) {
+        try { Remove-Item -LiteralPath $ps1 -Force -ErrorAction SilentlyContinue } catch {}
+        Write-Act (L 'pw_ng') 'Error'; Add-ActionRecord 'pwreset' '設定できず'
+        return 1
+    }
+    Write-Act ((L 'pw_ok') -f ($sel -join '、')) 'OK'
+    Add-ActionRecord 'pwreset' ('パスワードを空にする予約：' + ($sel -join '、'))
+    Show-Msg (L 'pw_done') 'done_title' 'Information' | Out-Null
+    return 0
+}
+
 # ----- BitLocker の解除 -----
 function Invoke-Unlock {
     $locked = @(Get-LockedVolumes)
@@ -1604,17 +1788,18 @@ function New-MainForm {
     $tip = New-Object System.Windows.Forms.ToolTip
     $tip.AutoPopDelay = 15000
     $script:ActionButtons = @()
-    for ($i = 1; $i -le 12; $i++) {
+    for ($i = 1; $i -le 13; $i++) {
         $b = New-Object System.Windows.Forms.Button
         $b.Text = L "b$i"
         $b.TextAlign = 'MiddleLeft'
-        $b.SetBounds(14, (108 + ($i - 1) * 44), 310, 40)
+        $b.SetBounds(14, (106 + ($i - 1) * 40), 310, 36)
         $b.Tag = $i
         if ($i -eq 1) {
             $b.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71); $b.ForeColor = [System.Drawing.Color]::White
             $b.FlatStyle = 'Flat'; $b.Font = $fontBold
         }
-        if ($i -ge 11) { $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250) }   # 代替機のイメージ（青）
+        if ($i -eq 11 -or $i -eq 12) { $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250) }   # 代替機のイメージ（青）
+        if ($i -eq 13) { $b.BackColor = [System.Drawing.Color]::FromArgb(255, 236, 225) }   # パスワード（注意・オレンジ）
         $tip.SetToolTip($b, (L "t$i"))
         $f.Controls.Add($b)
         $script:ActionButtons += $b
@@ -1684,6 +1869,7 @@ function New-MainForm {
                 9 { Start-Action 'logs' { Invoke-CollectLogs $T } }
                 11 { Start-Action 'imgsave' { Invoke-ImageCapture $T } }
                 12 { Start-Action 'imgrestore' { Invoke-ImageRestore $T } }
+                13 { Start-Action 'pwreset' { Invoke-PasswordClear $T } }
             }
         })
     }
