@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.29.0
+# v1.30.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -199,9 +199,11 @@ param(
 #   【v1.29.0】メイン画面の手動実行に「代替機の同期対策」ボタンを追加。押すと確認のうえ、OneDrive の無効化と
 #     クラウド同期・検索履歴の停止をまとめてオン／オフする（オンのときはボタンに「（オン）」）。職場アカウントが
 #     登録済みなら「職場または学校にアクセス」の画面を開いて切断をうながす
+#   【v1.30.0】「代替機の同期対策」ボタンで Edge の停止もいっしょにオン／オフする（ほかのブラウザーが無ければ確かめ、
+#     「いいえ」なら Edge だけ止めない）
 # =====================================================
 
-$script:AppVersion = "1.29.0"
+$script:AppVersion = "1.30.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1385,15 +1387,15 @@ $script:I18N = @{
         btn_network         = "ネットワーク診断"
         btn_loaner          = "代替機の同期対策"
         btn_loaner_on       = "（オン）"
-        loaner_confirm_on   = "代替機の同期対策をオンにします。`n`n・OneDrive を無効にする`n・タスクバーの検索のクラウド検索・検索履歴・Web 検索を止める`n・アクティビティの履歴・Windows の設定の同期を止める`n・職場アカウント（Microsoft 365）で PC を登録させない`n・Edge のサインイン・同期を止める`n`nOffice・Teams・Outlook はそのまま使えます。反映はサインインし直したあとです。`n続けますか？"
+        loaner_confirm_on   = "代替機の同期対策をオンにします。`n`n・OneDrive を無効にする`n・タスクバーの検索のクラウド検索・検索履歴・Web 検索を止める`n・アクティビティの履歴・Windows の設定の同期を止める`n・職場アカウント（Microsoft 365）で PC を登録させない`n・Microsoft Edge を使えなくする（先に Chrome などを既定のブラウザーに）`n`nOffice・Teams・Outlook はそのまま使えます。反映はサインインし直したあとです。`n続けますか？"
         loaner_onedrive_signedin = "`n`n※ OneDrive にサインインしているユーザーがいます。同期が止まるので、お客様のファイルがアップロード済みか確かめてから進めてください。"
-        loaner_confirm_off  = "代替機の同期対策を解除して、元に戻しますか？`n（OneDrive も有効に戻ります）"
+        loaner_confirm_off  = "代替機の同期対策を解除して、元に戻しますか？`n（OneDrive・Edge も使えるように戻ります）"
         loaner_open_workplace = "このユーザーは職場アカウント（Microsoft 365）で PC を登録しています。ツールでは消せません。`n`n「職場または学校にアクセス」の画面を開くので、アカウントを選んで「切断」してください。`n（Office のサインインはそのまま使えます）`n`n開きますか？"
         log_loaner_section  = "--- 代替機の同期対策 ---"
         log_loaner_on       = "代替機の同期対策をオンにしました（反映はサインインし直したあと。Go! のたびにかけ直します）"
         log_loaner_off      = "代替機の同期対策を解除しました"
         log_loaner_fail     = "代替機の同期対策の変更に一部失敗しました（管理者で実行しているか確かめてください）"
-        log_loaner_edge_hint = "Edge そのものを止めるときは、設定 →「一時対処」の「Microsoft Edge を使えなくする」をオンにしてください"
+        log_loaner_edge_skipped = "ほかのブラウザーが無いので、Edge は止めませんでした（Chrome などを入れてから、設定 →「一時対処」で止められます）"
         confirm_run         = "実行する"
         confirm_skip        = "スキップ"
         copyright           = "作成者：Peaceurayasu"
@@ -1720,15 +1722,15 @@ $script:I18N = @{
         btn_network         = "네트워크 진단"
         btn_loaner          = "대체기 동기화 대책"
         btn_loaner_on       = "（켜짐）"
-        loaner_confirm_on   = "대체기 동기화 대책을 켭니다.`n`n・OneDrive 비활성화`n・작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색 중지`n・활동 기록・Windows 설정 동기화 중지`n・회사 계정（Microsoft 365）으로 PC 등록 차단`n・Edge 로그인・동기화 중지`n`nOffice・Teams・Outlook은 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다.`n계속하시겠습니까？"
+        loaner_confirm_on   = "대체기 동기화 대책을 켭니다.`n`n・OneDrive 비활성화`n・작업 표시줄 검색의 클라우드 검색・검색 기록・웹 검색 중지`n・활동 기록・Windows 설정 동기화 중지`n・회사 계정（Microsoft 365）으로 PC 등록 차단`n・Microsoft Edge 사용 중지（먼저 Chrome 등을 기본 브라우저로）`n`nOffice・Teams・Outlook은 그대로 사용할 수 있습니다. 다시 로그인한 후 반영됩니다.`n계속하시겠습니까？"
         loaner_onedrive_signedin = "`n`n※ OneDrive에 로그인한 사용자가 있습니다. 동기화가 멈추므로 고객의 파일이 업로드되었는지 확인한 후 진행해 주세요."
-        loaner_confirm_off  = "대체기 동기화 대책을 해제하고 원래대로 되돌리시겠습니까？`n（OneDrive도 다시 활성화됩니다）"
+        loaner_confirm_off  = "대체기 동기화 대책을 해제하고 원래대로 되돌리시겠습니까？`n（OneDrive・Edge도 다시 사용할 수 있게 됩니다）"
         loaner_open_workplace = "이 사용자는 회사 계정（Microsoft 365）으로 PC를 등록했습니다. 도구로는 삭제할 수 없습니다.`n`n「회사 또는 학교 액세스」 화면을 열 테니 계정을 선택하고 「연결 끊기」를 해 주세요.`n（Office 로그인은 그대로 사용할 수 있습니다）`n`n여시겠습니까？"
         log_loaner_section  = "--- 대체기 동기화 대책 ---"
         log_loaner_on       = "대체기 동기화 대책을 켰습니다（다시 로그인한 후 반영. Go!를 할 때마다 다시 적용합니다）"
         log_loaner_off      = "대체기 동기화 대책을 해제했습니다"
         log_loaner_fail     = "대체기 동기화 대책 변경에 일부 실패했습니다（관리자로 실행 중인지 확인해 주세요）"
-        log_loaner_edge_hint = "Edge 자체를 중지하려면 설정 → 「임시 조치」의 「Microsoft Edge 사용 중지」를 켜 주세요"
+        log_loaner_edge_skipped = "다른 브라우저가 없어서 Edge는 중지하지 않았습니다（Chrome 등을 설치한 후 설정 → 「임시 조치」에서 중지할 수 있습니다）"
         confirm_run         = "실행"
         confirm_skip        = "건너뛰기"
         copyright           = "제작자：Peaceurayasu"
@@ -2787,7 +2789,7 @@ function Show-HelpForm {
 ・レポート … レポートを作るか、載せる項目
 ・自動実行 … ログオン時に画面を出さずに実行するか、終わったときの通知
 ・一時対処 … Windows Update・OneDrive・Edge を止める、代替機の同期対策（お客様に確認してから）
-　代替機の同期対策は、メイン画面の「代替機の同期対策」ボタンでもまとめてオン／オフできます。
+　代替機の同期対策は、メイン画面の「代替機の同期対策」ボタンでもまとめてオン／オフできます（OneDrive・Edge も一緒）。
 
 ■ そのほか
 ・自動更新：起動のたびに新しい版を確かめ、あれば入れ替えます。
@@ -2873,7 +2875,7 @@ function Show-HelpForm {
 ・리포트 … 리포트를 만들지, 넣을 항목
 ・자동 실행 … 로그온 시 화면 없이 실행할지, 끝났을 때 알림
 ・임시 조치 … Windows Update・OneDrive・Edge 중지, 대체기 동기화 대책（고객에게 확인 후）
-　대체기 동기화 대책은 메인 화면의 「대체기 동기화 대책」 버튼으로도 한 번에 켜고 끌 수 있습니다.
+　대체기 동기화 대책은 메인 화면의 「대체기 동기화 대책」 버튼으로도 한 번에 켜고 끌 수 있습니다（OneDrive・Edge도 함께）.
 
 ■ 기타
 ・자동 업데이트：실행할 때마다 새 버전을 확인하고, 있으면 교체합니다.
@@ -8148,7 +8150,20 @@ $btnRunLoaner.Add_Click({
         Update-Status (T "log_loaner_section") "Info"
         $ok1 = Set-SyncBlock -Enable $turnOn
         $ok2 = Set-OneDriveDisabled -Disable $turnOn
-        if ($ok1 -and $ok2) {
+        # v1.30.0：Edge もいっしょに止める／戻す。ほかのブラウザーが無ければ、Edge だけ止めるか確かめる
+        $ok3 = $true
+        if ($turnOn) {
+            $goEdge = $true
+            if (-not (Test-OtherBrowserInstalled)) {
+                $a3 = $script:UiMsg.Show($script:MainForm, (T "edge_nobrowser_confirm"), (T "btn_loaner"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($a3 -ne [System.Windows.Forms.DialogResult]::Yes) { $goEdge = $false }
+            }
+            if ($goEdge) { $ok3 = Set-EdgeDisabled -Disable $true }
+            else { Update-Status (T "log_loaner_edge_skipped") "Warn" }
+        } elseif (Test-EdgeDisabled) {
+            $ok3 = Set-EdgeDisabled -Disable $false
+        }
+        if ($ok1 -and $ok2 -and $ok3) {
             Update-Status $(if ($turnOn) { T "log_loaner_on" } else { T "log_loaner_off" }) "OK"
         } else {
             Update-Status (T "log_loaner_fail") "Error"
@@ -8165,7 +8180,6 @@ $btnRunLoaner.Add_Click({
                     try { Start-Process "ms-settings:workplace" } catch {}
                 }
             }
-            if (-not (Test-EdgeDisabled)) { Update-Status (T "log_loaner_edge_hint") "Info" }
         }
     } finally {
         Set-ToolbarEnabled $true
