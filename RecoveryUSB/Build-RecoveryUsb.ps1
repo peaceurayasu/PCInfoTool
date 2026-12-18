@@ -14,6 +14,7 @@
 #   .\Build-RecoveryUsb.ps1 -IsoPath D:\ISO\Win11_24H2_Japanese_x64.iso
 #   .\Build-RecoveryUsb.ps1 -IsoPath ... -UsbDiskNumber 2 -Edition "Pro" -Lang ja
 #   .\Build-RecoveryUsb.ps1 -IsoPath ... -IsoOnly          # USB に書かず、起動用 ISO だけ作る（install.wim は入らない）
+#   build-iso.cmd をダブルクリック                         # いちばん簡単：ISO だけ作ってデスクトップに置く（Windows の ISO は要らない）
 #   .\Build-RecoveryUsb.ps1 -IsoPath ... -Ventoy           # Ventoy の USB に ISO と PCRecovery フォルダー（install.wim など）を置く
 #   .\Build-RecoveryUsb.ps1 -IsoPath ... -Ventoy -VentoyDrive E:   # Ventoy の USB のドライブを指定（省くとラベル Ventoy を探す）
 #
@@ -34,6 +35,7 @@ param(
     [switch]$IsoOnly,
     [switch]$Ventoy,          # v1.3.0：Ventoy の USB に置く（USB は消さない）
     [string]$VentoyDrive = '',
+    [switch]$CopyToDesktop,   # v1.3.1：できた ISO をデスクトップにもコピーして開く（build-iso.cmd から）
     [switch]$SkipInstallWim,
     [switch]$SkipWinRE,
     [switch]$Force           # USB 以外のディスクでも書き込みを許す（ふつうは使わない）
@@ -334,7 +336,22 @@ if ($IsoOnly -or $Ventoy) {
         exit 0
     }
     Write-Host "完成しました：$out" -ForegroundColor Green
-    Write-Host '（ISO には install.wim が入らないので、システムファイルの修復は PC の中の部品だけで行います）'
+    if ($CopyToDesktop) {
+        try {
+            $desk = [Environment]::GetFolderPath('Desktop')
+            $copy = Join-Path $desk (Split-Path $out -Leaf)
+            Copy-Item $out $copy -Force
+            Write-Host "デスクトップにもコピーしました：$copy" -ForegroundColor Green
+            Start-Process explorer.exe -ArgumentList "/select,`"$copy`""
+        } catch { Warn ('デスクトップにコピーできませんでした：' + $_.Exception.Message) }
+        Write-Host ''
+        Write-Host 'Ventoy の USB の好きなフォルダー（例：PCRecovery）にこの ISO をコピーすれば、Ventoy のメニューから起動できます。'
+        Write-Host '最初に起動したとき、回復メニューが Ventoy の USB に PCRecovery フォルダー（ログ・退避先）を作ります。'
+        Write-Host 'この ISO には修復の材料（install.wim）が入らないので、システムファイルの修復は PC の中の部品だけで行います。'
+        Write-Host 'このウィンドウは閉じてかまいません。'
+    } else {
+        Write-Host '（ISO には install.wim が入らないので、システムファイルの修復は PC の中の部品だけで行います）'
+    }
     exit 0
 }
 

@@ -72,6 +72,14 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 | USB から起動しない（セキュアブートの警告など） | ADK と ISO を新しい版にして作り直す。だめなら BIOS でセキュアブートを一時的に切る |
 | 回復メニューで文字が □ になる | 作成時に「FontSupport が見つかりません」と出ていないか確かめ、WinPE アドオンを入れ直して作り直す |
 
+## ISO だけ作る（いちばん簡単）
+
+`RecoveryUSB\build-iso.cmd` をダブルクリックするだけ。管理者の許可を1回求めたあと、10〜20 分で `PCRecovery_日付.iso` ができて、**デスクトップにコピーされ、エクスプローラーで開く**。
+
+- 要るのは Windows ADK と WinPE アドオン（手順 1）だけ。Windows 11 の ISO も USB も要らない。
+- できた ISO を Ventoy の USB の好きなフォルダーにコピーすれば、Ventoy から起動できる（Hyper-V の DVD にも使える）。
+- 修復の材料（install.wim）は入らないので、システムファイルの修復は PC の中の部品だけで行う。材料も入れたいときは、下の `-Ventoy` で作る。
+
 ## Ventoy で使う（v1.3.0〜）
 
 Ventoy の USB をもう使っているなら、専用の USB を作らなくてよい。回復メニューを ISO にして、Ventoy の USB に置く。**Ventoy の USB の中身は消さない。**
