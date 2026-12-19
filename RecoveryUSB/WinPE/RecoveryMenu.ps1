@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.0.0'
+$script:RecVersion = '2.0.1'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -1002,6 +1002,7 @@ function Show-PackagePicker($Pkgs) {
     $cn.Text = L 'cancel'; $cn.SetBounds(748, 452, 100, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($hint, $lv, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
     $sel = @()
+    Set-FitToScreen $d
     if ($d.ShowDialog($script:MainForm) -eq [System.Windows.Forms.DialogResult]::OK) {
         $sel = @($lv.CheckedItems | ForEach-Object { [string]$_.Tag })
     }
@@ -1268,6 +1269,7 @@ function Invoke-Backup($T) {
     $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'k_start'; $ok.SetBounds(300, 380, 140, 36); $ok.DialogResult = 'OK'
     $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 380, 96, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($l1, $cu, $l2, $cd, $l3, $cbBm, $cbOd, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $user = [string]$cu.SelectedItem
     $dest = $dests[$cd.SelectedIndex]
@@ -1432,6 +1434,7 @@ function Confirm-Typed([string]$Text, [string]$Word) {
     $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'ok'; $ok.SetBounds(336, 254, 100, 36); $ok.DialogResult = 'OK'
     $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(444, 254, 100, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($l, $l2, $tb, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $typed = $tb.Text.Trim()
     $d.Dispose()
@@ -1571,6 +1574,7 @@ function Invoke-ImageCapture($T) {
     $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'i_cap_start'; $ok.SetBounds(300, 282, 140, 36); $ok.DialogResult = 'OK'
     $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 282, 96, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($l0, $l1, $cd, $lsz, $nsz, $lgb, $l2, $tm, $l3, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $sel = $cd.SelectedIndex
     $sizeGB = [int]$nsz.Value
@@ -1678,6 +1682,7 @@ function Invoke-ImageRestore($T) {
     $ok.BackColor = [System.Drawing.Color]::FromArgb(255, 235, 230)
     $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(708, 370, 96, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($lh, $lv, $ok, $cn)); $d.CancelButton = $cn
+    Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $idx = if ($lv.SelectedIndices.Count) { $lv.SelectedIndices[0] } else { -1 }
     $d.Dispose()
@@ -1760,6 +1765,7 @@ function Invoke-PasswordClear($T) {
     $ok.BackColor = [System.Drawing.Color]::FromArgb(255, 236, 225)
     $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 374, 96, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($l1, $clb, $l2, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $sel = @($clb.CheckedItems | ForEach-Object { [string]$_ })
     $d.Dispose()
@@ -1849,6 +1855,7 @@ function Invoke-FreeSpace($T) {
     $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'fs_start'; $ok.SetBounds(316, 316, 140, 36); $ok.DialogResult = 'OK'
     $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(464, 316, 80, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($l0, $clb, $note, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $chosen = @(); for ($i = 0; $i -lt $items.Count; $i++) { if ($clb.GetItemChecked($i)) { $chosen += $items[$i] } }
     $d.Dispose()
@@ -2085,6 +2092,7 @@ function Invoke-DriverRemove($T) {
     $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(748, 452, 100, 36); $cn.DialogResult = 'Cancel'
     $d.Controls.AddRange(@($hint, $lv, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
     $sel = @()
+    Set-FitToScreen $d
     if ($d.ShowDialog($script:MainForm) -eq [System.Windows.Forms.DialogResult]::OK) { $sel = @($lv.CheckedItems | ForEach-Object { $_.Tag }) }
     $d.Dispose()
     if ($sel.Count -eq 0) { return 0 }
@@ -2147,6 +2155,7 @@ function Invoke-Unlock {
     $cv.Add_SelectedIndexChanged($showId)
     $d.Controls.AddRange(@($l1, $cv, $l2, $tid, $l3, $tk, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
     $d.Add_Shown($showId)
+    Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $drive = [string]$cv.SelectedItem
     $key = ($tk.Text -replace '[^\d-]', '').Trim()
@@ -2188,6 +2197,19 @@ function Complete-Session {
 # =====================================================
 # 画面
 # =====================================================
+# 画面より大きい窓は、画面に収まる大きさにしてスクロールバーを出す
+# （Hyper-V や古い PC の WinPE は 1024x768・800x600 で起動することがある）
+function Set-FitToScreen($w) {
+    try {
+        $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        if ($w.Width -le $wa.Width -and $w.Height -le $wa.Height) { return }
+        $w.AutoScroll = $true
+        $w.StartPosition = 'Manual'
+        $w.Location = $wa.Location
+        $w.Size = New-Object System.Drawing.Size([Math]::Min($w.Width, $wa.Width), [Math]::Min($w.Height, $wa.Height))
+    } catch {}
+}
+
 function Get-UiFontName {
     $names = @()
     try { $names = @((New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }) } catch {}
@@ -2402,6 +2424,7 @@ function New-MainForm {
         Update-TargetList
         Write-Act (L 'ready') 'Info'
     })
+    Set-FitToScreen $f
     return $f
 }
 

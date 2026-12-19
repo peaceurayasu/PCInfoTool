@@ -236,6 +236,29 @@ USB の番号を聞かれるので入れ、確認で `YES` と入れる（**USB 
 - BitLocker でロックされているときは、先に「BitLocker 解除」をする。
 - やったことは PC に記録され、次に PCInfoTool が動くと PC管理へ送られる。
 
+## Hyper-V で試す
+
+作った ISO は、実機の前に Hyper-V で起動を確かめると早い（Windows 10/11 Pro 以上）。
+
+1. Hyper-V が無効なら、管理者の PowerShell で `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All` を実行して再起動
+2. 管理者の PowerShell で、テスト用の VM を作って ISO から起動する（ISO のパスは自分のものに置き換える）
+
+   ```powershell
+   New-VM -Name PCRecoveryTest -Generation 2 -MemoryStartupBytes 2GB -NewVHDPath C:\HyperV\PCRecoveryTest.vhdx -NewVHDSizeBytes 64GB
+   Set-VMMemory PCRecoveryTest -DynamicMemoryEnabled $false
+   Add-VMDvdDrive -VMName PCRecoveryTest -Path "$env:USERPROFILE\Desktop\PCRecovery_20261219.iso"
+   Set-VMFirmware PCRecoveryTest -FirstBootDevice (Get-VMDvdDrive PCRecoveryTest)
+   Start-VM PCRecoveryTest; vmconnect localhost PCRecoveryTest
+   ```
+
+3. 「Press any key to boot from CD or DVD」が出たらすぐキーを押す（遅れるとネットワーク起動に行って止まる。そのときは VM をリセット）
+
+- メモリは 2GB 以上・動的メモリはオフにする（WinPE はメモリ上で動くので、少ないと回復メニューが開かない）。
+- セキュアブートはオンのまま（テンプレート「Microsoft Windows」）で起動できる。**Ventoy の USB を VM で試すときは**、セキュアブートをオフにするか、テンプレートを「Microsoft UEFI 証明機関」にする。
+- Hyper-V の画面は 1024x768 になることが多い。回復メニューは画面に入りきらないとき、自動でスクロールバー付きの大きさになる（v2.0.1〜）。
+- **修復ボタンまで試すとき**は、同じ Hyper-V に Windows 11 の VM（第2世代・セキュリティで TPM を有効）を作り、**チェックポイントを取ってから**わざと壊して（例：`bcdedit /set {default} safeboot minimal`、C を空き容量ぎりぎりまで埋める）回復 ISO をつないで直す。終わったらチェックポイントに戻せば何度でも試せる。
+- BIOS（古い PC）の動きは、第1世代の VM で試せる。
+
 ## 注意
 
 - 作ったあと、まず仮想マシン（Hyper-V など）か手元の PC で起動できるか確かめる。
