@@ -364,6 +364,10 @@ if ($IsoOnly -or $Ventoy) {
             [System.IO.File]::WriteAllText((Join-Path $vd "$sub\.ventoyignore"), '')
         }
         [System.IO.File]::WriteAllText((Join-Path $vd 'PCRecoveryData.tag'), 'PC Recovery data folder (Ventoy)')
+        # v2.4.0：「回復ツールをこの PC に入れる」用に、起動イメージも置く（Ventoy では ISO の中が見えないことがあるため）
+        Copy-Item $bootWim (Join-Path $vd 'sources\boot.wim') -Force
+        $sdiSrc = Join-Path $media 'boot\boot.sdi'
+        if (Test-Path $sdiSrc) { Copy-Item $sdiSrc (Join-Path $vd 'sources\boot.sdi') -Force }
         if ($haveInstallWim) {
             Info 'install.wim をコピーしています…'
             Copy-Item $installWim (Join-Path $vd 'sources\install.wim') -Force

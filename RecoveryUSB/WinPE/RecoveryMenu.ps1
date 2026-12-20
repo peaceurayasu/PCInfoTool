@@ -15,8 +15,8 @@
 #   8. データを退避する（ユーザーのフォルダーを robocopy でコピー）
 #   9. ログを保存する（失敗の原因が分かるログを USB に集める）
 #  10. 純正の回復環境（WinRE）で再起動（スタートアップ修復・復元ポイントなど）
-#  11. イメージを保存（DISM /Capture-Image。代替機の貸出前の状態を丸ごと残す）
-#  12. イメージから戻す（フォーマット → DISM /Apply-Image → bcdboot。返却後に貸出前へ戻す）
+#  11. イメージを保存（DISM /Capture-Image。PC の今の状態を丸ごと残す。代替機の貸出前など）
+#  12. イメージから戻す（フォーマット → DISM /Apply-Image → bcdboot。保存した時点へ戻す）
 #  13. ローカルアカウントのパスワードを空にする（忘れたお客様用。次の起動で SYSTEM として net user）
 #
 # v2.0.0：画面をカテゴリ分けに作り直し。修復ツールを追加
@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.3.0'
+$script:RecVersion = '2.4.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -86,18 +86,18 @@ $script:Str = @{
         t8              = '直す前に、デスクトップ・ドキュメント・写真などを USB や外付けディスクにコピーします。'
         t9              = '失敗の原因が分かるログを USB に集めます（CBS.log・SrtTrail.txt・イベントログなど）。'
         t10             = 'USB の中の純正の回復環境で起動し直します（スタートアップ修復・システムの復元など）。'
-        b11             = '11. イメージを保存（貸出前）'
-        b12             = '12. イメージから戻す（返却後）'
-        t11             = 'Windows のドライブを丸ごとイメージ（WIM）にして、外付けディスクなどに保存します。代替機を貸し出す前に。'
-        t12             = '保存したイメージの時点に戻します。あとから入れたソフト・ファイルはすべて消えます。代替機が返ってきたら。'
+        b11             = '11. イメージを保存（丸ごとバックアップ）'
+        b12             = '12. イメージから戻す'
+        t11             = 'Windows のドライブを丸ごとイメージ（WIM）にして、外付けディスクなどに保存します。修理や設定の前、代替機の貸し出し前などに。'
+        t12             = '保存したイメージの時点に戻します。あとから入れたソフト・ファイルはすべて消えます。'
         i_type          = '続けるには、半角大文字で {0} と入れてください：'
         i_no_dest       = 'イメージの保存先にできるドライブ（NTFS / exFAT）が見つかりません。外付けの SSD / HDD をつないで「探し直す」を押してください。'
         i_cap_title     = 'イメージを保存'
         i_cap_size      = 'Windows のドライブの使用量：{0} GB（保存先に {1} GB くらいの空きが要ります）'
         i_dest          = '保存先：'
         i_memo          = 'メモ：'
-        i_memo_default  = '貸出前'
-        i_cap_hint      = 'Office のライセンス認証・PCInfoTool の「代替機の同期対策」・更新まで済ませた、お客様に渡せる状態で保存してください。30分〜1時間ほどかかります（使用量と保存先の速さしだい）。USB 3.0 以上の外付け SSD がおすすめです。Windows の「再起動」から USB で起動してください（「シャットダウン」のあとだと高速スタートアップで正しく保存できないことがあります）。'
+        i_memo_default  = 'バックアップ'
+        i_cap_hint      = '戻したい状態（Windows Update・Office のライセンス認証などを済ませた状態。代替機なら PCInfoTool の「代替機の同期対策」まで）で保存してください。30分〜1時間ほどかかります（使用量と保存先の速さしだい）。USB 3.0 以上の外付け SSD がおすすめです。Windows の「再起動」から起動してください（「シャットダウン」のあとだと高速スタートアップで正しく保存できないことがあります）。'
         i_cap_start     = '保存を始める'
         i_cap_low       = '保存先の空き（{0} GB）が足りないかもしれません（目安 {1} GB）。それでも続けますか？'
         i_cap_to        = '保存先：{0}'
@@ -159,7 +159,7 @@ $script:Str = @{
         sec_drv         = '  ドライバー・ログ'
         sec_acct        = '  アカウント・ログ'
         sec_mode        = '  セーフモード・回復環境'
-        sec_loaner      = '  代替機（貸し出し）'
+        sec_loaner      = '  PC のイメージ'
         lbl_auto        = 'おまかせ修復'
         lbl_scan        = 'PC の状態を調べる'
         lbl_memtest     = 'メモリを調べる（次の起動で診断）'
@@ -179,8 +179,8 @@ $script:Str = @{
         lbl_adminon     = '管理者を有効にする'
         lbl_safe        = 'セーフモードの切り替え'
         lbl_winre       = '純正の回復環境で再起動'
-        lbl_imgsave     = 'イメージを保存（貸出前）'
-        lbl_imgrestore  = 'イメージから戻す（返却後）'
+        lbl_imgsave     = 'イメージを保存（丸ごとバックアップ）'
+        lbl_imgrestore  = 'イメージから戻す'
         tip_auto        = 'ディスク・起動の設定・レジストリ・ドライバー・Windows Update・ブルースクリーン・イベントログを詳しく調べて、原因に合う修復を選んで実行し、直ったか確かめる。結果は HTML のレポートになる。'
         tip_scan        = '詳しく調べて結果と診断レポート（HTML）を出すだけ。PC には何も書き込まない。'
         tip_memtest     = '次の 1 回だけ、Windows の代わりに Windows メモリ診断を起動する（10〜20 分）。'
@@ -192,10 +192,10 @@ $script:Str = @{
         sub_scan        = '何も変えずに、診断レポート（HTML）を作る'
         lbl_data        = 'データの退避・救出'
         sub_data        = 'バックアップ・壊れかけのディスク・ごみ箱・消えたファイル'
-        lbl_loaner      = '代替機のイメージ'
-        sub_loaner      = '貸し出し前に保存・返却後に元へ戻す'
+        lbl_pcimage     = 'PC のイメージ・回復ツール'
+        sub_pcimage     = '丸ごと保存・元に戻す／回復ツールを PC に入れる'
         tip_data        = 'ふつうのバックアップのほか、壊れかけのディスクからの救出、ごみ箱から戻す、場所を問わず写真・書類を探す、消えたファイルの復元（PhotoRec）。'
-        tip_loaner      = '代替機の中身をまるごと保存しておき、返却されたら元に戻す。'
+        tip_pcimage     = 'PC の中身を丸ごとイメージに保存しておき、あとで元に戻す（代替機の貸し出し・修理前のバックアップなど）。回復ツールを PC の内蔵ディスクに入れて、USB なしで起動できるようにもできる。'
         adv_show        = '詳しい道具を表示する  ▼'
         adv_hide        = '詳しい道具を隠す  ▲'
         lbl_wufix       = 'Windows Update の失敗を直す'
@@ -212,8 +212,8 @@ $script:Str = @{
         tip_adminon     = '組み込みの管理者（Administrator）を有効にする（管理者が居なくなったとき）。'
         tip_safe        = '次の起動からセーフモードにする／元に戻す。'
         tip_winre       = 'USB の中の純正の回復環境で起動し直す（スタートアップ修復・システムの復元など）。'
-        tip_imgsave     = 'Windows のドライブを丸ごとイメージ（WIM）にして保存する。代替機の貸出前に。'
-        tip_imgrestore  = '保存したイメージの時点に戻す。あとから入れたソフト・ファイルは消える。返却後に。'
+        tip_imgsave     = 'Windows のドライブを丸ごとイメージ（WIM）にして保存する。修理・設定の前や、代替機の貸し出し前に。'
+        tip_imgrestore  = '保存したイメージの時点に戻す。あとから入れたソフト・ファイルは消える。代替機の返却後などに。'
         d_confirm       = '「自動修復を準備しています」がくり返し出て進まないときに使います。`n`n・自動修復をオフにして、デスクトップまで起動させます`n・あわせて、最後のブルースクリーンの原因（停止コード）を調べます`n`n続けますか？'
         d_loop_off      = '自動修復のループを止めました（次の起動からデスクトップまで進みます）。'
         d_nodump        = 'ブルースクリーンの記録（ミニダンプ）はありませんでした。'
@@ -271,6 +271,7 @@ $script:Str = @{
         found_none      = 'Windows が見つかりませんでした。BitLocker でロックされていないか、ディスクが認識されているかを確かめてください。'
         found_locked    = 'BitLocker でロックされたドライブがあります：{0}（「BitLocker 解除」で回復キーを入れてください）'
         data_part       = 'データ用のパーティション：{0}（ログ・退避先・修復用イメージ）'
+        data_local      = 'PC の中の回復ツールから起動しています。ログ・作業場所：{0}（PC の中の保存領域）'
         data_none       = 'USB のデータ用パーティションが見つかりません。ログは一時的に X: に置きます（再起動で消えます）。'
         busy            = '処理中です。終わるまでお待ちください。'
         need_target     = '直す Windows を選んでください。'
@@ -380,18 +381,18 @@ $script:Str = @{
         t8              = '복구 전에 바탕 화면・문서・사진 등을 USB나 외장 디스크에 복사합니다.'
         t9              = '실패 원인을 알 수 있는 로그를 USB에 모읍니다（CBS.log・SrtTrail.txt・이벤트 로그 등）.'
         t10             = 'USB 안의 기본 복구 환경으로 다시 시작합니다（시동 복구・시스템 복원 등）.'
-        b11             = '11. 이미지 저장（대여 전）'
-        b12             = '12. 이미지로 되돌리기（반납 후）'
-        t11             = 'Windows 드라이브를 통째로 이미지（WIM）로 만들어 외장 디스크 등에 저장합니다. 대체기를 대여하기 전에.'
-        t12             = '저장한 이미지 시점으로 되돌립니다. 이후에 설치한 소프트웨어・파일은 모두 지워집니다. 대체기가 반납되면.'
+        b11             = '11. 이미지 저장（통째로 백업）'
+        b12             = '12. 이미지로 되돌리기'
+        t11             = 'Windows 드라이브를 통째로 이미지（WIM）로 만들어 외장 디스크 등에 저장합니다. 수리・설정 전, 대체기 대여 전 등에.'
+        t12             = '저장한 이미지 시점으로 되돌립니다. 이후에 설치한 소프트웨어・파일은 모두 지워집니다.'
         i_type          = '계속하려면 반각 대문자로 {0} 를 입력하세요：'
         i_no_dest       = '이미지 저장 위치로 쓸 드라이브（NTFS / exFAT）를 찾을 수 없습니다. 외장 SSD / HDD를 연결하고「다시 찾기」를 누르세요.'
         i_cap_title     = '이미지 저장'
         i_cap_size      = 'Windows 드라이브 사용량：{0} GB（저장 위치에 {1} GB 정도의 여유 공간이 필요합니다）'
         i_dest          = '저장 위치：'
         i_memo          = '메모：'
-        i_memo_default  = '대여 전'
-        i_cap_hint      = 'Office 정품 인증・PCInfoTool의「대체기 동기화 대책」・업데이트까지 마친, 고객에게 건넬 수 있는 상태로 저장하세요. 30분～1시간 정도 걸립니다（사용량과 저장 위치의 속도에 따라）. USB 3.0 이상의 외장 SSD를 추천합니다. Windows의「다시 시작」에서 USB로 부팅하세요（「종료」후에는 빠른 시작 때문에 제대로 저장되지 않을 수 있습니다）.'
+        i_memo_default  = '백업'
+        i_cap_hint      = '되돌리고 싶은 상태（Windows Update・Office 정품 인증 등을 마친 상태. 대체기라면 PCInfoTool의「대체기 동기화 대책」까지）로 저장하세요. 30분～1시간 정도 걸립니다（사용량과 저장 위치의 속도에 따라）. USB 3.0 이상의 외장 SSD를 추천합니다. Windows의「다시 시작」에서 부팅하세요（「종료」후에는 빠른 시작 때문에 제대로 저장되지 않을 수 있습니다）.'
         i_cap_start     = '저장 시작'
         i_cap_low       = '저장 위치의 여유 공간（{0} GB）이 부족할 수 있습니다（기준 {1} GB）. 그래도 계속하시겠습니까？'
         i_cap_to        = '저장 위치：{0}'
@@ -453,7 +454,7 @@ $script:Str = @{
         sec_drv         = '  드라이버・로그'
         sec_acct        = '  계정・로그'
         sec_mode        = '  안전 모드・복구 환경'
-        sec_loaner      = '  대체기（대여）'
+        sec_loaner      = '  PC 이미지'
         lbl_auto        = '자동 복구'
         lbl_scan        = 'PC 상태 조사'
         lbl_memtest     = '메모리 검사（다음 부팅 시 진단）'
@@ -473,8 +474,8 @@ $script:Str = @{
         lbl_adminon     = '관리자 활성화'
         lbl_safe        = '안전 모드 전환'
         lbl_winre       = '기본 복구 환경으로 재시작'
-        lbl_imgsave     = '이미지 저장（대여 전）'
-        lbl_imgrestore  = '이미지로 되돌리기（반납 후）'
+        lbl_imgsave     = '이미지 저장（통째로 백업）'
+        lbl_imgrestore  = '이미지로 되돌리기'
         tip_auto        = '디스크・부팅 설정・레지스트리・드라이버・Windows Update・블루스크린・이벤트 로그를 자세히 조사하고, 원인에 맞는 복구를 골라 실행한 뒤 확인. 결과는 HTML 보고서로 저장.'
         tip_scan        = '자세히 조사해서 결과와 진단 보고서（HTML）만 출력. PC에는 아무것도 쓰지 않음.'
         tip_memtest     = '다음 1회만 Windows 대신 Windows 메모리 진단 실행（10〜20분）.'
@@ -486,10 +487,10 @@ $script:Str = @{
         sub_scan        = '아무것도 바꾸지 않고 진단 보고서（HTML）작성'
         lbl_data        = '데이터 백업・구출'
         sub_data        = '백업・고장 나는 디스크・휴지통・사라진 파일'
-        lbl_loaner      = '대체기 이미지'
-        sub_loaner      = '대여 전에 저장・반납 후 원래대로'
+        lbl_pcimage     = 'PC 이미지・복구 도구'
+        sub_pcimage     = '통째로 저장・되돌리기／복구 도구를 PC에 설치'
         tip_data        = '일반 백업 외에 고장 나는 디스크에서 구출, 휴지통에서 되돌리기, 위치와 관계없이 사진・문서 찾기, 사라진 파일 복원（PhotoRec）.'
-        tip_loaner      = '대체기 내용을 통째로 저장해 두고, 반납되면 원래대로 되돌림.'
+        tip_pcimage     = 'PC 내용을 통째로 이미지로 저장해 두고 나중에 되돌림（대체기 대여・수리 전 백업 등）. 복구 도구를 PC 내장 디스크에 설치해 USB 없이 부팅할 수도 있음.'
         adv_show        = '자세한 도구 표시  ▼'
         adv_hide        = '자세한 도구 숨기기  ▲'
         lbl_wufix       = 'Windows Update 실패 복구'
@@ -506,8 +507,8 @@ $script:Str = @{
         tip_adminon     = '내장 관리자（Administrator）를 활성화（관리자가 없어졌을 때）.'
         tip_safe        = '다음 부팅부터 안전 모드로／원래대로.'
         tip_winre       = 'USB 안의 기본 복구 환경으로 다시 시작（시동 복구・시스템 복원 등）.'
-        tip_imgsave     = 'Windows 드라이브를 통째로 이미지（WIM）로 저장. 대체기 대여 전에.'
-        tip_imgrestore  = '저장한 이미지 시점으로 되돌림. 이후 설치한 소프트웨어・파일은 지워짐. 반납 후에.'
+        tip_imgsave     = 'Windows 드라이브를 통째로 이미지（WIM）로 저장. 수리・설정 전이나 대체기 대여 전에.'
+        tip_imgrestore  = '저장한 이미지 시점으로 되돌림. 이후 설치한 소프트웨어・파일은 지워짐. 대체기 반납 후 등에.'
         d_confirm       = '「자동 복구 준비 중」이 반복되어 진행 안 될 때 사용합니다.`n`n・자동 복구를 끄고 바탕 화면까지 부팅시킵니다`n・아울러 마지막 블루스크린 원인（정지 코드）을 조사합니다`n`n계속하시겠습니까？'
         d_loop_off      = '자동 복구 루프를 멈췄습니다（다음 부팅부터 바탕 화면까지 진행）.'
         d_nodump        = '블루스크린 기록（미니덤프）이 없었습니다.'
@@ -565,6 +566,7 @@ $script:Str = @{
         found_none      = 'Windows를 찾지 못했습니다. BitLocker로 잠겨 있지 않은지, 디스크가 인식되는지 확인하세요.'
         found_locked    = 'BitLocker로 잠긴 드라이브가 있습니다：{0}（「BitLocker 해제」에서 복구 키를 입력하세요）'
         data_part       = '데이터용 파티션：{0}（로그・백업 위치・복구용 이미지）'
+        data_local      = 'PC 안의 복구 도구로 부팅했습니다. 로그・작업 위치：{0}（PC 안의 저장 영역）'
         data_none       = 'USB의 데이터용 파티션을 찾을 수 없습니다. 로그는 임시로 X:에 둡니다（다시 시작하면 사라집니다）.'
         busy            = '처리 중입니다. 끝날 때까지 기다려 주세요.'
         need_target     = '복구할 Windows를 선택하세요.'
@@ -666,6 +668,7 @@ $script:ActNames = @{
     smart = 'ディスクの健康状態'; driver = 'ドライバーの削除'; adminon = '管理者の有効化'
     scan = 'PC の状態の調査'; memtest = 'メモリ診断の予約'
     wufix = 'Windows Update の修復'; recycle = 'ごみ箱から取り出し'; hunt = '写真・書類の救出'; photorec = '消えたファイルの復元'; rescue = '壊れかけのディスクから救出'
+    localinstall = '回復ツールを内蔵ディスクに入れる'; localremove = '内蔵ディスクの回復ツールを外す'
 }
 
 # -----------------------------------------------------
@@ -683,6 +686,7 @@ function Find-TaggedDrive([string]$Tag) {
 # v1.3.0：Ventoy の USB から ISO で起動したとき。データ用パーティションの代わりに、Ventoy のパーティションの
 #   PCRecovery フォルダー（PCRecovery\PCRecoveryData.tag）を使う。フォルダーが無ければ作る（ISO を置いただけでも動く）
 $script:IsVentoy = $false
+$script:IsLocalBoot = $false   # v2.4.0：PC の中に入れた回復ツールから起動した
 function Find-VentoyDataDir {
     foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
         try {
@@ -1187,6 +1191,7 @@ function Invoke-RebuildBoot($T, [switch]$NoAsk) {
             if (-not (Test-Path -LiteralPath $bs)) { $bs = 'bootsect.exe' }
             [void](Invoke-Tool $bs ('/nt60 {0} /mbr /force' -f $S.Letter))
         }
+        if ($code -eq 0) { Restore-LocalBootEntry $T $S }   # v2.4.0：PC の中の回復ツールの項目が消えていたら足し直す
         Add-ActionRecord 'boot' $(if ($code -eq 0) { '正常' } else { "失敗（コード $code）" })
         return $code
     } finally { Dismount-SystemPartition $S }
@@ -1811,7 +1816,7 @@ function Invoke-BootWinRE {
     if ($code -eq 0) { Complete-Session; & wpeutil.exe reboot }
 }
 
-# ----- 11・12. イメージの保存と復元（代替機の貸出前に保存 → 返却後に戻す） -----
+# ----- 11・12. イメージの保存と復元（PC を丸ごと保存 → あとで戻す。代替機の貸出前・返却後など） -----
 # DISM で Windows のドライブを丸ごと WIM に保存し、返ってきたらその時点に戻す。
 # 保存先：<ドライブ>\PCImages\<シリアル>\<日時>\image.wim と info.txt（PC名・シリアル・版・メモ）
 # 戻すとき：Windows のドライブをフォーマット → DISM /Apply-Image → bcdboot（起動の仕組みも作り直す）。
@@ -1868,7 +1873,7 @@ function Confirm-Typed([string]$Text, [string]$Word) {
 # ----- PC の中の保存領域（HDD / SSD が1台だけの PC 用。v1.2.0） -----
 # C ドライブを縮めて、空いたところに NTFS のパーティション（ラベル PCIMAGES）を作る。
 # Windows からはドライブ文字を付けない（エクスプローラーに出ない）。WinPE では見つけたら文字を割り当てる。
-# 同じディスクなので、ディスクが壊れたときはイメージも失われる（代替機を元に戻すための置き場所）。
+# 同じディスクなので、ディスクが壊れたときはイメージも失われる（PC を元に戻すための置き場所。v2.4.0〜 回復ツール本体も置ける）。
 $script:LocalImgLabel = 'PCIMAGES'
 $script:LocalImgLetter = $null
 $script:CKeepFreeGB = 15   # 縮めたあとも C に残す空き（お客様が使う分）
@@ -1936,7 +1941,7 @@ function New-LocalImagePartition($T, [int]$SizeGB) {
     $letter = Mount-LocalImagePartition
     if (-not $letter) { throw 'no drive letter' }
     try {
-        [System.IO.File]::WriteAllText((Join-Path $letter 'README_PCIMAGES.txt'), "PC 回復 USB（PCInfoTool）の代替機イメージの保存領域です。消さないでください。`r`n消すときは、ディスクの管理でこのボリュームを削除し、C ドライブを拡張します。", (New-Object System.Text.UTF8Encoding($true)))
+        [System.IO.File]::WriteAllText((Join-Path $letter 'README_PCIMAGES.txt'), "PC 回復ツール（PCInfoTool）のイメージと回復ツールの保存領域です。消さないでください。`r`n消すときは、ディスクの管理でこのボリュームを削除し、C ドライブを拡張します。", (New-Object System.Text.UTF8Encoding($true)))
     } catch {}
     Write-Act ((L 'i_loc_made') -f $SizeGB, $letter) 'OK'
     return $letter
@@ -3734,7 +3739,7 @@ function Invoke-PhotoRec {
 }
 
 
-# ----- 「データの退避・救出」「代替機のイメージ」の選択画面 -----
+# ----- 「データの退避・救出」「PC のイメージ・回復ツール」の選択画面 -----
 function Invoke-DataMenu($T) {
     $pr = if (Find-PhotoRec) { J '入っています' '설치됨' } else { J '使うには PhotoRec を入れておく（押すと入れ方が出る）' '사용하려면 PhotoRec 필요（누르면 방법 표시）' }
     $k = Show-Choice (L 'lbl_data') @(
@@ -3752,21 +3757,313 @@ function Invoke-DataMenu($T) {
         'photorec' { Start-Action 'photorec' { Invoke-PhotoRec } }
     }
 }
-function Invoke-LoanerMenu($T) {
-    $k = Show-Choice (L 'lbl_loaner') @(
+function Invoke-ImageMenu($T) {
+    $li = Get-LocalRecoveryInfo
+    $items = @(
         @{ K = 'imgsave';    T = (L 'lbl_imgsave');    D = (L 'tip_imgsave') }
         @{ K = 'imgrestore'; T = (L 'lbl_imgrestore'); D = (L 'tip_imgrestore') }
+        @{ K = 'localinstall'; C = [System.Drawing.Color]::FromArgb(232, 240, 250)
+           T = $(if ($li) { J ('回復ツールを PC に入れ直す（今は v{0}）' -f $li.Version) ('복구 도구를 PC에 다시 설치（지금 v{0}）' -f $li.Version) } else { J '回復ツールをこの PC に入れる（USB なしで起動）' '복구 도구를 이 PC에 설치（USB 없이 부팅）' })
+           D = (J '内蔵ディスクの保存領域に入れて、電源を入れたときの起動メニューから選べるようにする' '내장 디스크 저장 영역에 설치해, 전원을 켤 때 부팅 메뉴에서 선택할 수 있게 함') }
     )
+    if ($li) { $items += @{ K = 'localremove'; T = (J 'この PC の回復ツールを外す' '이 PC의 복구 도구 제거'); D = (J '起動メニューから消して、回復ツールのファイルを消す（イメージは残す）' '부팅 메뉴에서 지우고 파일 삭제（이미지는 남김）') } }
+    $k = Show-Choice (L 'lbl_pcimage') $items
     switch ($k) {
-        'imgsave'    { Start-Action 'imgsave' { Invoke-ImageCapture $T } }
-        'imgrestore' { Start-Action 'imgrestore' { Invoke-ImageRestore $T } }
+        'imgsave'      { Start-Action 'imgsave' { Invoke-ImageCapture $T } }
+        'imgrestore'   { Start-Action 'imgrestore' { Invoke-ImageRestore $T } }
+        'localinstall' { Start-Action 'localinstall' { Install-LocalRecovery $T } }
+        'localremove'  { Start-Action 'localremove' { Uninstall-LocalRecovery $T } }
     }
+}
+
+# =====================================================
+# v2.4.0：回復ツールを PC の内蔵ディスクに入れる（USB なしで、起動メニューから回復ツールを起動できる）
+# 置き場所：PC の中の保存領域（PCIMAGES。Windows にはドライブ文字を付けない）の PCRecovery フォルダー
+#   boot.wim（回復ツール本体）・boot.sdi（RAM ディスクの元）・PCRecoveryLocal.tag・version.txt
+# 起動：Windows のブートマネージャーに「PC Recovery Tool」を足す（RAM ディスクで boot.wim を起動）。
+# イメージから戻すときは C だけをフォーマットするので、保存領域の回復ツールは消えない。
+# =====================================================
+$script:LocalBootName = 'PC Recovery Tool'
+
+function Get-LocalRecoveryDir {
+    [void](Mount-LocalImagePartition)
+    if (-not $script:LocalImgLetter) { return $null }
+    return (Join-Path $script:LocalImgLetter 'PCRecovery')
+}
+function Get-LocalRecoveryInfo {
+    $dir = Get-LocalRecoveryDir
+    if (-not $dir -or -not (Test-Path -LiteralPath (Join-Path $dir 'PCRecoveryLocal.tag'))) { return $null }
+    $v = Read-ImageInfo (Join-Path $dir 'version.txt')
+    return @{ Dir = $dir; Version = [string]$v['Version']; Date = [string]$v['Date'] }
+}
+
+# 内蔵ディスクから起動したとき（USB が無いとき）は、保存領域の PCRecovery をデータ用（ログ・作業場所）に使う
+function Use-LocalDataDir {
+    if ($script:DataDrive -or -not $script:LocalImgLetter) { return }
+    $dir = Join-Path $script:LocalImgLetter 'PCRecovery'
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'PCRecoveryLocal.tag'))) { return }
+    $script:DataDrive = $dir; $script:IsLocalBoot = $true
+    $new = Join-Path $dir ('PCRecoveryLogs\' + $script:SessionStamp)
+    try {
+        New-Item -ItemType Directory -Path $new -Force | Out-Null
+        if ($script:ActWriter) { try { $script:ActWriter.Dispose() } catch {}; $script:ActWriter = $null }
+        Get-ChildItem -LiteralPath $script:SessionDir -File -ErrorAction SilentlyContinue | Copy-Item -Destination $new -Force -ErrorAction SilentlyContinue
+        $script:SessionDir = $new
+        $script:ActionLogFile = Join-Path $new 'actions.log'
+    } catch {}
+}
+
+# 回復ツールの起動イメージ（boot.wim）を探す。見つからなければ $null
+function Find-RecoveryBootWim {
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if (-not $d.IsReady) { continue }
+            $r = $d.Name.Substring(0, 2)
+            if ($r -eq 'X:') { continue }
+            # USB の起動用パーティション・ISO（CD）
+            if ((Test-Path -LiteralPath (Join-Path $r 'PCRecoveryBoot.tag')) -and (Test-Path -LiteralPath (Join-Path $r 'sources\boot.wim'))) {
+                return @{ Wim = (Join-Path $r 'sources\boot.wim'); Sdi = (Join-Path $r 'boot\boot.sdi'); From = $r }
+            }
+        } catch {}
+    }
+    # Ventoy：ビルドが PCRecovery\sources に置いた boot.wim（v2.4.0〜）
+    if ($script:DataDrive -and -not $script:IsLocalBoot) {
+        $w = Join-Path $script:DataDrive 'sources\boot.wim'
+        if (Test-Path -LiteralPath $w) { return @{ Wim = $w; Sdi = (Join-Path $script:DataDrive 'sources\boot.sdi'); From = $script:DataDrive } }
+        # 古い Ventoy 版：ISO をマウントして中の boot.wim を使う（WinPE によってはマウントできない）
+        $iso = @(Get-ChildItem -LiteralPath $script:DataDrive -Filter 'PCRecovery_*.iso' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+        if ($iso.Count) {
+            try {
+                $di = Mount-DiskImage -ImagePath $iso[0].FullName -PassThru -ErrorAction Stop
+                $vl = ($di | Get-Volume -ErrorAction Stop | Select-Object -First 1).DriveLetter
+                if ($vl) { return @{ Wim = "$($vl):\sources\boot.wim"; Sdi = "$($vl):\boot\boot.sdi"; From = $iso[0].Name; Iso = $iso[0].FullName } }
+                Dismount-DiskImage -ImagePath $iso[0].FullName -ErrorAction SilentlyContinue | Out-Null
+            } catch {}
+        }
+    }
+    return $null
+}
+function Find-BootSdi([string]$Hint, $T) {
+    $c = @()
+    if ($Hint) { $c += $Hint }
+    $c += @('X:\Windows\Boot\DVD\EFI\boot.sdi', 'X:\Windows\Boot\DVD\PCAT\boot.sdi')
+    if ($T) { $c += @((Join-Path $T.Letter 'Windows\Boot\DVD\EFI\boot.sdi'), (Join-Path $T.Letter 'Windows\Boot\DVD\PCAT\boot.sdi')) }
+    foreach ($p in $c) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
+    return $null
+}
+
+# bcdedit を動かして、出力と終了コードを返す
+function Invoke-Bcd([string]$Store, [string[]]$Arg) {
+    Write-Act ('> bcdedit ' + ($Arg -join ' ')) 'Cmd'
+    $o = (& bcdedit.exe /store $Store @Arg 2>&1 | Out-String)
+    return @{ Out = $o; Code = $LASTEXITCODE }
+}
+# BCD の中の「PC Recovery Tool」の項目（起動の項目と RAM ディスクの設定）の ID
+function Get-LocalBootIds([string]$Store) {
+    $o = (& bcdedit.exe /store $Store /enum all /v 2>$null | Out-String)
+    $ids = @()
+    foreach ($blk in ($o -split "\r?\n\s*\r?\n")) {
+        if ($blk -notmatch [regex]::Escape($script:LocalBootName)) { continue }
+        $m = [regex]::Match($blk, '\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}')
+        if ($m.Success -and $ids -notcontains $m.Value) { $ids += $m.Value }
+    }
+    return $ids
+}
+function Remove-LocalBootIds([string]$Store) {
+    foreach ($id in (Get-LocalBootIds $Store)) { [void](Invoke-Bcd $Store @('/delete', $id)) }
+}
+
+# 起動メニューに「PC Recovery Tool」を足す。$S（起動用パーティション）を渡さなければ自分で探す
+function Add-LocalBootEntry($T, [string]$P, [int]$Timeout = 5, $S = $null) {
+    $own = $false
+    if (-not $S) { $S = Mount-SystemPartition $T; $own = $true }
+    if (-not $S) { Write-Act (L 's_sys_none') 'Error'; return 1 }
+    $made = @()
+    try {
+        $bcd = Get-BcdStorePath $S
+        if (-not (Test-Path -LiteralPath $bcd)) { Write-Act (J 'BCD がありません。先に「起動の仕組みを直す」をしてください' 'BCD가 없습니다. 먼저「부팅 구성 복구」를 하세요') 'Error'; return 1 }
+        Remove-LocalBootIds $bcd   # 前に入れたものは消してから作り直す
+        $ext = if ($S.Firmware -eq 'UEFI') { 'efi' } else { 'exe' }
+        $wl = if (Test-Path -LiteralPath "X:\Windows\System32\Boot\winload.$ext") { "\Windows\System32\Boot\winload.$ext" } else { "\Windows\System32\winload.$ext" }
+        $r = Invoke-Bcd $bcd @('/create', '/d', $script:LocalBootName, '/device')
+        $dev = [regex]::Match($r.Out, '\{[0-9a-fA-F-]{36}\}').Value
+        if (-not $dev) { throw ('device: ' + $r.Out.Trim()) }
+        $made += $dev
+        $r = Invoke-Bcd $bcd @('/create', '/d', $script:LocalBootName, '/application', 'osloader')
+        $os = [regex]::Match($r.Out, '\{[0-9a-fA-F-]{36}\}').Value
+        if (-not $os) { throw ('osloader: ' + $r.Out.Trim()) }
+        $made += $os
+        $rd = 'ramdisk=[{0}]\PCRecovery\boot.wim,{1}' -f $P, $dev
+        $sets = @(
+            @('/set', $dev, 'ramdisksdidevice', "partition=$P"),
+            @('/set', $dev, 'ramdisksdipath', '\PCRecovery\boot.sdi'),
+            @('/set', $os, 'device', $rd),
+            @('/set', $os, 'osdevice', $rd),
+            @('/set', $os, 'path', $wl),
+            @('/set', $os, 'systemroot', '\Windows'),
+            @('/set', $os, 'winpe', 'Yes'),
+            @('/set', $os, 'detecthal', 'Yes'),
+            @('/set', $os, 'locale', $(if ($script:Lang -eq 'ko') { 'ko-KR' } else { 'ja-JP' })),
+            @('/displayorder', $os, '/addlast'),
+            @('/timeout', [string]$Timeout)
+        )
+        foreach ($a in $sets) {
+            $r = Invoke-Bcd $bcd $a
+            if ($r.Code -ne 0) { throw (($a -join ' ') + ' : ' + $r.Out.Trim()) }
+        }
+        try { [System.IO.File]::WriteAllText((Join-Path $P 'PCRecovery\bcd_ids.txt'), ("osloader=$os`r`ndevice=$dev`r`n")) } catch {}
+        Write-Act (J ('起動メニューに「{0}」を足しました（メニューを出す時間：{1} 秒）' -f $script:LocalBootName, $Timeout) ('부팅 메뉴에「{0}」를 추가했습니다（메뉴 표시 시간：{1}초）' -f $script:LocalBootName, $Timeout)) 'OK'
+        return 0
+    } catch {
+        Write-Act ((J '起動メニューに足せませんでした：' '부팅 메뉴에 추가하지 못했습니다：') + $_.Exception.Message) 'Error'
+        foreach ($id in $made) { & bcdedit.exe /store (Get-BcdStorePath $S) /delete $id 2>$null | Out-Null }
+        return 1
+    } finally { if ($own) { Dismount-SystemPartition $S } }
+}
+
+# 起動の仕組みを作り直したあと、回復ツールの項目が消えていたら足し直す（Invoke-RebuildBoot から呼ぶ）
+function Restore-LocalBootEntry($T, $S) {
+    try {
+        $info = Get-LocalRecoveryInfo
+        if (-not $info) { return }
+        $bcd = Get-BcdStorePath $S
+        if (@(Get-LocalBootIds $bcd).Count) { return }
+        Write-Act (J 'PC の中の回復ツールの項目が起動メニューから消えていたので、足し直します' 'PC 안의 복구 도구 항목이 부팅 메뉴에서 사라져 다시 추가합니다') 'Info'
+        [void](Add-LocalBootEntry $T $script:LocalImgLetter 5 $S)
+    } catch {}
+}
+
+function Test-TargetEncrypted($T) {
+    try {
+        $v = Get-CimInstance -Namespace 'root/cimv2/Security/MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -ErrorAction Stop | Where-Object { "$($_.DriveLetter)" -eq $T.Letter }
+        if ($v -and ([int]$v.ProtectionStatus -ne 0 -or [int]$v.ConversionStatus -ne 0)) { return $true }
+    } catch {}
+    return $false
+}
+
+function Install-LocalRecovery($T) {
+    if ($T.Locked) { Show-Msg (J 'BitLocker でロックされています。先に「BitLocker 解除」をしてください' 'BitLocker로 잠겨 있습니다. 먼저「BitLocker 해제」를 하세요') 'err_title' 'Warning' | Out-Null; return 1 }
+    $src = Find-RecoveryBootWim
+    if (-not $src) {
+        Show-Msg (J "回復ツールの起動イメージ（boot.wim）が見つかりません。`n回復 USB（または回復ツールの ISO）から起動しているか確かめてください。`n`n次の画面で boot.wim を自分で選ぶこともできます（ISO の中の sources\boot.wim）。" "복구 도구 부팅 이미지（boot.wim）를 찾을 수 없습니다.`n복구 USB（또는 ISO）로 부팅했는지 확인하세요.`n`n다음 화면에서 boot.wim을 직접 선택할 수도 있습니다.") 'err_title' 'Information' | Out-Null
+        $ofd = New-Object System.Windows.Forms.OpenFileDialog
+        $ofd.Filter = 'boot.wim|*.wim'; $ofd.Title = 'boot.wim'
+        if ($ofd.ShowDialog($script:MainForm) -ne [System.Windows.Forms.DialogResult]::OK) { $ofd.Dispose(); return 0 }
+        $src = @{ Wim = $ofd.FileName; Sdi = (Join-Path (Split-Path (Split-Path $ofd.FileName -Parent) -Parent) 'boot\boot.sdi'); From = $ofd.FileName }
+        $ofd.Dispose()
+    }
+    try {
+        $sdi = Find-BootSdi $src.Sdi $T
+        if (-not $sdi) { Show-Msg (J 'boot.sdi が見つかりません（RAM ディスクで起動するのに要るファイル）' 'boot.sdi를 찾을 수 없습니다') 'err_title' 'Warning' | Out-Null; return 1 }
+        $wimGB = [Math]::Round((Get-Item -LiteralPath $src.Wim).Length / 1GB, 2)
+        $needGB = [Math]::Ceiling($wimGB + 0.5)
+        $cur = Get-LocalRecoveryInfo
+        $makeGB = 0
+        $maxGB = 0
+        if (-not $script:LocalImgLetter) {
+            $maxGB = Get-LocalImageMaxGB $T
+            $minGB = $needGB + 1
+            if ($maxGB -lt $minGB) { Show-Msg ((L 'i_loc_cannot') -f $maxGB, $minGB) 'err_title' 'Warning' | Out-Null; return 1 }
+        } else {
+            $free = (New-Object System.IO.DriveInfo($script:LocalImgLetter)).AvailableFreeSpace / 1GB
+            if ($cur) { try { $free += (Get-Item -LiteralPath (Join-Path $cur.Dir 'boot.wim')).Length / 1GB } catch {} }
+            if ($free -lt $needGB) { Show-Msg (J ('PC の中の保存領域の空きが足りません（{0} GB 必要）。古いイメージを消してください' -f $needGB) ('PC 안 저장 영역의 공간이 부족합니다（{0} GB 필요）' -f $needGB)) 'err_title' 'Warning' | Out-Null; return 1 }
+        }
+
+        # --- 確認の画面 ---
+        $d = New-Object System.Windows.Forms.Form
+        $d.Text = J 'この PC に回復ツールを入れる' '이 PC에 복구 도구 설치'
+        $d.ClientSize = New-Object System.Drawing.Size(600, 360); $d.StartPosition = 'CenterParent'; $d.Font = $script:UiFont
+        $d.FormBorderStyle = 'FixedDialog'; $d.MinimizeBox = $false; $d.MaximizeBox = $false
+        $t1 = J ("回復ツール（{0}・{1} GB）を、この PC の内蔵ディスクに入れます。入れたあとは、電源を入れたときに出る起動メニューで「{2}」を選ぶと、USB なしで回復ツールが起動します。`n`n入れる場所：PC の中の保存領域（PCIMAGES。Windows からは見えない）。イメージから戻しても消えません。" -f $src.From, $wimGB, $script:LocalBootName) ("복구 도구（{0}・{1} GB）를 이 PC의 내장 디스크에 설치합니다. 설치 후에는 전원을 켤 때 나오는 부팅 메뉴에서「{2}」를 선택하면 USB 없이 복구 도구가 실행됩니다.`n`n설치 위치：PC 안의 저장 영역（PCIMAGES. Windows에서는 보이지 않음）. 이미지로 되돌려도 지워지지 않습니다." -f $src.From, $wimGB, $script:LocalBootName)
+        if ($cur) { $t1 += "`n`n" + (J ('今は v{0}（{1}）が入っています。入れ直します。' -f $cur.Version, $cur.Date) ('지금 v{0}（{1}）가 설치되어 있습니다. 다시 설치합니다.' -f $cur.Version, $cur.Date)) }
+        $l1 = New-Object System.Windows.Forms.Label; $l1.Text = $t1; $l1.SetBounds(16, 12, 568, 150)
+        $d.Controls.Add($l1)
+        $y = 168
+        $nsz = $null
+        if (-not $script:LocalImgLetter) {
+            $usedGB = 0; try { $di = New-Object System.IO.DriveInfo($T.Letter); $usedGB = ($di.TotalSize - $di.AvailableFreeSpace) / 1GB } catch {}
+            $lz = New-Object System.Windows.Forms.Label
+            $lz.Text = J ('保存領域がまだ無いので、{0} を縮めて作ります。大きさ（イメージも保存するなら大きめに。最大 {1} GB）：' -f $T.Letter, $maxGB) ('저장 영역이 없으므로 {0}을 줄여서 만듭니다. 크기（이미지도 저장하려면 크게. 최대 {1} GB）：' -f $T.Letter, $maxGB)
+            $lz.SetBounds(16, $y, 470, 44)
+            $nsz = New-Object System.Windows.Forms.NumericUpDown; $nsz.SetBounds(490, ($y + 8), 70, 26)
+            $nsz.Minimum = [decimal]($needGB + 1); $nsz.Maximum = [decimal]$maxGB
+            $nsz.Value = [decimal][Math]::Min($maxGB, [Math]::Max($needGB + 1, [Math]::Ceiling($usedGB * 0.7 * 1.3) + $needGB))
+            $lg = New-Object System.Windows.Forms.Label; $lg.Text = 'GB'; $lg.SetBounds(564, ($y + 10), 30, 24)
+            $d.Controls.AddRange(@($lz, $nsz, $lg)); $y += 52
+        }
+        $lt = New-Object System.Windows.Forms.Label; $lt.Text = J '起動メニューを出す時間：' '부팅 메뉴 표시 시간：'; $lt.SetBounds(16, ($y + 4), 220, 24)
+        $ct = New-Object System.Windows.Forms.ComboBox; $ct.DropDownStyle = 'DropDownList'; $ct.SetBounds(240, $y, 120, 26)
+        foreach ($s in @(3, 5, 10, 30)) { [void]$ct.Items.Add((J "$s 秒" "$s 초")) }
+        $ct.SelectedIndex = 1
+        $d.Controls.AddRange(@($lt, $ct)); $y += 36
+        if (Test-TargetEncrypted $T) {
+            $lb = New-Object System.Windows.Forms.Label; $lb.ForeColor = [System.Drawing.Color]::Firebrick
+            $lb.Text = J 'BitLocker（デバイスの暗号化）が有効です。起動の設定を変えるので、次の起動で回復キーを聞かれることがあります。回復キーを確かめてから進めてください。' 'BitLocker가 켜져 있습니다. 부팅 설정을 바꾸므로 다음 부팅 때 복구 키를 물을 수 있습니다. 복구 키를 확인한 후 진행하세요.'
+            $lb.SetBounds(16, $y, 568, 44); $d.Controls.Add($lb); $y += 48
+        }
+        $ok = New-Object System.Windows.Forms.Button; $ok.Text = J '入れる' '설치'; $ok.SetBounds(384, ($y + 6), 100, 36); $ok.DialogResult = 'OK'
+        $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(490, ($y + 6), 96, 36); $cn.DialogResult = 'Cancel'
+        $d.Controls.AddRange(@($ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+        $d.ClientSize = New-Object System.Drawing.Size(600, ($y + 54))
+        Set-FitToScreen $d
+        $res = $d.ShowDialog($script:MainForm)
+        $timeout = @(3, 5, 10, 30)[$ct.SelectedIndex]
+        if ($nsz) { $makeGB = [int]$nsz.Value }
+        $d.Dispose()
+        if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return 0 }
+
+        # --- 保存領域を用意 ---
+        if (-not $script:LocalImgLetter) {
+            try { [void](New-LocalImagePartition $T $makeGB) } catch { Write-Act ((L 'i_loc_ng') + ' ' + $_.Exception.Message) 'Error'; return 1 }
+        }
+        $P = $script:LocalImgLetter
+        $dir = Join-Path $P 'PCRecovery'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        # --- コピー（同じファイルなら飛ばす：内蔵ディスクから起動して入れ直したとき） ---
+        $dstWim = Join-Path $dir 'boot.wim'
+        if ([System.IO.Path]::GetFullPath($src.Wim) -ne [System.IO.Path]::GetFullPath($dstWim)) {
+            Write-Act (J '回復ツールをコピーしています…' '복구 도구를 복사하는 중…') 'Info'
+            $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" boot.wim /R:1 /W:1 /NP /NJH /NJS /A-:RSH' -f (Split-Path $src.Wim -Parent), $dir)
+            if ($code -ge 8) { Write-Act (J ('コピーに失敗しました（robocopy {0}）' -f $code) ('복사 실패（robocopy {0}）' -f $code)) 'Error'; return 1 }
+            if ((Split-Path $src.Wim -Leaf) -ne 'boot.wim') { Copy-Item -LiteralPath $src.Wim -Destination $dstWim -Force }
+        }
+        $dstSdi = Join-Path $dir 'boot.sdi'
+        if ([System.IO.Path]::GetFullPath($sdi) -ne [System.IO.Path]::GetFullPath($dstSdi)) { Copy-Item -LiteralPath $sdi -Destination $dstSdi -Force }
+        foreach ($f in @($dstWim, $dstSdi)) { try { (Get-Item -LiteralPath $f -Force).Attributes = 'Normal' } catch {} }
+        [System.IO.File]::WriteAllText((Join-Path $dir 'PCRecoveryLocal.tag'), 'PC Recovery Tool (installed on this PC)')
+        [System.IO.File]::WriteAllText((Join-Path $dir 'version.txt'), ("Version={0}`r`nDate={1}`r`nFrom={2}`r`n" -f $script:RecVersion, (Get-Date -Format 'yyyy/MM/dd HH:mm'), $src.From))
+        # --- 起動メニュー ---
+        $code = Add-LocalBootEntry $T $P $timeout
+        if ($code -ne 0) { Add-ActionRecord 'localinstall' '起動メニューに足せず'; return $code }
+        Write-Act (J ('入れました。次からは電源を入れたときの起動メニューで「{0}」を選ぶと回復ツールが起動します（ログは PC の中の保存領域に残ります）' -f $script:LocalBootName) ('설치했습니다. 다음부터 전원을 켤 때 부팅 메뉴에서「{0}」를 선택하면 복구 도구가 실행됩니다' -f $script:LocalBootName)) 'OK'
+        Add-ActionRecord 'localinstall' ("v{0}・起動メニュー {1} 秒" -f $script:RecVersion, $timeout)
+        return 0
+    } finally {
+        if ($src.Iso) { Dismount-DiskImage -ImagePath $src.Iso -ErrorAction SilentlyContinue | Out-Null }
+    }
+}
+
+function Uninstall-LocalRecovery($T) {
+    $info = Get-LocalRecoveryInfo
+    if (-not $info) { Show-Msg (J 'この PC には回復ツールが入っていません' '이 PC에는 복구 도구가 설치되어 있지 않습니다') 'done_title' | Out-Null; return 0 }
+    if (-not (Confirm-Yes (J ("この PC の回復ツール（v{0}）を外します。起動メニューから「{1}」を消し、回復ツールのファイルを消します。`n保存したイメージと保存領域（PCIMAGES）はそのまま残します。" -f $info.Version, $script:LocalBootName) ("이 PC의 복구 도구（v{0}）를 제거합니다. 부팅 메뉴에서「{1}」를 삭제하고 파일을 지웁니다.`n저장한 이미지와 저장 영역（PCIMAGES）은 남깁니다." -f $info.Version, $script:LocalBootName)))) { return 0 }
+    $S = Mount-SystemPartition $T
+    if ($S) {
+        try { Remove-LocalBootIds (Get-BcdStorePath $S) } finally { Dismount-SystemPartition $S }
+    } else { Write-Act (L 's_sys_none') 'Warn' }
+    foreach ($f in @('boot.wim', 'boot.sdi', 'PCRecoveryLocal.tag', 'version.txt', 'bcd_ids.txt')) {
+        Remove-Item -LiteralPath (Join-Path $info.Dir $f) -Force -ErrorAction SilentlyContinue
+    }
+    Write-Act (J '回復ツールを外しました。保存領域ごと要らなくなったら、Windows の「ディスクの管理」で PCIMAGES のボリュームを削除して C を拡張してください' '복구 도구를 제거했습니다. 저장 영역도 필요 없으면 Windows의「디스크 관리」에서 PCIMAGES 볼륨을 삭제하고 C를 확장하세요') 'OK'
+    Add-ActionRecord 'localremove' '外した'
+    return 0
 }
 
 # 画面に並べるメニュー（見出し sec と、ボタン k）
 $script:Menu = @(
     @{ sec = 'first' },
-    @{ k = 'auto'; big = $true }, @{ k = 'scan'; big = $true }, @{ k = 'data'; big = $true }, @{ k = 'loaner'; big = $true },
+    @{ k = 'auto'; big = $true }, @{ k = 'scan'; big = $true }, @{ k = 'data'; big = $true }, @{ k = 'pcimage'; big = $true },
     @{ toggle = $true },
     @{ sec = 'boot'; adv = $true },
     @{ k = 'boot'; adv = $true }, @{ k = 'diag'; adv = $true }, @{ k = 'wufix'; adv = $true }, @{ k = 'removepkg'; adv = $true }, @{ k = 'regfix'; adv = $true }, @{ k = 'safe'; adv = $true }, @{ k = 'winre'; adv = $true },
@@ -3880,7 +4177,7 @@ function New-MainForm {
             $b.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 233)
         } elseif ($k -eq 'data') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(255, 248, 225)
-        } elseif ($k -eq 'loaner') {
+        } elseif ($k -eq 'pcimage') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250)
         } elseif ($k -eq 'pwreset' -or $k -eq 'adminon') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(255, 238, 228)
@@ -3930,10 +4227,12 @@ function New-MainForm {
     })
     $f.Add_Shown({
         Write-Act ('{0} v{1}' -f (L 'title'), $script:RecVersion) 'Info'
-        if ($script:IsVentoy) { Write-Act ((L 'data_ventoy') -f $script:DataDrive) 'Info' }
-        elseif ($script:DataDrive) { Write-Act ((L 'data_part') -f $script:DataDrive) 'Info' } else { Write-Act (L 'data_none') 'Warn' }
         Clear-PcrHives
-        Find-Targets
+        Find-Targets      # PC の中の保存領域（PCIMAGES）もここで見つける
+        Use-LocalDataDir  # v2.4.0：USB が無く、PC の中の回復ツールから起動したときは保存領域をデータ用に使う
+        if ($script:IsVentoy) { Write-Act ((L 'data_ventoy') -f $script:DataDrive) 'Info' }
+        elseif ($script:IsLocalBoot) { Write-Act ((L 'data_local') -f $script:DataDrive) 'Info' }
+        elseif ($script:DataDrive) { Write-Act ((L 'data_part') -f $script:DataDrive) 'Info' } else { Write-Act (L 'data_none') 'Warn' }
         Update-TargetList
         Write-Act (L 'ready') 'Info'
     })
@@ -3952,7 +4251,7 @@ function Invoke-MenuAction([string]$k) {
         'scan'      { Start-Action 'scan' { Invoke-Scan $T } }
         'memtest'   { Start-Action 'memtest' { Invoke-MemTest $T } }
         'data'      { Invoke-DataMenu $T }      # v2.3.0：退避・救出はまとめて 1 つのボタンから選ぶ
-        'loaner'    { Invoke-LoanerMenu $T }
+        'pcimage'   { Invoke-ImageMenu $T }
         'wufix'     { if (Confirm-Yes (L 'tip_wufix')) { Start-Action 'wufix' { $wdx = New-Dx; Invoke-WuFix $T $wdx } } }
         'boot'      { if (Confirm-Yes (L 'c4')) { Start-Action 'boot' { Invoke-RebuildBoot $T } } }
         'diag'      { if (Confirm-Yes (L 'd_confirm')) { Start-Action 'bootloop' { Invoke-StopRepairLoop $T } } }
