@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.0.2'
+$script:RecVersion = '2.1.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -115,7 +115,7 @@ $script:Str = @{
         i_res_other     = 'このイメージはほかの PC（シリアル {0}）のものです。この PC はシリアル {1} です。`n`nほかの PC のイメージを戻すと、起動しない・ライセンス認証が外れることがあります。本当に続けますか？'
         i_res_noserial  = 'シリアルが読めないので、同じ PC のイメージか確かめられません。PC 名と日時を確かめてから続けてください。続けますか？'
         i_res_small     = 'このイメージ（使用量 {0} GB）は、この PC の Windows のドライブ（{1} GB）に入りきりません。'
-        i_res_confirm   = '{0} の中身をすべて消して、イメージの時点に戻します。`n`n直す Windows：{1}`n戻すイメージ：{2}（{3}）`n`nイメージのあとに入れたソフト・保存したファイルはすべて消えます。お客様のデータが残っていそうなら、やめて先に「8. データを退避する」をしてください。'
+        i_res_confirm   = '{0} の中身をすべて消して、イメージの時点に戻します。`n`n直す Windows：{1}`n戻すイメージ：{2}（{3}）`n`nイメージのあとに入れたソフト・保存したファイルはすべて消えます。お客様のデータが残っていそうなら、やめて先に「データを退避する」をしてください。'
         i_res_formatted = 'Windows のドライブをフォーマットしました'
         i_res_format_ng = 'フォーマットできませんでした（Windows はそのままです）：'
         i_res_apply_ng  = 'イメージを戻せませんでした。この PC は今は起動しません。原因（ログ）を確かめて、もう一度「12. イメージから戻す」をしてください。'
@@ -136,7 +136,7 @@ $script:Str = @{
         t13             = 'ローカルアカウントのパスワードを忘れたお客様用。選んだアカウントのパスワードを、次の起動で空にします。Microsoft アカウントには効きません。'
         b_esp_missing   = '起動用パーティション（EFI システム）が見つかりません。'
         b_esp_make      = '起動用パーティション（EFI システム）が見つかりません。C ドライブを少し（約 300MB）縮めて作り直しますか？'
-        b_esp_confirm   = '{0} を約 300MB 縮めて、EFI システムパーティションを作ります。`n`n・Windows やデータは消えません（末尾の空きを使います）`n・うまくいかないこともあります。大事なデータは先に「8. データを退避する」をおすすめします`n`n続けますか？'
+        b_esp_confirm   = '{0} を約 300MB 縮めて、EFI システムパーティションを作ります。`n`n・Windows やデータは消えません（末尾の空きを使います）`n・うまくいかないこともあります。大事なデータは先に「データを退避する」をおすすめします`n`n続けますか？'
         b_esp_notgpt    = 'このディスクは GPT ではありません（UEFI 用の EFI パーティションは作れません）。'
         b_esp_nospace   = 'C ドライブを縮める余地がありません（空きが足りません）。'
         b_esp_ng        = 'EFI システムパーティションを作れませんでした：'
@@ -319,7 +319,18 @@ $script:Str = @{
         k_free          = '空き {0} GB'
         k_folders       = 'コピーするもの：'
         k_start         = '退避を始める'
-        k_bookmarks     = 'ブラウザーのお気に入り（Edge・Chrome）'
+        k_bookmarks     = 'ブラウザー（お気に入り・パスワード等：Edge・Chrome・Firefox）'
+        k_apps_head     = 'アプリ・設定：'
+        k_mail          = 'メール（Outlook の PST・署名、Thunderbird、Becky!）'
+        k_cred          = 'Windows の資格情報（資格情報マネージャー・証明書）'
+        k_info          = 'ソフト一覧・プロダクトキー・プリンター・Wi-Fi などの記録'
+        k_misc          = '付箋・日本語入力（IME）のユーザー辞書'
+        s_bk_browser    = 'ブラウザーを退避しました：{0}'
+        s_bk_mail       = 'メールを退避しました：{0}'
+        s_bk_cred       = '資格情報を退避しました（同じ PC の同じユーザーに戻すときだけ使えます）'
+        s_bk_info       = 'ソフト一覧などの記録を作りました（ソフト {0} 件）：{1}'
+        s_bk_misc       = '退避しました：{0}'
+        s_bk_hive_ng    = 'レジストリを読めなかったので、ソフト一覧は作れませんでした：{0}'
         k_onedrive      = 'OneDrive フォルダー（クラウドだけのファイルはコピーできません）'
         k_no_dest       = '退避先にできるドライブが見つかりません。USB のデータ用パーティションか、外付けディスクをつないでください。'
         k_same          = '退避先が直す Windows と同じドライブです。別のドライブを選んでください。'
@@ -382,7 +393,7 @@ $script:Str = @{
         i_res_other     = '이 이미지는 다른 PC（시리얼 {0}）의 것입니다. 이 PC는 시리얼 {1}입니다.`n`n다른 PC의 이미지를 되돌리면 부팅되지 않거나 정품 인증이 해제될 수 있습니다. 정말 계속하시겠습니까？'
         i_res_noserial  = '시리얼을 읽을 수 없어 같은 PC의 이미지인지 확인할 수 없습니다. PC 이름과 일시를 확인한 뒤 계속하세요. 계속하시겠습니까？'
         i_res_small     = '이 이미지（사용량 {0} GB）는 이 PC의 Windows 드라이브（{1} GB）에 들어가지 않습니다.'
-        i_res_confirm   = '{0}의 내용을 모두 지우고 이미지 시점으로 되돌립니다.`n`n복구할 Windows：{1}`n되돌릴 이미지：{2}（{3}）`n`n이미지 이후에 설치한 소프트웨어・저장한 파일은 모두 지워집니다. 고객 데이터가 남아 있을 것 같으면 그만두고 먼저「8. 데이터 백업」을 하세요.'
+        i_res_confirm   = '{0}의 내용을 모두 지우고 이미지 시점으로 되돌립니다.`n`n복구할 Windows：{1}`n되돌릴 이미지：{2}（{3}）`n`n이미지 이후에 설치한 소프트웨어・저장한 파일은 모두 지워집니다. 고객 데이터가 남아 있을 것 같으면 그만두고 먼저「데이터 백업」을 하세요.'
         i_res_formatted = 'Windows 드라이브를 포맷했습니다'
         i_res_format_ng = '포맷하지 못했습니다（Windows는 그대로입니다）：'
         i_res_apply_ng  = '이미지를 되돌리지 못했습니다. 이 PC는 지금 부팅되지 않습니다. 원인（로그）을 확인하고 다시「12. 이미지로 되돌리기」를 하세요.'
@@ -403,7 +414,7 @@ $script:Str = @{
         t13             = '로컬 계정 비밀번호를 잊은 고객용. 선택한 계정의 비밀번호를 다음 부팅 때 비웁니다. Microsoft 계정에는 효과가 없습니다.'
         b_esp_missing   = '부팅용 파티션（EFI 시스템）을 찾을 수 없습니다.'
         b_esp_make      = '부팅용 파티션（EFI 시스템）을 찾을 수 없습니다. C 드라이브를 조금（약 300MB）줄여서 다시 만드시겠습니까？'
-        b_esp_confirm   = '{0}을 약 300MB 줄여서 EFI 시스템 파티션을 만듭니다.`n`n・Windows와 데이터는 지워지지 않습니다（끝부분의 빈 공간을 사용）`n・잘 안 될 수도 있습니다. 중요한 데이터는 먼저「8. 데이터 백업」을 권장합니다`n`n계속하시겠습니까？'
+        b_esp_confirm   = '{0}을 약 300MB 줄여서 EFI 시스템 파티션을 만듭니다.`n`n・Windows와 데이터는 지워지지 않습니다（끝부분의 빈 공간을 사용）`n・잘 안 될 수도 있습니다. 중요한 데이터는 먼저「데이터 백업」을 권장합니다`n`n계속하시겠습니까？'
         b_esp_notgpt    = '이 디스크는 GPT가 아닙니다（UEFI용 EFI 파티션을 만들 수 없습니다）.'
         b_esp_nospace   = 'C 드라이브를 줄일 여유가 없습니다（공간이 부족합니다）.'
         b_esp_ng        = 'EFI 시스템 파티션을 만들지 못했습니다：'
@@ -586,7 +597,18 @@ $script:Str = @{
         k_free          = '여유 {0} GB'
         k_folders       = '복사할 항목：'
         k_start         = '백업 시작'
-        k_bookmarks     = '브라우저 즐겨찾기（Edge・Chrome）'
+        k_bookmarks     = '브라우저（즐겨찾기・비밀번호 등：Edge・Chrome・Firefox）'
+        k_apps_head     = '앱・설정：'
+        k_mail          = '메일（Outlook PST・서명, Thunderbird, Becky!）'
+        k_cred          = 'Windows 자격 증명（자격 증명 관리자・인증서）'
+        k_info          = '프로그램 목록・제품 키・프린터・Wi-Fi 등의 기록'
+        k_misc          = '스티커 메모・IME 사용자 사전'
+        s_bk_browser    = '브라우저를 백업했습니다：{0}'
+        s_bk_mail       = '메일을 백업했습니다：{0}'
+        s_bk_cred       = '자격 증명을 백업했습니다（같은 PC의 같은 사용자로 되돌릴 때만 사용 가능）'
+        s_bk_info       = '프로그램 목록 등의 기록을 만들었습니다（프로그램 {0}개）：{1}'
+        s_bk_misc       = '백업했습니다：{0}'
+        s_bk_hive_ng    = '레지스트리를 읽을 수 없어 프로그램 목록을 만들지 못했습니다：{0}'
         k_onedrive      = 'OneDrive 폴더（클라우드에만 있는 파일은 복사할 수 없습니다）'
         k_no_dest       = '백업 위치로 쓸 드라이브를 찾을 수 없습니다. USB의 데이터용 파티션이나 외장 디스크를 연결하세요.'
         k_same          = '백업 위치가 복구할 Windows와 같은 드라이브입니다. 다른 드라이브를 선택하세요.'
@@ -1238,6 +1260,349 @@ function Get-BackupDestinations([string]$Exclude) {
     return @($list | Sort-Object @{ Expression = { if ($script:DataDrive -and $_.Letter -eq $script:DataDrive.Substring(0, 2)) { 0 } else { 1 } } }, @{ Expression = { $_.Letter } })
 }
 
+# robocopy で退避する（ファイル名を指定しなければフォルダーの直下、-Tree なら下の階層も）
+# 隠し・システム属性は外す（退避先のエクスプローラーで見えるように）
+function Invoke-BackupCopy([string]$S, [string]$D, [string[]]$Files = @(), [switch]$Tree) {
+    if (-not (Test-Path -LiteralPath $S)) { return 0 }
+    $f = (@($Files) | ForEach-Object { '"{0}"' -f $_ }) -join ' '
+    $opt = if ($Tree) { '/E /XJ' } else { '' }
+    $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" {2} {3} /R:1 /W:1 /NP /NFL /NDL /NJH /NJS /COPY:DAT /DCOPY:T /A-:SH /LOG+:"{4}"' -f $S, $D, $f, $opt, $script:BkLog)
+    if ($code -ge 8 -and $code -gt $script:BkWorst) { $script:BkWorst = $code }
+    return $code
+}
+
+# Chromium（Edge・Chrome）の Bookmarks（JSON）を、どのブラウザーでも読み込める HTML にする
+function Add-BookmarkNode($Sb, $Node) {
+    if (-not $Node) { return }
+    $name = [System.Net.WebUtility]::HtmlEncode([string]$Node.name)
+    if ($Node.type -eq 'folder') {
+        [void]$Sb.AppendLine("<DT><H3>$name</H3>")
+        [void]$Sb.AppendLine('<DL><p>')
+        foreach ($c in @($Node.children)) { Add-BookmarkNode $Sb $c }
+        [void]$Sb.AppendLine('</DL><p>')
+    } elseif ($Node.type -eq 'url') {
+        $u = [System.Net.WebUtility]::HtmlEncode([string]$Node.url)
+        [void]$Sb.AppendLine("<DT><A HREF=`"$u`">$name</A>")
+    }
+}
+function Export-BookmarksHtml([string]$JsonPath, [string]$OutPath) {
+    try {
+        $j = [System.IO.File]::ReadAllText($JsonPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $sb = New-Object System.Text.StringBuilder
+        [void]$sb.AppendLine('<!DOCTYPE NETSCAPE-Bookmark-file-1>')
+        [void]$sb.AppendLine('<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">')
+        [void]$sb.AppendLine('<TITLE>Bookmarks</TITLE>')
+        [void]$sb.AppendLine('<H1>Bookmarks</H1>')
+        [void]$sb.AppendLine('<DL><p>')
+        foreach ($r in @($j.roots.bookmark_bar, $j.roots.other, $j.roots.synced)) { if ($r -and @($r.children).Count) { Add-BookmarkNode $sb $r } }
+        [void]$sb.AppendLine('</DL><p>')
+        New-Item -ItemType Directory -Path (Split-Path $OutPath -Parent) -Force | Out-Null
+        [System.IO.File]::WriteAllText($OutPath, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+        return $true
+    } catch { return $false }
+}
+
+function Backup-Browsers([string]$Src, [string]$Root) {
+    $out = Join-Path $Root 'Browser'
+    $found = @()
+    $chromium = @(
+        @{ N = 'Edge'; P = 'AppData\Local\Microsoft\Edge\User Data' },
+        @{ N = 'Chrome'; P = 'AppData\Local\Google\Chrome\User Data' },
+        @{ N = 'Brave'; P = 'AppData\Local\BraveSoftware\Brave-Browser\User Data' }
+    )
+    # お気に入り・パスワード・自動入力・履歴・設定（キャッシュやクッキーは入れない）
+    $files = @('Bookmarks', 'Bookmarks.bak', 'Login Data', 'Login Data For Account', 'Web Data', 'Preferences', 'Secure Preferences', 'Favicons', 'History', 'Shortcuts', 'Top Sites')
+    foreach ($b in $chromium) {
+        $ud = Join-Path $Src $b.P
+        if (-not (Test-Path -LiteralPath $ud)) { continue }
+        $bd = Join-Path $out $b.N
+        [void](Invoke-BackupCopy $ud $bd @('Local State'))   # パスワードの暗号化キーが入っている
+        foreach ($prof in @(Get-ChildItem -LiteralPath $ud -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+            [void](Invoke-BackupCopy $prof.FullName (Join-Path $bd $prof.Name) $files)
+            $bm = Join-Path $prof.FullName 'Bookmarks'
+            if (Test-Path -LiteralPath $bm) {
+                [void](Export-BookmarksHtml $bm (Join-Path $out ('お気に入り_{0}_{1}.html' -f $b.N, ($prof.Name -replace '\s', ''))))
+            }
+            $found += ('{0}（{1}）' -f $b.N, $prof.Name)
+        }
+    }
+    # Firefox はパスワードも Windows の暗号化を使わないので、別の PC にも持っていける
+    $ff = Join-Path $Src 'AppData\Roaming\Mozilla\Firefox'
+    if (Test-Path -LiteralPath $ff) {
+        $fd = Join-Path $out 'Firefox'
+        [void](Invoke-BackupCopy $ff $fd @('profiles.ini', 'installs.ini'))
+        foreach ($prof in @(Get-ChildItem -LiteralPath (Join-Path $ff 'Profiles') -Directory -Force -ErrorAction SilentlyContinue)) {
+            $pd = Join-Path $fd ('Profiles\' + $prof.Name)
+            [void](Invoke-BackupCopy $prof.FullName $pd @('places.sqlite', 'favicons.sqlite', 'logins.json', 'key4.db', 'cert9.db', 'formhistory.sqlite', 'prefs.js', 'handlers.json', 'search.json.mozlz4'))
+            [void](Invoke-BackupCopy (Join-Path $prof.FullName 'bookmarkbackups') (Join-Path $pd 'bookmarkbackups') -Tree)
+            $found += ('Firefox（{0}）' -f $prof.Name)
+        }
+    }
+    return $found
+}
+
+function Backup-Mail([string]$Src, [string]$WinDrive, [string]$Root) {
+    $out = Join-Path $Root 'Mail'
+    $found = @()
+    $ol = Join-Path $Src 'AppData\Local\Microsoft\Outlook'
+    # 古い Outlook は PST をここに置く（ドキュメントの「Outlook ファイル」はドキュメントの退避に入る）
+    if (@(Get-ChildItem -LiteralPath $ol -Filter '*.pst' -File -Force -ErrorAction SilentlyContinue).Count) {
+        [void](Invoke-BackupCopy $ol (Join-Path $out 'Outlook_PST') @('*.pst')); $found += 'Outlook（PST）'
+    }
+    if (Test-Path -LiteralPath (Join-Path $ol 'RoamCache')) {
+        [void](Invoke-BackupCopy (Join-Path $ol 'RoamCache') (Join-Path $out 'Outlook_Autocomplete') @('Stream_Autocomplete*.dat'))
+    }
+    $sig = Join-Path $Src 'AppData\Roaming\Microsoft\Signatures'
+    if (Test-Path -LiteralPath $sig) { [void](Invoke-BackupCopy $sig (Join-Path $out 'Outlook_Signatures') -Tree); $found += 'Outlook の署名' }
+    $more = @(
+        @{ N = 'Thunderbird'; S = (Join-Path $Src 'AppData\Roaming\Thunderbird') },
+        @{ N = 'Becky'; S = (Join-Path $Src 'AppData\Roaming\RimArts') },
+        @{ N = 'Becky_C'; S = (Join-Path $WinDrive 'Becky!') },
+        @{ N = 'WindowsLiveMail'; S = (Join-Path $Src 'AppData\Local\Microsoft\Windows Live Mail') }
+    )
+    foreach ($m in $more) {
+        if (Test-Path -LiteralPath $m.S) { [void](Invoke-BackupCopy $m.S (Join-Path $out $m.N) -Tree); $found += $m.N }
+    }
+    return $found
+}
+
+# 資格情報マネージャー・証明書の元データ（Windows の暗号化がユーザーに結びついているので、同じ PC の同じユーザーにだけ戻せる）
+function Backup-Credentials([string]$Src, [string]$Root) {
+    $out = Join-Path $Root 'Credentials'
+    $n = 0
+    foreach ($p in @('AppData\Roaming\Microsoft\Credentials', 'AppData\Local\Microsoft\Credentials', 'AppData\Roaming\Microsoft\Protect',
+            'AppData\Local\Microsoft\Vault', 'AppData\Roaming\Microsoft\Vault', 'AppData\Roaming\Microsoft\Crypto', 'AppData\Roaming\Microsoft\SystemCertificates')) {
+        $s = Join-Path $Src $p
+        if (Test-Path -LiteralPath $s) { [void](Invoke-BackupCopy $s (Join-Path $out $p) -Tree); $n++ }
+    }
+    return $n
+}
+
+function Backup-Misc([string]$Src, [string]$Root) {
+    $out = Join-Path $Root 'Other'
+    $found = @()
+    $list = @(
+        @{ N = 'StickyNotes'; L = '付箋'; S = 'AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState' },
+        @{ N = 'StickyNotes_old'; L = '付箋（古い版）'; S = 'AppData\Roaming\Microsoft\Sticky Notes' },
+        @{ N = 'IME_JP'; L = 'Microsoft IME の辞書'; S = 'AppData\Roaming\Microsoft\IME\15.0\IMEJP' },
+        @{ N = 'GoogleJapaneseInput'; L = 'Google 日本語入力の辞書'; S = 'AppData\LocalLow\Google\Google Japanese Input' }
+    )
+    foreach ($m in $list) {
+        $s = Join-Path $Src $m.S
+        if (Test-Path -LiteralPath $s) { [void](Invoke-BackupCopy $s (Join-Path $out $m.N) -Tree); $found += $m.L }
+    }
+    return $found
+}
+
+# Windows 8 以降の DigitalProductId からプロダクトキーを取り出す
+function ConvertFrom-DigitalProductId($Id) {
+    if (-not ($Id -is [byte[]]) -or $Id.Length -lt 67) { return $null }
+    $k = [byte[]]$Id.Clone()
+    $isWin8 = [int]([Math]::Floor($k[66] / 6)) -band 1
+    $k[66] = [byte](($k[66] -band 0xF7) -bor (($isWin8 -band 2) * 4))
+    $chars = 'BCDFGHJKMPQRTVWXY2346789'
+    $out = ''; $last = 0
+    for ($j = 24; $j -ge 0; $j--) {
+        $cur = 0
+        for ($y = 14; $y -ge 0; $y--) {
+            $cur = $cur * 256 + $k[$y + 52]
+            $k[$y + 52] = [byte][Math]::Floor($cur / 24)
+            $cur = $cur % 24
+        }
+        $out = [string]$chars[$cur] + $out
+        $last = $cur
+    }
+    if ($isWin8 -eq 1) { $out = $out.Substring(1).Insert($last, 'N') }
+    return ('{0}-{1}-{2}-{3}-{4}' -f $out.Substring(0, 5), $out.Substring(5, 5), $out.Substring(10, 5), $out.Substring(15, 5), $out.Substring(20, 5))
+}
+
+# レジストリの下のキーを読んで、値をまとめて返す（読み終わったら閉じる）
+function Get-SubkeyValues([string]$Path, [string[]]$Names) {
+    $res = @()
+    foreach ($k in @(Get-ChildItem -LiteralPath $Path -ErrorAction SilentlyContinue)) {
+        try {
+            $h = [ordered]@{ Key = $k.PSChildName }
+            foreach ($n in $Names) { $h[$n] = $k.GetValue($n) }
+            $res += [pscustomobject]$h
+        } finally { $k.Close() }
+    }
+    return $res
+}
+
+# ソフト一覧・プロダクトキー・プリンター・ネットワークドライブ・アカウント・Wi-Fi の記録
+function Export-PcInventory($T, [string]$User, [string]$Root) {
+    $cfg = Join-Path $T.Letter 'Windows\System32\config'
+    $hives = @(
+        @{ K = 'HKLM\PCR_BKSW'; F = (Join-Path $cfg 'SOFTWARE') },
+        @{ K = 'HKLM\PCR_BKSY'; F = (Join-Path $cfg 'SYSTEM') },
+        @{ K = 'HKLM\PCR_BKU'; F = (Join-Path $T.Letter ('Users\{0}\NTUSER.DAT' -f $User)) }
+    )
+    $loaded = @()
+    foreach ($h in $hives) {
+        if (-not (Test-Path -LiteralPath $h.F)) { continue }
+        & reg.exe load $h.K $h.F 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $loaded += $h.K }
+    }
+    if ($loaded -notcontains 'HKLM\PCR_BKSW') {
+        foreach ($l in $loaded) { & reg.exe unload $l 2>$null | Out-Null }
+        Write-Act ((L 's_bk_hive_ng') -f $cfg) 'Warn'
+        return -1
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $apps = @()
+    try {
+        # --- Windows ---
+        $cv = Get-ItemProperty -LiteralPath 'HKLM:\PCR_BKSW\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+        $pn = [string]$cv.ProductName
+        if ([int]$cv.CurrentBuild -ge 22000) { $pn = $pn -replace 'Windows 10', 'Windows 11' }
+        $pcName = ''; $cur = 1
+        if ($loaded -contains 'HKLM\PCR_BKSY') {
+            try { $cur = [int](Get-ItemProperty -LiteralPath 'HKLM:\PCR_BKSY\Select' -ErrorAction Stop).Current } catch {}
+            try { $pcName = [string](Get-ItemProperty -LiteralPath ('HKLM:\PCR_BKSY\ControlSet{0:D3}\Control\ComputerName\ComputerName' -f $cur) -ErrorAction Stop).ComputerName } catch {}
+        }
+        $key = ConvertFrom-DigitalProductId $cv.DigitalProductId
+        $generic = @('VK7JG-NPHTM-C97JM-9MPGT-3V66T', 'YTMG3-N6DKC-DKB77-7M9GH-8HVX7', 'BBBBB-BBBBB-BBBBB-BBBBB-BBBBB', 'W269N-WFGWX-YVC9B-4J6C9-T83GX', 'TX9XD-98N7V-6WMQ6-BX7FG-H8Q99')
+        $lines.Add('==== PC の情報 ====')
+        $lines.Add(('作成日時　　　：{0}' -f (Get-Date -Format 'yyyy/MM/dd HH:mm')))
+        $lines.Add(('コンピューター名：{0}' -f $pcName))
+        $lines.Add(('ユーザー　　　：{0}' -f $User))
+        $lines.Add(('Windows　　 　：{0} {1}（ビルド {2}.{3}）' -f $pn, $cv.DisplayVersion, $cv.CurrentBuild, $cv.UBR))
+        $lines.Add(('所有者　　　　：{0} {1}' -f $cv.RegisteredOwner, $cv.RegisteredOrganization))
+        if ($key) {
+            $note = if ($generic -contains $key) { '（汎用キー：デジタルライセンスか BIOS のキーで認証されている。再インストールすれば自動で認証される）' } else { '' }
+            $lines.Add(('プロダクトキー：{0}{1}' -f $key, $note))
+        } else { $lines.Add('プロダクトキー：（読み取れませんでした。BIOS に入っているキーは、再インストールで自動で使われる）') }
+        $lines.Add('')
+
+        # --- アカウント ---
+        if ($loaded -contains 'HKLM\PCR_BKU') {
+            $ms = @(Get-SubkeyValues 'HKLM:\PCR_BKU\Software\Microsoft\IdentityCRL\UserExtendedProperties' @() | ForEach-Object { $_.Key })
+            $of = @(Get-SubkeyValues 'HKLM:\PCR_BKU\Software\Microsoft\Office\16.0\Common\Identity\Identities' @('EmailAddress') | ForEach-Object { $_.EmailAddress } | Where-Object { $_ } | Sort-Object -Unique)
+            $lines.Add('==== サインインしていたアカウント ====')
+            $lines.Add(('Microsoft アカウント：{0}' -f $(if ($ms) { $ms -join '、' } else { '（なし）' })))
+            $lines.Add(('Office のアカウント ：{0}' -f $(if ($of) { $of -join '、' } else { '（なし）' })))
+            $lines.Add('')
+            # --- ネットワークドライブ ---
+            $nd = @(Get-SubkeyValues 'HKLM:\PCR_BKU\Network' @('RemotePath'))
+            $lines.Add('==== ネットワークドライブ ====')
+            if ($nd) { foreach ($x in $nd) { $lines.Add(('{0}:  {1}' -f $x.Key.ToUpper(), $x.RemotePath)) } } else { $lines.Add('（なし）') }
+            $lines.Add('')
+        }
+
+        # --- プリンター ---
+        if ($loaded -contains 'HKLM\PCR_BKSY') {
+            $pr = @(Get-SubkeyValues ('HKLM:\PCR_BKSY\ControlSet{0:D3}\Control\Print\Printers' -f $cur) @('Port', 'Printer Driver'))
+            $lines.Add('==== プリンター ====')
+            if ($pr) { foreach ($x in $pr) { $lines.Add(('{0}　［ポート：{1}］［ドライバー：{2}］' -f $x.Key, $x.Port, $x.'Printer Driver')) } } else { $lines.Add('（なし）') }
+            $lines.Add('')
+        }
+
+        # --- Wi-Fi（パスワードは PC ごとに暗号化されているので名前だけ） ---
+        $wifi = @()
+        foreach ($xf in @(Get-ChildItem -LiteralPath (Join-Path $T.Letter 'ProgramData\Microsoft\Wlansvc\Profiles\Interfaces') -Recurse -Filter '*.xml' -File -Force -ErrorAction SilentlyContinue)) {
+            try {
+                $x = [xml][System.IO.File]::ReadAllText($xf.FullName)
+                $wifi += ('{0}　［{1}］' -f $x.WLANProfile.name, $x.WLANProfile.MSM.security.authEncryption.authentication)
+                [void](Invoke-BackupCopy $xf.DirectoryName (Join-Path $Root 'Other\WiFi') @($xf.Name))
+            } catch {}
+        }
+        $lines.Add('==== Wi-Fi（つないだことのあるネットワーク） ====')
+        if ($wifi) { foreach ($w in ($wifi | Sort-Object -Unique)) { $lines.Add($w) } } else { $lines.Add('（なし）') }
+        $lines.Add('')
+
+        # --- ソフト ---
+        $roots = @(
+            @{ P = 'HKLM:\PCR_BKSW\Microsoft\Windows\CurrentVersion\Uninstall'; S = '64bit' },
+            @{ P = 'HKLM:\PCR_BKSW\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'; S = '32bit' }
+        )
+        if ($loaded -contains 'HKLM\PCR_BKU') { $roots += @{ P = 'HKLM:\PCR_BKU\Software\Microsoft\Windows\CurrentVersion\Uninstall'; S = 'ユーザー' } }
+        foreach ($r in $roots) {
+            foreach ($x in @(Get-SubkeyValues $r.P @('DisplayName', 'DisplayVersion', 'Publisher', 'InstallDate', 'EstimatedSize', 'SystemComponent', 'ParentKeyName', 'ReleaseType'))) {
+                $name = ([string]$x.DisplayName).Trim()
+                if (-not $name -or $x.SystemComponent -eq 1 -or $x.ParentKeyName -or ([string]$x.ReleaseType -match 'Update|Hotfix')) { continue }
+                $date = [string]$x.InstallDate
+                if ($date -match '^(\d{4})(\d{2})(\d{2})$') { $date = '{0}/{1}/{2}' -f $Matches[1], $Matches[2], $Matches[3] }
+                $mb = if ($x.EstimatedSize) { [Math]::Round([double]$x.EstimatedSize / 1024, 1) } else { '' }
+                $apps += [pscustomobject][ordered]@{ '名前' = $name; 'バージョン' = [string]$x.DisplayVersion; '発行元' = [string]$x.Publisher; 'インストール日' = $date; 'サイズ(MB)' = $mb; '種類' = $r.S }
+            }
+        }
+        $apps = @($apps | Sort-Object '名前', 'バージョン' -Unique)
+        $store = @(Get-ChildItem -LiteralPath (Join-Path $T.Letter 'Program Files\WindowsApps') -Directory -Force -ErrorAction SilentlyContinue |
+            ForEach-Object { ($_.Name -split '_')[0] } |
+            Where-Object { $_ -and $_ -notmatch '^(Microsoft\.(VCLibs|NET|UI\.Xaml|Services\.Store|WindowsAppRuntime|DesktopAppInstaller|Advertising|DirectX|Windows\.)|MicrosoftWindows\.|Deleted)' } |
+            Sort-Object -Unique)
+        foreach ($s in $store) { $apps += [pscustomobject][ordered]@{ '名前' = $s; 'バージョン' = ''; '発行元' = ''; 'インストール日' = ''; 'サイズ(MB)' = ''; '種類' = 'ストアアプリ' } }
+
+        $lines.Add(('==== インストールしているソフト（{0} 件。くわしくは ソフト一覧.csv） ====' -f $apps.Count))
+        foreach ($a in $apps) { $lines.Add(('{0}　{1}　［{2}］' -f $a.'名前', $a.'バージョン', $a.'発行元').TrimEnd()) }
+    } catch {
+        Write-Act ('記録の作成中にエラー：' + $_.Exception.Message) 'Warn'
+    } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        foreach ($l in $loaded) { & reg.exe unload $l 2>$null | Out-Null }
+    }
+    New-Item -ItemType Directory -Path $Root -Force | Out-Null
+    $bom = New-Object System.Text.UTF8Encoding($true)
+    [System.IO.File]::WriteAllText((Join-Path $Root 'PC情報とソフト一覧.txt'), ($lines -join "`r`n"), $bom)
+    # Excel で文字化けしないよう BOM 付き UTF-8
+    $csv = @($apps | ConvertTo-Csv -NoTypeInformation)
+    [System.IO.File]::WriteAllText((Join-Path $Root 'ソフト一覧.csv'), ($csv -join "`r`n"), $bom)
+    return $apps.Count
+}
+
+# 退避先に、何がどこにあって、どう戻すかの説明を置く
+function Write-BackupReadme([string]$Root, [hashtable]$Done) {
+    $t = New-Object System.Collections.Generic.List[string]
+    $t.Add('PC 回復 USB で退避したデータ（戻し方のメモ）')
+    $t.Add(('作成：{0}' -f (Get-Date -Format 'yyyy/MM/dd HH:mm')))
+    $t.Add('')
+    $t.Add('■ Desktop・Documents など … そのまま新しい PC の同じフォルダーにコピーする。')
+    if ($Done.Browser) {
+        $t.Add('')
+        $t.Add('■ Browser（ブラウザー）')
+        $t.Add('・お気に入り_*.html … どの PC・どのブラウザーでも読み込める。Edge：設定 →「お気に入りのインポート」→「お気に入りまたはブックマークの HTML ファイル」。Chrome：ブックマーク マネージャー →「ブックマークをインポート」。')
+        $t.Add('・Edge／Chrome のパスワード・自動入力 … Windows の暗号化で守られているので、戻せるのは「同じ PC の同じユーザー」だけ。ブラウザーを閉じて、Browser\Edge（Chrome）の中身を')
+        $t.Add('　%LOCALAPPDATA%\Microsoft\Edge\User Data（Chrome は %LOCALAPPDATA%\Google\Chrome\User Data）に上書きコピーする。')
+        $t.Add('　新しい PC へ持っていくときは、ブラウザーの同期（Microsoft／Google アカウント）を使うか、直った PC でブラウザーの「パスワードのエクスポート（CSV）」を使う。')
+        $t.Add('・Firefox … パスワードも含めて別の PC にも戻せる。Firefox を閉じて、Profiles の中のフォルダーの中身を、新しい PC の Firefox のプロファイルフォルダー（about:profiles で確認）に上書きコピーする。')
+    }
+    if ($Done.Mail) {
+        $t.Add('')
+        $t.Add('■ Mail（メール）')
+        $t.Add('・Outlook_PST … Outlook の「ファイル → 開く／エクスポート → Outlook データ ファイルを開く」で開く。')
+        $t.Add('・Outlook_Signatures … %APPDATA%\Microsoft\Signatures にコピーする。')
+        $t.Add('・Outlook_Autocomplete … 宛先の候補。同じ版の Outlook なら %LOCALAPPDATA%\Microsoft\Outlook\RoamCache に上書きで戻る（Outlook を閉じて）。')
+        $t.Add('・Thunderbird … Thunderbird を閉じて %APPDATA%\Thunderbird に上書きコピーする。Becky … RimArts は %APPDATA%\RimArts、Becky_C は C:\Becky! に戻す。')
+    }
+    if ($Done.Cred) {
+        $t.Add('')
+        $t.Add('■ Credentials（Windows の資格情報・証明書）')
+        $t.Add('・資格情報マネージャー（共有フォルダー・社内システムなどの保存パスワード）と、ユーザーの証明書の元データ。')
+        $t.Add('・戻せるのは「同じ PC の同じユーザー（パスワードも同じ）」だけ。Windows を作り直した・別の PC・ユーザーを作り直した場合は使えない（Windows の暗号化のため）。')
+        $t.Add('・戻すときは、そのユーザーでサインインしていない状態（ほかの管理者でサインインするか、回復 USB から）で、')
+        $t.Add('　Credentials の中の AppData フォルダーを C:\Users\（ユーザー名）\AppData に上書きコピーする。')
+        $t.Add('・別の PC に持っていける「.crd」形式のバックアップは、Windows が起動する状態で、そのユーザーでサインインして')
+        $t.Add('　「コントロール パネル → 資格情報マネージャー → Windows 資格情報 → 資格情報のバックアップ」で作る（回復 USB では作れない）。')
+    }
+    if ($Done.Info) {
+        $t.Add('')
+        $t.Add('■ PC情報とソフト一覧.txt・ソフト一覧.csv')
+        $t.Add('・入っていたソフト・Windows のプロダクトキー・サインインしていたアカウント・プリンター・ネットワークドライブ・Wi-Fi の一覧。入れ直しの確認に使う。')
+        $t.Add('・Other\WiFi … Wi-Fi の設定。パスワードは PC ごとに暗号化されているので、新しい PC では名前を見てパスワードを入れ直す。')
+    }
+    if ($Done.Misc) {
+        $t.Add('')
+        $t.Add('■ Other')
+        $t.Add('・StickyNotes … 付箋アプリを閉じて %LOCALAPPDATA%\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState に上書きコピーする（plum.sqlite）。')
+        $t.Add('・IME_JP … Microsoft IME のユーザー辞書。IME の「ユーザー辞書ツール → ツール → Microsoft IME 辞書からの登録」で UserDict\imjp15cu.dic を選ぶ。')
+        $t.Add('・GoogleJapaneseInput … Google 日本語入力を終了して %USERPROFILE%\AppData\LocalLow\Google\Google Japanese Input に上書きコピーする。')
+    }
+    $t.Add('')
+    $t.Add('※ パスワードなどが入っているので、作業が終わったらこの退避データは消すか、お客様にお返しする。')
+    New-Item -ItemType Directory -Path $Root -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $Root '戻し方.txt'), ($t -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+}
+
 function Invoke-Backup($T) {
     $users = @()
     try {
@@ -1249,41 +1614,48 @@ function Invoke-Backup($T) {
     if ($dests.Count -eq 0) { Show-Msg (L 'k_no_dest') 'err_title' 'Warning' | Out-Null; return 1 }
 
     $d = New-Object System.Windows.Forms.Form
-    $d.Text = L 'k_title'; $d.ClientSize = New-Object System.Drawing.Size(560, 430); $d.StartPosition = 'CenterParent'
+    $d.Text = L 'k_title'; $d.ClientSize = New-Object System.Drawing.Size(620, 500); $d.StartPosition = 'CenterParent'
     $d.Font = $script:UiFont; $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.FormBorderStyle = 'FixedDialog'
     $l1 = New-Object System.Windows.Forms.Label; $l1.Text = L 'k_user'; $l1.SetBounds(16, 18, 120, 24)
-    $cu = New-Object System.Windows.Forms.ComboBox; $cu.DropDownStyle = 'DropDownList'; $cu.SetBounds(140, 14, 400, 26)
+    $cu = New-Object System.Windows.Forms.ComboBox; $cu.DropDownStyle = 'DropDownList'; $cu.SetBounds(140, 14, 460, 26)
     foreach ($u in $users) { [void]$cu.Items.Add($u) }
     if ($cu.Items.Count) { $cu.SelectedIndex = 0 }
     $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'k_dest'; $l2.SetBounds(16, 56, 120, 24)
-    $cd = New-Object System.Windows.Forms.ComboBox; $cd.DropDownStyle = 'DropDownList'; $cd.SetBounds(140, 52, 400, 26)
+    $cd = New-Object System.Windows.Forms.ComboBox; $cd.DropDownStyle = 'DropDownList'; $cd.SetBounds(140, 52, 460, 26)
     foreach ($x in $dests) { [void]$cd.Items.Add(('{0}  {1}  （{2}）' -f $x.Letter, $x.Label, ((L 'k_free') -f $x.FreeGB))) }
     $cd.SelectedIndex = 0
-    $l3 = New-Object System.Windows.Forms.Label; $l3.Text = L 'k_folders'; $l3.SetBounds(16, 96, 300, 24)
+    $l3 = New-Object System.Windows.Forms.Label; $l3.Text = L 'k_folders'; $l3.SetBounds(16, 92, 300, 24)
     $folders = @('Desktop', 'Documents', 'Pictures', 'Downloads', 'Videos', 'Music', 'Favorites', 'Contacts')
     $checks = @{}
-    $y = 122
+    $y = 118
     $i = 0
     foreach ($fo in $folders) {
         $cb = New-Object System.Windows.Forms.CheckBox
         $cb.Text = $fo; $cb.Checked = ($fo -notin @('Videos', 'Music'))
-        $cb.SetBounds((30 + ($i % 2) * 250), $y, 240, 24)
+        $cb.SetBounds((30 + ($i % 2) * 280), $y, 270, 24)
         $d.Controls.Add($cb); $checks[$fo] = $cb
         if ($i % 2 -eq 1) { $y += 28 }
         $i++
     }
-    $y += 6
-    $cbBm = New-Object System.Windows.Forms.CheckBox; $cbBm.Text = L 'k_bookmarks'; $cbBm.Checked = $true; $cbBm.SetBounds(30, $y, 500, 24); $y += 28
-    $cbOd = New-Object System.Windows.Forms.CheckBox; $cbOd.Text = L 'k_onedrive'; $cbOd.Checked = $false; $cbOd.SetBounds(30, $y, 500, 24)
-    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'k_start'; $ok.SetBounds(300, 380, 140, 36); $ok.DialogResult = 'OK'
-    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(448, 380, 96, 36); $cn.DialogResult = 'Cancel'
-    $d.Controls.AddRange(@($l1, $cu, $l2, $cd, $l3, $cbBm, $cbOd, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $y += 8
+    $l4 = New-Object System.Windows.Forms.Label; $l4.Text = L 'k_apps_head'; $l4.SetBounds(16, $y, 300, 24); $y += 26
+    $opts = [ordered]@{}
+    foreach ($o in @(@('Browser', 'k_bookmarks', $true), @('Mail', 'k_mail', $true), @('Cred', 'k_cred', $true), @('Info', 'k_info', $true), @('Misc', 'k_misc', $true), @('OneDrive', 'k_onedrive', $false))) {
+        $cb = New-Object System.Windows.Forms.CheckBox
+        $cb.Text = L $o[1]; $cb.Checked = $o[2]; $cb.SetBounds(30, $y, 580, 24)
+        $d.Controls.Add($cb); $opts[$o[0]] = $cb; $y += 28
+    }
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'k_start'; $ok.SetBounds(360, ($y + 14), 140, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(508, ($y + 14), 96, 36); $cn.DialogResult = 'Cancel'
+    $d.ClientSize = New-Object System.Drawing.Size(620, ($y + 64))
+    $d.Controls.AddRange(@($l1, $cu, $l2, $cd, $l3, $l4, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
     Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $user = [string]$cu.SelectedItem
     $dest = $dests[$cd.SelectedIndex]
     $selFolders = @($folders | Where-Object { $checks[$_].Checked })
-    $wantBm = $cbBm.Checked; $wantOd = $cbOd.Checked
+    $want = @{}
+    foreach ($k in $opts.Keys) { $want[$k] = $opts[$k].Checked }
     $d.Dispose()
     if ($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $user) { return 0 }
     if ($dest.Letter -eq $T.Letter) { Show-Msg (L 'k_same') 'err_title' 'Warning' | Out-Null; return 1 }
@@ -1292,44 +1664,50 @@ function Invoke-Backup($T) {
     $root = Join-Path $dest.Letter ('Backup\{0}_{1}\{2}' -f $pcName, (Get-Date -Format 'yyyyMMdd_HHmm'), $user)
     if (Test-VentoyDrive $dest.Letter) { Set-VentoyIgnore (Join-Path $dest.Letter 'Backup') }
     $src = Join-Path $T.Letter ('Users\' + $user)
-    $rlog = Join-Path $script:SessionDir ('robocopy_' + $user + '.log')
-    $worst = 0
+    $script:BkLog = Join-Path $script:SessionDir ('robocopy_' + $user + '.log')
+    $script:BkWorst = 0
     $items = @()
     foreach ($fo in $selFolders) { $items += @{ S = (Join-Path $src $fo); D = (Join-Path $root $fo) } }
-    if ($wantOd) {
+    if ($want.OneDrive) {
         foreach ($od in @(Get-ChildItem -LiteralPath $src -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'OneDrive*' })) {
             $items += @{ S = $od.FullName; D = (Join-Path $root $od.Name) }
         }
     }
     foreach ($it in $items) {
         if (-not (Test-Path -LiteralPath $it.S)) { continue }
-        $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" /E /XJ /R:1 /W:1 /MT:8 /NP /NFL /NDL /COPY:DAT /DCOPY:T /TEE /LOG+:"{2}"' -f $it.S, $it.D, $rlog)
-        if ($code -ge 8 -and $code -gt $worst) { $worst = $code }
+        $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" /E /XJ /R:1 /W:1 /MT:8 /NP /NFL /NDL /COPY:DAT /DCOPY:T /TEE /LOG+:"{2}"' -f $it.S, $it.D, $script:BkLog)
+        if ($code -ge 8 -and $code -gt $script:BkWorst) { $script:BkWorst = $code }
     }
-    if ($wantBm) {
-        $bmDir = Join-Path $root 'Bookmarks'
-        $bms = @(
-            @{ N = 'Edge'; P = 'AppData\Local\Microsoft\Edge\User Data' },
-            @{ N = 'Chrome'; P = 'AppData\Local\Google\Chrome\User Data' }
-        )
-        foreach ($b in $bms) {
-            $ud = Join-Path $src $b.P
-            if (-not (Test-Path -LiteralPath $ud)) { continue }
-            foreach ($prof in @(Get-ChildItem -LiteralPath $ud -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
-                $f = Join-Path $prof.FullName 'Bookmarks'
-                if (Test-Path -LiteralPath $f) {
-                    $to = Join-Path $bmDir ('{0}_{1}' -f $b.N, ($prof.Name -replace '\s', ''))
-                    try { New-Item -ItemType Directory -Path $to -Force | Out-Null; Copy-Item -LiteralPath $f -Destination $to -Force -ErrorAction Stop } catch {}
-                }
-            }
-        }
+    $done = @{}
+    $parts = @()
+    if ($want.Browser) {
+        $b = @(Backup-Browsers $src $root)
+        if ($b.Count) { $done.Browser = $true; $parts += 'ブラウザー'; Write-Act ((L 's_bk_browser') -f ($b -join '、')) 'OK' }
     }
+    if ($want.Mail) {
+        $m = @(Backup-Mail $src $T.Letter $root)
+        if ($m.Count) { $done.Mail = $true; $parts += 'メール'; Write-Act ((L 's_bk_mail') -f ($m -join '、')) 'OK' }
+    }
+    if ($want.Cred) {
+        if ((Backup-Credentials $src $root) -gt 0) { $done.Cred = $true; $parts += '資格情報'; Write-Act (L 's_bk_cred') 'OK' }
+    }
+    if ($want.Info) {
+        $n = Export-PcInventory $T $user $root
+        if ($n -ge 0) { $done.Info = $true; $parts += "ソフト一覧（$n 件）"; Write-Act ((L 's_bk_info') -f $n, (Join-Path $root 'PC情報とソフト一覧.txt')) 'OK' }
+    }
+    if ($want.Misc) {
+        $o = @(Backup-Misc $src $root)
+        if ($o.Count) { $done.Misc = $true; $parts += ($o -join '・'); Write-Act ((L 's_bk_misc') -f ($o -join '、')) 'OK' }
+    }
+    Write-BackupReadme $root $done
+    $extra = if ($parts) { '（' + ($parts -join '・') + '）' } else { '' }
+    $worst = $script:BkWorst
     if ($worst -ge 8) {
         Write-Act ((L 's_backup_ng') -f $worst) 'Warn'
-        Add-ActionRecord 'backup' ("$user → $($dest.Letter) 一部失敗（robocopy $worst）")
+        Add-ActionRecord 'backup' ("$user → $($dest.Letter) 一部失敗（robocopy $worst）$extra")
     } else {
         Write-Act ((L 's_backup_ok') -f $root) 'OK'
-        Add-ActionRecord 'backup' ("$user → $root")
+        Add-ActionRecord 'backup' ("$user → $root$extra")
     }
     return $(if ($worst -ge 8) { $worst } else { 0 })
 }
