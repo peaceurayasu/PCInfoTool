@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.28.0
+# v1.29.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -196,9 +196,14 @@ param(
 #     ログオン時の自動実行と手動起動が重なっても cleanmgr は PC 全体で1つだけ（名前付きミューテックス）。
 #     Windows の自動クリーンアップ（SilentCleanup）は止めてから始め、前から動いている cleanmgr は最大3分待つ。
 #     cleanmgr が起動し直した分も含めて待ち、CPU を使わない状態が10分続いたら60分を待たずに打ち切る。
+#   【v1.29.0】ツール全体の二重起動を防ぐ（ログオン時の自動実行と手動起動が重なっても1つだけ）。画面のあるほうが
+#     動いていればそれを前に出し、裏の自動実行なら終わるのを待って開ける。自動実行のほうは、ほかが動いていればやめる。
+#     「負荷テスト」を追加（OCCT のようなハードウェアの切り分け）：CPU の計算の答え合わせ・メモリの書き込み照合・
+#     ディスクの速さと照合。CPU の速さの低下（熱）・温度・WHEA を見て、結果を Logs\bench_日時.log と PC管理へ。
+#     テスト中に PC が落ちたら、次の起動で知らせて PC管理へも送る。
 # =====================================================
 
-$script:AppVersion = "1.28.0"
+$script:AppVersion = "1.29.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1380,6 +1385,7 @@ $script:I18N = @{
         btn_winupdate       = "Windows Update確認"
         btn_smb             = "SMB有効化"
         btn_network         = "ネットワーク診断"
+        btn_bench           = "負荷テスト"
         confirm_run         = "実行する"
         confirm_skip        = "スキップ"
         copyright           = "作成者：Peaceurayasu"
@@ -1695,6 +1701,7 @@ $script:I18N = @{
         btn_winupdate       = "Windows Update 확인"
         btn_smb             = "SMB 활성화"
         btn_network         = "네트워크 진단"
+        btn_bench           = "부하 테스트"
         confirm_run         = "실행"
         confirm_skip        = "건너뛰기"
         copyright           = "제작자：Peaceurayasu"
@@ -3693,6 +3700,17 @@ function Get-RecoveryUsbResult {
     } catch { return "" }
 }
 
+# v1.29.0：負荷テストの結果の1行（bench_last.txt）。無ければ空
+function Get-BenchResult {
+    $p = Join-Path $script:ConfigDir 'bench_last.txt'
+    if (-not (Test-Path -LiteralPath $p)) { return "" }
+    try {
+        $t = ([System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)).Trim()
+        if ($t.Length -gt 400) { $t = $t.Substring(0, 400) + '…' }
+        return $t
+    } catch { return "" }
+}
+
 function Get-LastMaintenanceSummary {
     $markers = Get-LastRunMarkers
     $labels = [ordered]@{
@@ -4947,6 +4965,9 @@ function Invoke-PCInfoCollection {
         $lastMaintenanceInfo += ' ｜ ' + $recUsb
         & $Status $recUsb 'Warn'
     }
+    # v1.29.0：負荷テストの結果（テスト中に落ちたときも）。送ったら .sent に名前を変える
+    $benchRes = Get-BenchResult
+    if ($benchRes) { $lastMaintenanceInfo += ' ｜ ' + $benchRes }
     & $Status (T "log_extra_ok") "OK"
 
     # ----- スタートアップアプリ（v1.6.0） -----
@@ -5019,6 +5040,9 @@ function Invoke-PCInfoCollection {
     $script:MainSent = [bool](Send-PayloadWithRetry -Config $Config -Body $utf8Json -Status $Status)
     if ($script:MainSent -and $recUsb) {
         try { Move-Item -LiteralPath (Join-Path $script:ConfigDir 'recovery_last.txt') -Destination (Join-Path $script:ConfigDir 'recovery_last.sent.txt') -Force } catch {}
+    }
+    if ($script:MainSent -and $benchRes) {
+        try { Move-Item -LiteralPath (Join-Path $script:ConfigDir 'bench_last.txt') -Destination (Join-Path $script:ConfigDir 'bench_last.sent.txt') -Force } catch {}
     }
 
     # ----- ここからがメンテナンス処理 -----
@@ -7379,11 +7403,738 @@ function Show-NetworkToolForm {
 }
 
 # =====================================================
+# 負荷テスト（ベンチマーク）（v1.29.0）
+# =====================================================
+# OCCT のように CPU・メモリ・ディスクに高い負荷をかけて、ハードウェアの切り分けに使う。
+#   ・CPU：全コアで決まった計算をくり返し、毎回の答えが最初と同じか照合する（違えば CPU・電源・マザーボードの不安定）
+#   ・メモリ：空きメモリの約6割に模様を書き、読み戻して照合する（違えばメモリ故障の疑い）
+#   ・ディスク：キャッシュを通さずに約1GB 書いて読み、速さと中身を照合する。4KB のランダム読み込みも測る
+#   ・テスト中は CPU の速さ（熱で下がっていないか）・温度（取れるPCだけ）・WHEA（ハードウェアエラー）を見る
+#   ・テスト中に PC が落ちたら、次の起動で「最後まで終わっていない」と出し、PC管理へも送る
+# 計算は C#（Add-Type）で行う。起動を遅くしないよう、この画面を開いたときだけコンパイルする。
+$script:BenchMarkerPath = Join-Path $script:ConfigDir 'bench_running.json'
+$script:BenchLastPath   = Join-Path $script:ConfigDir 'bench_last.txt'
+
+function BL([string]$Ja, [string]$Ko) { if ($script:CurrentLang -eq 'ko') { return $Ko } return $Ja }
+
+$script:BenchSource = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+public static class EngrowStress {
+    public static volatile bool StopFlag;
+    static long cpuOps, cpuErr, memPasses, memErr, memAlloc;
+    public static string FirstCpuError = "";
+    public static string FirstMemError = "";
+    static Thread[] workers = new Thread[0];
+
+    public static long CpuOps { get { return Interlocked.Read(ref cpuOps); } }
+    public static long CpuErrors { get { return Interlocked.Read(ref cpuErr); } }
+    public static long MemPasses { get { return Interlocked.Read(ref memPasses); } }
+    public static long MemErrors { get { return Interlocked.Read(ref memErr); } }
+    public static long MemAllocated { get { return Interlocked.Read(ref memAlloc); } }
+    public static int AliveCount { get { int n = 0; foreach (Thread t in workers) { if (t.IsAlive) n++; } return n; } }
+
+    public static void Start(int cpuThreads, int memThreads, long memTotalBytes) {
+        StopFlag = false;
+        cpuOps = 0; cpuErr = 0; memPasses = 0; memErr = 0; memAlloc = 0;
+        FirstCpuError = ""; FirstMemError = "";
+        List<Thread> list = new List<Thread>();
+        if (memThreads > 0 && memTotalBytes > 0) {
+            long per = memTotalBytes / memThreads;
+            for (int i = 0; i < memThreads; i++) {
+                Thread t = new Thread(MemWorker);
+                t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal;
+                list.Add(t); t.Start(new long[] { per, i });
+            }
+        }
+        for (int i = 0; i < cpuThreads; i++) {
+            Thread t = new Thread(CpuWorker);
+            t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal;
+            list.Add(t); t.Start(i);
+        }
+        workers = list.ToArray();
+    }
+
+    public static void Stop() {
+        StopFlag = true;
+        foreach (Thread t in workers) { try { t.Join(15000); } catch { } }
+        workers = new Thread[0];
+        GC.Collect();
+    }
+
+    public static ulong Pat(ulong seed, long idx) {
+        ulong v = seed ^ (ulong)idx;
+        v *= 0x9E3779B97F4A7C15UL; v ^= v >> 31;
+        v *= 0xBF58476D1CE4E5B9UL; v ^= v >> 29;
+        return v;
+    }
+
+    // 整数と小数の計算を混ぜた決まった仕事。同じ seed なら毎回同じ答えになるはず
+    static double CpuBlock(int seed) {
+        ulong x = (ulong)(seed + 1) * 0x9E3779B97F4A7C15UL;
+        double a = 1.0 + seed * 0.001, b = 0.25;
+        long acc = 0;
+        for (int i = 0; i < 300000; i++) {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            acc += (long)(x % 1000003UL) * (i & 7);
+            a = Math.Sqrt(a * 1.0000003 + (double)(x & 0xFFFF) * 1e-7) + b * 0.001;
+            b = Math.Sin(a) * 0.5 + 0.5;
+        }
+        return a + b + (double)(acc & 0xFFFFFFFL) + (double)(x & 0xFFFFFUL);
+    }
+
+    static void CpuWorker(object o) {
+        int id = (int)o;
+        const int N = 8;
+        long[] expect = new long[N];
+        for (int s = 0; s < N; s++) expect[s] = BitConverter.DoubleToInt64Bits(CpuBlock(id * 31 + s));
+        long k = 0;
+        while (!StopFlag) {
+            int s = (int)(k % N);
+            long r = BitConverter.DoubleToInt64Bits(CpuBlock(id * 31 + s));
+            if (r != expect[s]) {
+                if (Interlocked.Increment(ref cpuErr) == 1) FirstCpuError = "thread " + id + " / block " + s;
+            }
+            Interlocked.Increment(ref cpuOps);
+            k++;
+        }
+    }
+
+    static void MemWorker(object o) {
+        long[] arg = (long[])o;
+        long bytes = arg[0]; int id = (int)arg[1];
+        const int chunkLongs = 4 * 1024 * 1024;   // 32MB ずつ
+        int chunks = (int)Math.Max(1, bytes / (chunkLongs * 8L));
+        List<long[]> bufs = new List<long[]>();
+        try {
+            for (int c = 0; c < chunks && !StopFlag; c++) {
+                bufs.Add(new long[chunkLongs]);
+                Interlocked.Add(ref memAlloc, chunkLongs * 8L);
+            }
+        } catch (OutOfMemoryException) { }
+        ulong pass = 0;
+        while (!StopFlag && bufs.Count > 0) {
+            ulong seed = ((pass + 1) * 0xD1B54A32D192ED03UL) ^ (ulong)id;
+            bool invert = (pass & 1) == 1;   // 1回おきに全ビットを反転させた模様にする
+            for (int c = 0; c < bufs.Count && !StopFlag; c++) {
+                long[] a = bufs[c]; long baseIdx = (long)c * chunkLongs;
+                for (int i = 0; i < chunkLongs; i++) { ulong v = Pat(seed, baseIdx + i); if (invert) v = ~v; a[i] = (long)v; }
+            }
+            if (StopFlag) break;
+            for (int c = 0; c < bufs.Count && !StopFlag; c++) {
+                long[] a = bufs[c]; long baseIdx = (long)c * chunkLongs;
+                for (int i = 0; i < chunkLongs; i++) {
+                    ulong v = Pat(seed, baseIdx + i); if (invert) v = ~v;
+                    if (a[i] != (long)v) {
+                        if (Interlocked.Increment(ref memErr) == 1)
+                            FirstMemError = "worker " + id + " / " + (((long)c * chunkLongs + i) * 8 / 1048576) + "MB / bits 0x" + (((ulong)a[i]) ^ v).ToString("X16");
+                    }
+                }
+            }
+            if (!StopFlag) Interlocked.Increment(ref memPasses);
+            pass++;
+        }
+        bufs.Clear();
+    }
+
+    // ----- ディスク（キャッシュを通さない読み書き） -----
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool WriteFile(SafeFileHandle h, IntPtr buf, uint n, out uint done, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ReadFile(SafeFileHandle h, IntPtr buf, uint n, out uint done, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFilePointerEx(SafeFileHandle h, long dist, out long newPos, uint method);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr VirtualAlloc(IntPtr addr, UIntPtr size, uint type, uint protect);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool VirtualFree(IntPtr addr, UIntPtr size, uint type);
+
+    public static volatile int DiskPhase;   // 0 なし 1 書き込み 2 読み込み 3 ランダム 4 終わり 5 エラー
+    public static long DiskDone, DiskTotal, DiskErrors;
+    public static double DiskWriteMBs, DiskReadMBs, DiskRandIops;
+    public static string DiskMessage = "";
+
+    public static void StartDisk(string path, long size) {
+        StopFlag = false;
+        DiskPhase = 1; DiskDone = 0; DiskTotal = size; DiskErrors = 0;
+        DiskWriteMBs = 0; DiskReadMBs = 0; DiskRandIops = 0; DiskMessage = "";
+        Thread t = new Thread(DiskWorker);
+        t.IsBackground = true;
+        t.Start(new object[] { path, size });
+    }
+
+    static void FillBlock(long[] p, long b) {
+        ulong seed = 0xA0761D6478BD642FUL ^ (ulong)b;
+        for (int i = 0; i < p.Length; i++) p[i] = (long)Pat(seed, i);
+    }
+
+    static void DiskWorker(object o) {
+        object[] a = (object[])o;
+        string path = (string)a[0]; long size = (long)a[1];
+        const int BLK = 4 * 1024 * 1024; int longs = BLK / 8;
+        const uint GR = 0x80000000, GW = 0x40000000, CREATE_ALWAYS = 2, OPEN_EXISTING = 3;
+        const uint NO_BUFFERING = 0x20000000, WRITE_THROUGH = 0x80000000;
+        long blocks = size / BLK; size = blocks * BLK; DiskTotal = size;
+        IntPtr buf = IntPtr.Zero;
+        long[] pat = new long[longs]; long[] got = new long[longs];
+        try {
+            buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)(uint)BLK, 0x3000, 0x04);
+            if (buf == IntPtr.Zero) throw new Exception("VirtualAlloc " + Marshal.GetLastWin32Error());
+            Stopwatch sw = new Stopwatch();
+            uint done;
+            using (SafeFileHandle h = CreateFile(path, GW, 0, IntPtr.Zero, CREATE_ALWAYS, NO_BUFFERING | WRITE_THROUGH, IntPtr.Zero)) {
+                if (h.IsInvalid) throw new Exception("CreateFile(write) " + Marshal.GetLastWin32Error());
+                for (long b = 0; b < blocks && !StopFlag; b++) {
+                    FillBlock(pat, b); Marshal.Copy(pat, 0, buf, longs);
+                    sw.Start();
+                    bool ok = WriteFile(h, buf, (uint)BLK, out done, IntPtr.Zero);
+                    sw.Stop();
+                    if (!ok || done != BLK) throw new Exception("WriteFile " + Marshal.GetLastWin32Error());
+                    DiskDone = (b + 1) * (long)BLK;
+                }
+            }
+            if (StopFlag) { DiskPhase = 4; return; }
+            DiskWriteMBs = size / 1048576.0 / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+            DiskPhase = 2; DiskDone = 0; sw.Reset();
+            using (SafeFileHandle h = CreateFile(path, GR, 0, IntPtr.Zero, OPEN_EXISTING, NO_BUFFERING, IntPtr.Zero)) {
+                if (h.IsInvalid) throw new Exception("CreateFile(read) " + Marshal.GetLastWin32Error());
+                for (long b = 0; b < blocks && !StopFlag; b++) {
+                    sw.Start();
+                    bool ok = ReadFile(h, buf, (uint)BLK, out done, IntPtr.Zero);
+                    sw.Stop();
+                    if (!ok || done != BLK) throw new Exception("ReadFile " + Marshal.GetLastWin32Error());
+                    Marshal.Copy(buf, got, 0, longs);
+                    FillBlock(pat, b);
+                    for (int i = 0; i < longs; i++) { if (got[i] != pat[i]) { DiskErrors++; break; } }
+                    DiskDone = (b + 1) * (long)BLK;
+                }
+                if (StopFlag) { DiskPhase = 4; return; }
+                DiskReadMBs = size / 1048576.0 / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+                // 4KB のランダム読み込み（体感の重さに効く）を8秒
+                DiskPhase = 3;
+                Random rnd = new Random(12345);
+                long pages = size / 4096; long ops = 0; long np;
+                sw.Reset(); sw.Start();
+                while (sw.ElapsedMilliseconds < 8000 && !StopFlag) {
+                    long off = (long)(rnd.NextDouble() * pages) * 4096;
+                    SetFilePointerEx(h, off, out np, 0);
+                    if (!ReadFile(h, buf, 4096, out done, IntPtr.Zero)) throw new Exception("ReadFile(4K) " + Marshal.GetLastWin32Error());
+                    ops++;
+                }
+                sw.Stop();
+                DiskRandIops = ops / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+            }
+            DiskPhase = 4;
+        } catch (Exception ex) {
+            DiskMessage = ex.Message; DiskPhase = 5;
+        } finally {
+            if (buf != IntPtr.Zero) VirtualFree(buf, UIntPtr.Zero, 0x8000);
+            try { System.IO.File.Delete(path); } catch { }
+        }
+    }
+}
+'@
+
+function Initialize-BenchEngine {
+    if ('EngrowStress' -as [type]) { return $true }
+    try { Add-Type -TypeDefinition $script:BenchSource -Language CSharp -ErrorAction Stop; return $true } catch { $script:BenchInitError = $_.Exception.Message; return $false }
+}
+
+# 指定ドライブの種類（HDD / SSD / NVMe）。わからなければ空
+function Get-DriveMediaKind([string]$Letter) {
+    try {
+        $ns = 'root/Microsoft/Windows/Storage'
+        $part = Get-CimInstance -Namespace $ns -ClassName MSFT_Partition -Filter ("DriveLetter='" + $Letter.Substring(0, 1) + "'") -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+        if (-not $part) { return '' }
+        $pd = Get-CimInstance -Namespace $ns -ClassName MSFT_PhysicalDisk -Filter ("DeviceId='" + [int]$part.DiskNumber + "'") -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+        if (-not $pd) { return '' }
+        if ([int]$pd.BusType -eq 17) { return 'NVMe' }
+        switch ([int]$pd.MediaType) { 3 { return 'HDD' } 4 { return 'SSD' } }
+    } catch {}
+    return ''
+}
+
+# 前回の負荷テストが途中で終わっていたら（テスト中に PC が落ちた）知らせる。起動のたびに呼ぶ
+function Test-BenchInterrupted {
+    if (-not (Test-Path -LiteralPath $script:BenchMarkerPath)) { return $null }
+    $msg = $null
+    try {
+        $m = Get-Content -LiteralPath $script:BenchMarkerPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $st = [datetime]$m.Start
+        $kp = 0; $bsod = 0
+        try { $kp = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $st } -ErrorAction Stop).Count } catch {}
+        try { $bsod = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1001; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; StartTime = $st } -ErrorAction Stop).Count } catch {}
+        $msg = "負荷テスト（" + $st.ToString('yyyy/MM/dd HH:mm') + "・" + [string]$m.Tests + "）が最後まで終わっていません。テスト中に PC が落ちた・再起動した可能性"
+        if ($bsod -gt 0) { $msg += "（ブルースクリーンの記録あり）" }
+        elseif ($kp -gt 0) { $msg += "（予期しない電源断 Kernel-Power 41 の記録あり）" }
+        $msg += "。電源ユニット・熱・CPU やメモリの不安定を疑う"
+        [System.IO.File]::WriteAllText($script:BenchLastPath, $msg, (New-Object System.Text.UTF8Encoding($true)))
+    } catch {}
+    try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
+    return $msg
+}
+
+function Show-BenchmarkForm {
+    if (-not (Initialize-BenchEngine)) {
+        $script:UiMsg.Show($script:MainForm, (BL "負荷テストの部品を用意できませんでした：" "부하 테스트 구성 요소를 준비하지 못했습니다：") + [string]$script:BenchInitError, (BL "負荷テスト" "부하 테스트"), 'OK', 'Error') | Out-Null
+        return
+    }
+    $clrOk = [System.Drawing.Color]::FromArgb(46, 125, 50)
+    $clrWarnC = [System.Drawing.Color]::FromArgb(200, 110, 0)
+    $clrNg = [System.Drawing.Color]::Firebrick
+    $clrNote = [System.Drawing.Color]::FromArgb(110, 118, 126)
+
+    # ----- PC の情報（最初に1回） -----
+    $B = @{
+        State = 'idle'; Start = $null; StressStart = $null; StressSec = 600; Tests = @(); Stopped = $false
+        BaseMHz = 0; CpuName = ''; Cores = [Environment]::ProcessorCount
+        PcTime = $null; PcPerf = $null; UseCim = $false; Usage = $null; Perf = $null
+        PerfSamples = New-Object System.Collections.ArrayList; PerfMax = 0
+        TempOk = $false; Temp = $null; TempMax = $null; Whea = 0; Tick = 0
+        DiskPath = ''; DiskLetter = ''; DiskKind = ''; DiskDoneOk = $false; MemBytes = 0; Lines = New-Object System.Collections.ArrayList
+    }
+    try {
+        $cpu = Get-CimInstance Win32_Processor -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+        $B.BaseMHz = [int]$cpu.MaxClockSpeed
+        $B.CpuName = ([string]$cpu.Name).Trim()
+    } catch {}
+    try { $B.PcTime = New-Object System.Diagnostics.PerformanceCounter('Processor', '% Processor Time', '_Total'); [void]$B.PcTime.NextValue() } catch { $B.PcTime = $null }
+    try { $B.PcPerf = New-Object System.Diagnostics.PerformanceCounter('Processor Information', '% Processor Performance', '_Total'); [void]$B.PcPerf.NextValue() } catch { $B.PcPerf = $null }
+    if (-not $B.PcTime -or -not $B.PcPerf) { $B.UseCim = $true }
+    $getTemp = {
+        try {
+            $z = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -OperationTimeoutSec 3 -ErrorAction Stop)
+            $v = ($z | ForEach-Object { [double]$_.CurrentTemperature / 10 - 273.15 } | Measure-Object -Maximum).Maximum
+            if ($v -gt 5 -and $v -lt 125) { return [math]::Round($v, 0) }
+        } catch {}
+        return $null
+    }
+    $B.Temp = & $getTemp
+    $B.TempOk = ($null -ne $B.Temp)
+    $onBattery = $false
+    try { $onBattery = [bool](@(Get-CimInstance Win32_Battery -OperationTimeoutSec 3 -ErrorAction Stop) | Where-Object { [int]$_.BatteryStatus -eq 1 }) } catch {}
+
+    # ----- 画面 -----
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = BL "負荷テスト（ハードウェアの切り分け）" "부하 테스트（하드웨어 문제 구분）"
+    $f.ClientSize = New-Object System.Drawing.Size(660, 600)
+    $f.StartPosition = "CenterScreen"
+    $f.FormBorderStyle = "FixedDialog"
+    $f.MaximizeBox = $false
+    $f.MinimizeBox = $false
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9)
+    if ($script:MainForm -and -not $script:MainForm.IsDisposed) { $f.Owner = $script:MainForm }
+
+    $lblIntro = New-Object System.Windows.Forms.Label
+    $lblIntro.Text = BL ("PC に高い負荷をかけて、落ちる・計算違い・熱による速度低下・ハードウェアエラーが出ないかを見ます。`n" + "CPU：" + $B.CpuName + "（" + $B.Cores + " スレッド）　ほかのアプリは閉じてから始めてください。") `
+                        ("PC에 높은 부하를 걸어 꺼짐・계산 오류・열로 인한 속도 저하・하드웨어 오류가 나오는지 봅니다.`n" + "CPU：" + $B.CpuName + "（" + $B.Cores + " 스레드）　다른 앱은 닫고 시작하세요.")
+    $lblIntro.Location = New-Object System.Drawing.Point(12, 10)
+    $lblIntro.Size = New-Object System.Drawing.Size(636, 44)
+    $f.Controls.Add($lblIntro)
+
+    $grp = New-Object System.Windows.Forms.GroupBox
+    $grp.Text = BL "テストする内容" "테스트 항목"
+    $grp.Location = New-Object System.Drawing.Point(10, 58)
+    $grp.Size = New-Object System.Drawing.Size(640, 100)
+    $f.Controls.Add($grp)
+    $chkCpu = New-Object System.Windows.Forms.CheckBox
+    $chkCpu.Text = BL "CPU（全コアで計算して答え合わせ）" "CPU（모든 코어로 계산하고 결과 대조）"
+    $chkCpu.Location = New-Object System.Drawing.Point(14, 22); $chkCpu.Size = New-Object System.Drawing.Size(330, 22); $chkCpu.Checked = $true
+    $grp.Controls.Add($chkCpu)
+    $chkMem = New-Object System.Windows.Forms.CheckBox
+    $chkMem.Text = BL "メモリ（空きの約6割に書いて読み戻し照合）" "메모리（여유 공간의 약 60%에 쓰고 다시 읽어 대조）"
+    $chkMem.Location = New-Object System.Drawing.Point(14, 46); $chkMem.Size = New-Object System.Drawing.Size(330, 22); $chkMem.Checked = $true
+    $grp.Controls.Add($chkMem)
+    $chkDisk = New-Object System.Windows.Forms.CheckBox
+    $chkDisk.Text = BL "ディスク（速さと照合・最初に1回）" "디스크（속도와 대조・처음에 1회）"
+    $chkDisk.Location = New-Object System.Drawing.Point(14, 70); $chkDisk.Size = New-Object System.Drawing.Size(240, 22); $chkDisk.Checked = $true
+    $grp.Controls.Add($chkDisk)
+    $cmbDrive = New-Object System.Windows.Forms.ComboBox
+    $cmbDrive.DropDownStyle = 'DropDownList'
+    $cmbDrive.Location = New-Object System.Drawing.Point(256, 68); $cmbDrive.Size = New-Object System.Drawing.Size(200, 24)
+    $driveList = New-Object System.Collections.ArrayList
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if ($d.DriveType -ne [System.IO.DriveType]::Fixed -or -not $d.IsReady) { continue }
+            $freeGB = [math]::Round($d.AvailableFreeSpace / 1GB, 1)
+            [void]$driveList.Add(@{ Letter = $d.Name.Substring(0, 2); Free = $d.AvailableFreeSpace })
+            [void]$cmbDrive.Items.Add(("{0}（{1} {2} GB）" -f $d.Name.Substring(0, 2), (BL "空き" "여유"), $freeGB))
+        } catch {}
+    }
+    for ($i = 0; $i -lt $driveList.Count; $i++) { if ($driveList[$i].Letter -ieq $env:SystemDrive) { $cmbDrive.SelectedIndex = $i } }
+    if ($cmbDrive.SelectedIndex -lt 0 -and $cmbDrive.Items.Count -gt 0) { $cmbDrive.SelectedIndex = 0 }
+    if ($cmbDrive.Items.Count -eq 0) { $chkDisk.Checked = $false; $chkDisk.Enabled = $false }
+    $grp.Controls.Add($cmbDrive)
+    $lblDur = New-Object System.Windows.Forms.Label
+    $lblDur.Text = BL "CPU・メモリの時間" "CPU・메모리 시간"
+    $lblDur.Location = New-Object System.Drawing.Point(476, 22); $lblDur.Size = New-Object System.Drawing.Size(150, 20)
+    $grp.Controls.Add($lblDur)
+    $cmbDur = New-Object System.Windows.Forms.ComboBox
+    $cmbDur.DropDownStyle = 'DropDownList'
+    $cmbDur.Location = New-Object System.Drawing.Point(476, 44); $cmbDur.Size = New-Object System.Drawing.Size(150, 24)
+    $durMin = @(1, 5, 10, 30, 60)
+    foreach ($m in $durMin) { [void]$cmbDur.Items.Add(("{0} {1}" -f $m, (BL "分" "분"))) }
+    $cmbDur.SelectedIndex = 2
+    $grp.Controls.Add($cmbDur)
+
+    $btnStart = New-Object System.Windows.Forms.Button
+    $btnStart.Text = BL "開始" "시작"
+    $btnStart.Location = New-Object System.Drawing.Point(10, 166); $btnStart.Size = New-Object System.Drawing.Size(140, 34)
+    $btnStart.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
+    $f.Controls.Add($btnStart)
+    $btnStop = New-Object System.Windows.Forms.Button
+    $btnStop.Text = BL "止める" "중지"
+    $btnStop.Location = New-Object System.Drawing.Point(158, 166); $btnStop.Size = New-Object System.Drawing.Size(100, 34); $btnStop.Enabled = $false
+    $f.Controls.Add($btnStop)
+    $lblPower = New-Object System.Windows.Forms.Label
+    $lblPower.ForeColor = $clrWarnC
+    $lblPower.Location = New-Object System.Drawing.Point(268, 168); $lblPower.Size = New-Object System.Drawing.Size(384, 32)
+    if ($onBattery) { $lblPower.Text = BL "バッテリーで動いています。電源をつないでから始めてください（電源の切り分けにならないため）" "배터리로 작동 중입니다. 전원을 연결한 뒤 시작하세요" }
+    $f.Controls.Add($lblPower)
+
+    $bar = New-Object System.Windows.Forms.ProgressBar
+    $bar.Location = New-Object System.Drawing.Point(10, 208); $bar.Size = New-Object System.Drawing.Size(640, 16); $bar.Maximum = 1000
+    $f.Controls.Add($bar)
+    $lblPhase = New-Object System.Windows.Forms.Label
+    $lblPhase.Location = New-Object System.Drawing.Point(10, 228); $lblPhase.Size = New-Object System.Drawing.Size(640, 20)
+    $lblPhase.ForeColor = $clrNote
+    $lblPhase.Text = BL "「開始」を押すと始まります。途中で「止める」を押せばすぐ止まります" "「시작」을 누르면 시작합니다. 도중에「중지」를 누르면 바로 멈춥니다"
+    $f.Controls.Add($lblPhase)
+
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HeaderStyle = 'Nonclickable'
+    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(640, 176)
+    [void]$lv.Columns.Add((BL "項目" "항목"), 190)
+    [void]$lv.Columns.Add((BL "値" "값"), 430)
+    $rowNames = @(
+        (BL "経過時間" "경과 시간"), (BL "CPU 使用率" "CPU 사용률"), (BL "CPU の速さ" "CPU 속도"), (BL "温度（参考）" "온도（참고）"),
+        (BL "CPU の答え合わせ" "CPU 결과 대조"), (BL "メモリの照合" "메모리 대조"), (BL "ディスク" "디스크"), (BL "ハードウェアエラー（WHEA）" "하드웨어 오류（WHEA）")
+    )
+    foreach ($n in $rowNames) { $it = New-Object System.Windows.Forms.ListViewItem($n); [void]$it.SubItems.Add('-'); [void]$lv.Items.Add($it) }
+    $f.Controls.Add($lv)
+    function Set-Row([int]$I, [string]$Text, $Color) {
+        $lv.Items[$I].UseItemStyleForSubItems = $false
+        $lv.Items[$I].SubItems[1].Text = $Text
+        $lv.Items[$I].SubItems[1].ForeColor = if ($Color) { $Color } else { [System.Drawing.Color]::Black }
+    }
+    if (-not $B.TempOk) { Set-Row 3 (BL "このPCでは取れません（OCCT や HWiNFO などで確認）" "이 PC에서는 가져올 수 없습니다") $clrNote }
+
+    $txtResult = New-Object System.Windows.Forms.TextBox
+    $txtResult.Multiline = $true; $txtResult.ReadOnly = $true; $txtResult.ScrollBars = 'Vertical'
+    $txtResult.BackColor = [System.Drawing.Color]::White
+    $txtResult.Location = New-Object System.Drawing.Point(10, 432); $txtResult.Size = New-Object System.Drawing.Size(640, 124)
+    $txtResult.Text = BL "メモ：GPU（グラフィック）の負荷テストはありません。CPU・メモリ全体を細かく調べるときは「メモリ診断」（Windows 標準）も使ってください。" "메모: GPU（그래픽）부하 테스트는 없습니다. 메모리 전체를 자세히 검사하려면「메모리 진단」（Windows 표준）도 사용하세요."
+    $f.Controls.Add($txtResult)
+
+    $btnLogs = New-Object System.Windows.Forms.Button
+    $btnLogs.Text = BL "ログフォルダー" "로그 폴더"
+    $btnLogs.Location = New-Object System.Drawing.Point(10, 562); $btnLogs.Size = New-Object System.Drawing.Size(130, 30)
+    $btnLogs.Add_Click({ try { Start-Process -FilePath "explorer.exe" -ArgumentList "`"$($script:LogDir)`"" } catch {} })
+    $f.Controls.Add($btnLogs)
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = BL "閉じる" "닫기"
+    $btnClose.Location = New-Object System.Drawing.Point(540, 562); $btnClose.Size = New-Object System.Drawing.Size(110, 30)
+    $btnClose.Add_Click({ $f.Close() })
+    $f.Controls.Add($btnClose)
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 1000
+
+    function Format-Elapsed([double]$Sec) { $t = [TimeSpan]::FromSeconds([math]::Max(0, $Sec)); return ('{0:00}:{1:00}:{2:00}' -f [int][math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds) }
+
+    function Read-CpuSample {
+        $B.Usage = $null; $B.Perf = $null
+        if (-not $B.UseCim) {
+            try { $B.Usage = [math]::Round($B.PcTime.NextValue(), 0); $B.Perf = [math]::Round($B.PcPerf.NextValue(), 0) } catch { $B.UseCim = $true }
+        }
+        if ($B.UseCim -and ($B.Tick % 3 -eq 0)) {
+            try {
+                $c = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -OperationTimeoutSec 2 -ErrorAction Stop
+                $B.Usage = [int]$c.PercentProcessorTime; $B.Perf = [int]$c.PercentProcessorPerformance
+            } catch {}
+        }
+    }
+
+    function Update-Monitor {
+        $B.Tick++
+        $now = Get-Date
+        Set-Row 0 (Format-Elapsed ($now - $B.Start).TotalSeconds) $null
+        Read-CpuSample
+        if ($null -ne $B.Usage) { Set-Row 1 ("{0} %" -f $B.Usage) $null }
+        if ($null -ne $B.Perf -and $B.Perf -gt 0) {
+            $mhz = if ($B.BaseMHz -gt 0) { " ≒ {0:N0} MHz" -f ($B.BaseMHz * $B.Perf / 100) } else { '' }
+            $col = $null
+            if ($B.State -eq 'stress' -and $B.PerfMax -gt 0 -and $B.Perf -lt $B.PerfMax * 0.75) { $col = $clrWarnC }
+            Set-Row 2 (("{0} %{1}（" -f $B.Perf, $mhz) + (BL "定格に対して" "정격 대비") + "）") $col
+            # 負荷がかかってから20秒後から記録（立ち上がりは除く）
+            if ($B.State -eq 'stress' -and $B.StressStart -and ($now - $B.StressStart).TotalSeconds -ge 20 -and $chkCpu.Checked) {
+                [void]$B.PerfSamples.Add([double]$B.Perf)
+                if ($B.Perf -gt $B.PerfMax) { $B.PerfMax = [double]$B.Perf }
+            }
+        }
+        if ($B.TempOk -and ($B.Tick % 5 -eq 0)) {
+            $t = & $getTemp
+            if ($null -ne $t) {
+                $B.Temp = $t
+                if ($null -eq $B.TempMax -or $t -gt $B.TempMax) { $B.TempMax = $t }
+                $col = if ($t -ge 90) { $clrNg } elseif ($t -ge 80) { $clrWarnC } else { $null }
+                Set-Row 3 (("{0} ℃（" -f $t) + (BL "最高" "최고") + (" {0} ℃）" -f $B.TempMax)) $col
+            }
+        }
+        if ($B.Tick % 30 -eq 0) { Update-Whea }
+    }
+
+    function Update-Whea {
+        try { $B.Whea = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WHEA-Logger'; StartTime = $B.Start } -ErrorAction Stop).Count } catch { }
+        $col = if ($B.Whea -gt 0) { $clrNg } else { $clrOk }
+        Set-Row 7 (("{0} " -f $B.Whea) + (BL "件" "건")) $col
+    }
+
+    function Start-StressPhase {
+        $B.State = 'stress'
+        $B.StressStart = Get-Date
+        $memThreads = 0; $B.MemBytes = 0
+        if ($chkMem.Checked) {
+            try {
+                $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop
+                $B.MemBytes = [int64]([double]$os.FreePhysicalMemory * 1KB * 0.6)
+            } catch { $B.MemBytes = 512MB }
+            if ([IntPtr]::Size -eq 4 -and $B.MemBytes -gt 1GB) { $B.MemBytes = 1GB }
+            if ($B.MemBytes -lt 128MB) { $B.MemBytes = 128MB }
+            $memThreads = [math]::Max(1, [math]::Min(4, [int]($B.Cores / 2)))
+        }
+        $cpuThreads = if ($chkCpu.Checked) { $B.Cores } else { 0 }
+        [EngrowStress]::Start($cpuThreads, $memThreads, [int64]$B.MemBytes)
+        $lblPhase.Text = BL "CPU・メモリに負荷をかけています…" "CPU・메모리에 부하를 거는 중…"
+    }
+
+    function Complete-Bench {
+        $timer.Stop()
+        try { [EngrowStress]::Stop() } catch {}
+        $B.State = 'done'
+        Update-Whea
+        $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true
+        $chkCpu.Enabled = $true; $chkMem.Enabled = $true; $chkDisk.Enabled = ($cmbDrive.Items.Count -gt 0); $cmbDrive.Enabled = $true; $cmbDur.Enabled = $true
+        $bar.Value = $bar.Maximum
+
+        # ----- 判定 -----
+        $issues = New-Object System.Collections.ArrayList
+        $okParts = New-Object System.Collections.ArrayList
+        $detail = New-Object System.Collections.ArrayList
+        $stressSec = if ($B.StressStart) { [int]((Get-Date) - $B.StressStart).TotalSeconds } else { 0 }
+        if ($chkCpu.Checked -and $B.StressStart) {
+            $ce = [EngrowStress]::CpuErrors
+            [void]$detail.Add(("CPU：{0} スレッド・{1} 回計算・答え違い {2} 件{3}" -f $B.Cores, [EngrowStress]::CpuOps, $ce, $(if ($ce -gt 0) { "（" + [EngrowStress]::FirstCpuError + "）" } else { '' })))
+            if ($ce -gt 0) { [void]$issues.Add("CPU の計算違い $ce 件 → CPU・マザーボード・電源の不安定、オーバークロック・電圧設定を疑う") } else { [void]$okParts.Add('CPU') }
+        }
+        if ($chkMem.Checked -and $B.StressStart) {
+            $me = [EngrowStress]::MemErrors
+            [void]$detail.Add(("メモリ：{0:N1} GB を {1} 周照合・違い {2} 件{3}" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, $me, $(if ($me -gt 0) { "（" + [EngrowStress]::FirstMemError + "）" } else { '' })))
+            if ($me -gt 0) { [void]$issues.Add("メモリの読み書き違い $me 件 → メモリ故障の疑い。メモリ診断・1枚ずつ差し替えて確認") }
+            elseif ([EngrowStress]::MemPasses -lt 1) { [void]$detail.Add("メモリ：1周も終わらなかったため判定なし（時間を長くして再テスト）") }
+            else { [void]$okParts.Add('メモリ') }
+        }
+        if ($B.PerfSamples.Count -ge 10 -and $B.PerfMax -gt 0) {
+            $n = $B.PerfSamples.Count
+            $tail = @($B.PerfSamples | Select-Object -Last ([math]::Max(5, [int]($n / 4))))
+            $avgTail = ($tail | Measure-Object -Average).Average
+            $minP = ($B.PerfSamples | Measure-Object -Minimum).Minimum
+            $ratio = $avgTail / $B.PerfMax
+            [void]$detail.Add(("CPU の速さ：最高 {0:N0} %・最後のほうの平均 {1:N0} %・最低 {2:N0} %（定格に対して）" -f $B.PerfMax, $avgTail, $minP))
+            if ($ratio -lt 0.75) { [void]$issues.Add(("負荷中に CPU の速さが最高の {0:N0} % まで下がった → 熱（ファン・ほこり・グリス）か電源設定・AC アダプターを疑う" -f ($ratio * 100))) }
+            elseif ($B.PerfMax -lt 60) { [void]$issues.Add(("CPU が定格の {0:N0} % までしか上がらない → 省電力設定・AC アダプターの出力不足・熱を疑う" -f $B.PerfMax)) }
+        }
+        if ($null -ne $B.TempMax) {
+            [void]$detail.Add("温度（参考）：最高 $($B.TempMax) ℃")
+            if ($B.TempMax -ge 90) { [void]$issues.Add("温度が $($B.TempMax) ℃ まで上がった → 冷却（ファン・ほこり・グリス）を確認") }
+        }
+        if ($B.Whea -gt 0) { [void]$issues.Add("テスト中にハードウェアエラー（WHEA）が $($B.Whea) 件記録された → イベントビューアーで部品（CPU・メモリ・PCIe）を確認") }
+        if ($chkDisk.Checked -and $B.DiskPath) {
+            $ph = [EngrowStress]::DiskPhase
+            if ($ph -eq 5) {
+                [void]$issues.Add("ディスク（$($B.DiskLetter)）の読み書きに失敗：" + [EngrowStress]::DiskMessage + " → ディスク・ケーブルを疑う")
+            } elseif ($B.DiskDoneOk) {
+                $w = [EngrowStress]::DiskWriteMBs; $r = [EngrowStress]::DiskReadMBs; $io = [EngrowStress]::DiskRandIops; $de = [EngrowStress]::DiskErrors
+                $kind = if ($B.DiskKind) { $B.DiskKind } else { '種類不明' }
+                [void]$detail.Add(("ディスク（{0}・{1}）：書き込み {2:N0} MB/s・読み込み {3:N0} MB/s・4KB ランダム読み {4:N0} IOPS・照合違い {5} 件" -f $B.DiskLetter, $kind, $w, $r, $io, $de))
+                $slow = $false
+                if ($de -gt 0) { [void]$issues.Add("ディスク（$($B.DiskLetter)）の照合違い $de 件 → ディスク故障・ケーブル・コントローラーを疑う（大事なデータは先にバックアップ）") }
+                switch ($B.DiskKind) {
+                    'HDD'  { if ($r -lt 60 -or $io -lt 40) { $slow = $true } }
+                    'SSD'  { if ($r -lt 200 -or $io -lt 1500) { $slow = $true } }
+                    'NVMe' { if ($r -lt 500 -or $io -lt 3000) { $slow = $true } }
+                }
+                if ($slow) { [void]$issues.Add("ディスク（$($B.DiskLetter)・$kind）が遅い → 劣化・空き不足・接続（SATA モード・ケーブル）を確認。HDD なら SSD への交換で体感が大きく変わる") }
+                if ($de -eq 0 -and -not $slow) { [void]$okParts.Add('ディスク') }
+            }
+        }
+
+        $who = @()
+        if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }
+        $head = "負荷テスト（" + $B.Start.ToString('yyyy/MM/dd HH:mm') + "・" + ($who -join '/') + $(if ($stressSec -gt 0) { "・" + [math]::Round($stressSec / 60, 1) + "分" } else { '' }) + "）"
+        if ($B.Stopped) { $head += "※途中で止めた" }
+        $summary = if ($issues.Count -gt 0) { $head + "：" + ($issues -join ' ／ ') } else { $head + "：問題なし" }
+
+        # ----- 画面・ログ・PC管理へ -----
+        $lines = New-Object System.Collections.ArrayList
+        if ($issues.Count -gt 0) {
+            [void]$lines.Add((BL "■ 気になる点" "■ 확인할 점"))
+            foreach ($x in $issues) { [void]$lines.Add("・" + (UiText $x)) }
+        } else {
+            [void]$lines.Add((BL "■ 問題は見つかりませんでした（この時間・この負荷では安定）" "■ 문제를 찾지 못했습니다（이 시간・이 부하에서는 안정）"))
+        }
+        if ($B.Stopped) { [void]$lines.Add((BL "※途中で止めたため、結果は参考です" "※도중에 멈췄으므로 결과는 참고용입니다")) }
+        [void]$lines.Add('')
+        [void]$lines.Add((BL "■ 結果の詳しい数字" "■ 자세한 결과"))
+        foreach ($x in $detail) { [void]$lines.Add("・" + (UiText $x)) }
+        [void]$lines.Add((BL "（ディスクの目安：HDD 100〜200 MB/s、SATA SSD 450〜550 MB/s、NVMe 1500 MB/s 以上）" "（디스크 기준：HDD 100〜200 MB/s、SATA SSD 450〜550 MB/s、NVMe 1500 MB/s 이상）"))
+        $txtResult.Text = ($lines -join "`r`n")
+        $txtResult.ForeColor = if ($issues.Count -gt 0) { $clrNg } else { $clrOk }
+
+        try {
+            $logPath = Join-Path $script:LogDir ("bench_{0}.log" -f $B.Start.ToString('yyyyMMdd_HHmmss'))
+            $logText = @($head, ("PC：{0}　CPU：{1}（{2} スレッド）" -f $env:COMPUTERNAME, $B.CpuName, $B.Cores), '') + @($issues | ForEach-Object { "[気になる点] $_" }) + @($detail | ForEach-Object { "[数字] $_" })
+            if ($issues.Count -eq 0) { $logText += '[判定] 問題なし' }
+            [System.IO.File]::WriteAllText($logPath, (($logText -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+        } catch {}
+        try { [System.IO.File]::WriteAllText($script:BenchLastPath, $summary, (New-Object System.Text.UTF8Encoding($true))) } catch {}
+        try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
+        try { Update-Status $summary $(if ($issues.Count -gt 0) { 'Warn' } else { 'OK' }) } catch {}
+        $lblPhase.Text = BL "終わりました。結果はログフォルダー（bench_～.log）にも保存し、次の送信で PC管理へ送ります" "끝났습니다. 결과는 로그 폴더（bench_～.log）에도 저장했습니다"
+    }
+
+    $timer.Add_Tick({
+        try {
+            Update-Monitor
+            if ($B.State -eq 'disk') {
+                $ph = [EngrowStress]::DiskPhase
+                $tot = [math]::Max(1, [EngrowStress]::DiskTotal)
+                $pct = [double][EngrowStress]::DiskDone / $tot
+                switch ($ph) {
+                    1 { $lblPhase.Text = (BL "ディスク：書き込み中 " "디스크：쓰는 중 ") + ("{0:N0} %" -f ($pct * 100)); Set-Row 6 (BL "書き込み中…" "쓰는 중…") $null }
+                    2 { $lblPhase.Text = (BL "ディスク：読み込みと照合 " "디스크：읽기와 대조 ") + ("{0:N0} %" -f ($pct * 100)); Set-Row 6 (("{0} {1:N0} MB/s・" -f (BL "書き込み" "쓰기"), [EngrowStress]::DiskWriteMBs) + (BL "読み込み中…" "읽는 중…")) $null }
+                    3 { $lblPhase.Text = BL "ディスク：4KB ランダム読み込み（8秒）" "디스크：4KB 랜덤 읽기（8초）" }
+                }
+                $bar.Value = [int]([math]::Min(1, $pct) * $bar.Maximum)
+                if ($ph -ge 4) {
+                    if ($ph -eq 4 -and -not $B.Stopped) {
+                        $B.DiskDoneOk = $true
+                        $de = [EngrowStress]::DiskErrors
+                        Set-Row 6 (("{0} {1:N0} / {2} {3:N0} MB/s・4K {4:N0} IOPS・" -f (BL "書き" "쓰기"), [EngrowStress]::DiskWriteMBs, (BL "読み" "읽기"), [EngrowStress]::DiskReadMBs, [EngrowStress]::DiskRandIops) + (BL "照合違い " "대조 오류 ") + $de) $(if ($de -gt 0) { $clrNg } else { $clrOk })
+                    } elseif ($ph -eq 5) {
+                        Set-Row 6 ((BL "失敗：" "실패：") + [EngrowStress]::DiskMessage) $clrNg
+                    }
+                    if ($B.Stopped) { Complete-Bench; return }
+                    if ($chkCpu.Checked -or $chkMem.Checked) { Start-StressPhase } else { Complete-Bench }
+                }
+            } elseif ($B.State -eq 'stress') {
+                $el = ((Get-Date) - $B.StressStart).TotalSeconds
+                $bar.Value = [int]([math]::Min(1, $el / $B.StressSec) * $bar.Maximum)
+                $left = Format-Elapsed ($B.StressSec - $el)
+                $lblPhase.Text = (BL "CPU・メモリに負荷をかけています…　残り " "CPU・메모리에 부하를 거는 중…　남은 시간 ") + $left
+                if ($chkCpu.Checked) {
+                    $ce = [EngrowStress]::CpuErrors
+                    Set-Row 4 (("{0:N0} {1}・" -f [EngrowStress]::CpuOps, (BL "回" "회")) + (BL "答え違い " "결과 오류 ") + $ce) $(if ($ce -gt 0) { $clrNg } else { $clrOk })
+                }
+                if ($chkMem.Checked) {
+                    $me = [EngrowStress]::MemErrors
+                    Set-Row 5 (("{0:N1} GB・{1} {2}・" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, (BL "周" "회")) + (BL "違い " "오류 ") + $me) $(if ($me -gt 0) { $clrNg } else { $clrOk })
+                }
+                if ($el -ge $B.StressSec) { Complete-Bench }
+            }
+        } catch {
+            try { Update-Status ("負荷テストでエラー：" + $_.Exception.Message) 'Error' } catch {}
+            Complete-Bench
+        }
+    })
+
+    $btnStart.Add_Click({
+        if (-not ($chkCpu.Checked -or $chkMem.Checked -or $chkDisk.Checked)) { return }
+        $B.Start = Get-Date; $B.StressStart = $null; $B.Stopped = $false; $B.Tick = 0; $B.Whea = 0
+        $B.PerfSamples.Clear(); $B.PerfMax = 0; $B.TempMax = $null; $B.DiskPath = ''; $B.DiskDoneOk = $false
+        $B.StressSec = 60 * [int]$durMin[$cmbDur.SelectedIndex]
+        for ($i = 0; $i -lt $lv.Items.Count; $i++) { if ($i -ne 3 -or $B.TempOk) { Set-Row $i '-' $null } }
+        $txtResult.Text = ''; $txtResult.ForeColor = [System.Drawing.Color]::Black
+        $btnStart.Enabled = $false; $btnStop.Enabled = $true; $btnClose.Enabled = $false
+        $chkCpu.Enabled = $false; $chkMem.Enabled = $false; $chkDisk.Enabled = $false; $cmbDrive.Enabled = $false; $cmbDur.Enabled = $false
+        $who = @(); if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }
+        # テスト中に PC が落ちたときのための印（次の起動で見る）
+        try { (@{ Start = $B.Start.ToString('yyyy-MM-dd HH:mm:ss'); Tests = ($who -join '/') } | ConvertTo-Json) | Out-File -FilePath $script:BenchMarkerPath -Encoding UTF8 -Force } catch {}
+        Update-Whea
+        if ($chkDisk.Checked -and $cmbDrive.SelectedIndex -ge 0) {
+            $dv = $driveList[$cmbDrive.SelectedIndex]
+            $B.DiskLetter = $dv.Letter
+            $size = if ($dv.Free -ge 10GB) { 1GB } elseif ($dv.Free -ge 3GB) { 512MB } else { 0 }
+            if ($size -gt 0) {
+                $B.DiskKind = Get-DriveMediaKind $dv.Letter
+                $B.DiskPath = if ($dv.Letter -ieq $env:SystemDrive) { Join-Path $script:ConfigDir 'bench_disk.tmp' } else { $dv.Letter + '\PCInfoTool_bench.tmp' }
+                $B.State = 'disk'
+                [EngrowStress]::StartDisk($B.DiskPath, [int64]$size)
+                $lblPhase.Text = BL "ディスク：書き込み中…" "디스크：쓰는 중…"
+                $timer.Start()
+                return
+            }
+            Set-Row 6 (BL "空きが 3GB 未満のため飛ばしました" "여유 공간이 3GB 미만이라 건너뛰었습니다") $clrWarnC
+        }
+        if ($chkCpu.Checked -or $chkMem.Checked) { Start-StressPhase; $timer.Start() } else { Complete-Bench }
+    })
+
+    $btnStop.Add_Click({
+        $B.Stopped = $true
+        [EngrowStress]::StopFlag = $true
+        if ($B.State -eq 'stress') { Complete-Bench }
+        # ディスクは止まるとタイマーが Complete-Bench を呼ぶ
+    })
+
+    $f.Add_FormClosing({
+        param($sender, $e)
+        if ($B.State -eq 'disk' -or $B.State -eq 'stress') {
+            $ans = $script:UiMsg.Show($f, (BL "負荷テストの途中です。止めて閉じますか？" "부하 테스트 중입니다. 멈추고 닫으시겠습니까？"), $f.Text, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
+            $B.Stopped = $true
+            [EngrowStress]::StopFlag = $true
+            Complete-Bench
+        }
+        $timer.Stop()
+        try { [EngrowStress]::Stop() } catch {}
+        foreach ($pc in @($B.PcTime, $B.PcPerf)) { if ($pc) { try { $pc.Dispose() } catch {} } }
+        try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
+    })
+
+    $f.ShowDialog() | Out-Null
+    $timer.Dispose()
+    $f.Dispose()
+}
+
+# =====================================================
 # 実行モード分岐
 # =====================================================
 
 $config = Get-EngrowConfig
 $isSilent = $Silent -or [bool]$config.SilentMode
+
+# ----- v1.29.0：ツール全体の二重起動を防ぐ -----
+# ログオン時の自動実行（-Silent）が裏で動いている最中に手で起動すると、情報の収集・送信・メンテナンスが
+# 2つ同時に走っていた（ディスククリーンアップが2つ立ち上がったのもこれ）。PC 全体で1つだけ動かす。
+# 起動し直し（USB → C、管理者への昇格、更新後の再起動）は、前のほうが終わってから来るので引っかからない。
+$script:InstanceMutex = $null
+function Enter-InstanceLock {
+    try {
+        if (-not $script:InstanceMutex) { $script:InstanceMutex = New-Object System.Threading.Mutex($false, 'Global\PCInfoTool_Instance') }
+        try { return $script:InstanceMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { return $true }
+    } catch [System.UnauthorizedAccessException] {
+        return $false   # 管理者で動いているほうが作ったもので開けない＝もう動いている
+    } catch {
+        return $true    # ミューテックスが使えない環境では今までどおり動く
+    }
+}
 
 # ----- ログファイルの共通初期化（表示・バックグラウンドどちらでも記録） -----
 if (-not (Test-Path $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
@@ -7398,7 +8149,7 @@ function Invoke-LogRotation {
     try {
         $cutoff = (Get-Date).AddDays(-$RetentionDays)
         Get-ChildItem -Path $script:LogDir -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -like 'run_*.log' -or $_.Name -like 'repair_*.log' -or $_.Name -like 'maint_*.log' } |
+            Where-Object { $_.Name -like 'run_*.log' -or $_.Name -like 'repair_*.log' -or $_.Name -like 'maint_*.log' -or $_.Name -like 'bench_*.log' } |
             Where-Object { $_.LastWriteTime -lt $cutoff } |
             Remove-Item -Force -ErrorAction SilentlyContinue
     } catch {}
@@ -7429,7 +8180,15 @@ if ($isSilent) {
         Start-Sleep -Seconds $jitterSeconds
     }
 
+    if (-not (Enter-InstanceLock)) {
+        Write-EngrowLogLine "ほかでこのツールが動いているため、今回の自動実行はやめます（二重起動防止）" "Warn"
+        exit
+    }
+
     Send-PendingData -Config $config -Status $statusCb
+
+    $benchCut = Test-BenchInterrupted
+    if ($benchCut) { Write-EngrowLogLine $benchCut "Error" }
 
     $progressCb = { param($Step, $Title) }  # サイレント時は何もしない
     $confirmDiskHealthCb = { param($Message) $false }  # ディスク異常時は安全側で自動スキップ
@@ -7468,6 +8227,39 @@ if ($isSilent) {
 }
 
 # ----------------- 通常（GUI）実行 -----------------
+if (-not (Enter-InstanceLock)) {
+    # 画面のあるほうが動いていれば、それを前に出して終わる
+    $other = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.MainWindowHandle -ne [IntPtr]::Zero -and ($_.MainWindowTitle -eq (T "app_title") -or $_.MainWindowTitle -eq (UiText (T "app_title"))) }) | Select-Object -First 1
+    if ($other) {
+        try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate([int]$other.Id) } catch {}
+        $script:UiMsg.Show("PC情報取得ツールはもう起動しています（その画面を前に出しました）。", "PC情報取得ツール", "OK", "Information") | Out-Null
+        exit
+    }
+    # 画面が無い＝ログオン時の自動実行が裏で動いている。終わるのを待つか選んでもらう
+    $ans = $script:UiMsg.Show("ログオン時の自動実行が裏で動いています（情報の収集・送信・メンテナンス中）。`n`n終わるのを待ってから開きますか？（「いいえ」で閉じます）", "PC情報取得ツール", "YesNo", "Question")
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { exit }
+    $wf = New-Object System.Windows.Forms.Form
+    $wf.Text = T "app_title"
+    $wf.ClientSize = New-Object System.Drawing.Size(380, 110)
+    $wf.StartPosition = "CenterScreen"; $wf.FormBorderStyle = "FixedDialog"; $wf.MaximizeBox = $false; $wf.MinimizeBox = $false
+    $wf.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9)
+    $wl = New-Object System.Windows.Forms.Label
+    $wl.Text = UiText "自動実行が終わるのを待っています…`n終わるとこの画面が閉じて、ツールが開きます。"
+    $wl.Location = New-Object System.Drawing.Point(14, 14); $wl.Size = New-Object System.Drawing.Size(352, 44)
+    $wf.Controls.Add($wl)
+    $wb = New-Object System.Windows.Forms.Button
+    $wb.Text = UiText "やめる"; $wb.Location = New-Object System.Drawing.Point(266, 68); $wb.Size = New-Object System.Drawing.Size(100, 30)
+    $wb.Add_Click({ $wf.Close() })
+    $wf.Controls.Add($wb)
+    $script:InstanceWaitOk = $false
+    $wt = New-Object System.Windows.Forms.Timer
+    $wt.Interval = 1000
+    $wt.Add_Tick({ if (Enter-InstanceLock) { $script:InstanceWaitOk = $true; $wt.Stop(); $wf.Close() } })
+    $wt.Start()
+    [void]$wf.ShowDialog()
+    $wt.Stop(); $wt.Dispose(); $wf.Dispose()
+    if (-not $script:InstanceWaitOk) { exit }
+}
 $script:ShowConsoleWindow = [bool]$config.ShowCommandWindow
 
 # =====================================================
@@ -7701,8 +8493,10 @@ $btnRunWinUpdate   = New-FlatButton (T "btn_winupdate")
 $btnRunMemDiag     = New-FlatButton (T "btn_memdiag")
 $btnRunSmb         = New-FlatButton (T "btn_smb")
 $btnRunNetwork     = New-FlatButton (T "btn_network")   # v1.15.0：ネットワーク診断（テスト・機器スキャン・ping）
+$btnRunBench       = New-FlatButton (T "btn_bench")     # v1.29.0：負荷テスト（ハードウェアの切り分け）
+$btnRunBench.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
 $btnRunNetwork.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
-foreach ($b in @($btnRunNetwork, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb)) {
+foreach ($b in @($btnRunNetwork, $btnRunBench, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb)) {
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
@@ -7832,6 +8626,7 @@ function Set-ToolbarEnabled {
     $btnRunWinUpdate.Enabled  = $Enabled
     $btnRunSmb.Enabled        = $Enabled
     $btnRunNetwork.Enabled    = $Enabled
+    $btnRunBench.Enabled      = $Enabled
     $btnRunDiskCleanup.Enabled = $Enabled
     # 実行中は設定も開けないようにし、閉じる操作も止める（v1.5.0 フリーズ対策）
     $btnSettings.Enabled = $Enabled
@@ -7900,6 +8695,11 @@ $btnRunWinUpdate.Add_Click({
 
 $btnRunNetwork.Add_Click({
     try { Show-NetworkToolForm } catch { Update-Status ("ネットワーク診断でエラーが起きました: " + $_.Exception.Message) "Error" }
+})
+
+$btnRunBench.Add_Click({
+    Set-ToolbarEnabled $false
+    try { Show-BenchmarkForm } catch { Update-Status ("負荷テストでエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
 })
 
 $btnRunSmb.Add_Click({
@@ -8104,6 +8904,9 @@ function Start-StartupTasks {
     } elseif ($script:RunningFromUsbOnce) {
         Update-Status "USBメモリのまま動いています（インストールしていません）。自動実行・自動更新を使うなら、もう一度起動して「インストールして起動」を選んでください" "Warn"
     }
+    # v1.29.0：前回の負荷テストの途中で PC が落ちていたら知らせる（次の送信で PC管理へも送る）
+    $benchCut = Test-BenchInterrupted
+    if ($benchCut) { Update-Status $benchCut "Error" }
     if (-not $script:config.GasUrl) {
         Update-Status "送信先URLが入っていません。exe を build.ps1 で作り直すか、設定画面の「送信先URL（上書き）」に入れてください（このままだとPC管理に届きません）" "Error"
         return
