@@ -26,8 +26,9 @@ Windows が起動しなくなった PC（Windows Update の失敗で起動しな
 ### 手順 3：このツールを落とす
 
 1. ブラウザーで次を開くと ZIP が落ちる  
-   `https://github.com/peaceurayasu/PCInfoTool/archive/refs/heads/claude/epic-knuth-8rymdj.zip`
-2. ZIP を右クリック →「すべて展開」→ 例：`C:\Tools\PCInfoTool` に展開する
+   `https://github.com/peaceurayasu/PCInfoTool/archive/refs/heads/claude/determined-dijkstra-59yqmp.zip`
+   （いま開発しているブランチの最新版。main に取り込んだあとは `https://github.com/peaceurayasu/PCInfoTool/archive/refs/heads/main.zip` でいい）
+2. ZIP を右クリック →「すべて展開」→ 例：`C:\Tools\PCInfoTool` に展開する。展開すると `PCInfoTool-claude-determined-dijkstra-59yqmp` のような長い名前のフォルダーができるので、`PCInfoTool` に名前を変えておくと下のコマンドがそのまま使える
 3. 中の `RecoveryUSB` フォルダーに `Build-RecoveryUsb.ps1` があることを確かめる
 
 ### 手順 4：USB メモリを差す
