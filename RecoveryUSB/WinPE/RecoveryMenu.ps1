@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.5.0'
+$script:RecVersion = '2.6.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -4170,15 +4170,31 @@ function Invoke-DiskClone($T) {
         if ((Get-ClonePlan $c.Exact $usedGB 0 $fw).Fits -eq $false) { $li.ForeColor = [System.Drawing.Color]::Gray }
         [void]$lv.Items.Add($li)
     }
-    $l1 = New-Object System.Windows.Forms.Label; $l1.ForeColor = [System.Drawing.Color]::DimGray; $l1.SetBounds(14, 316, 692, 50)
+    $l1 = New-Object System.Windows.Forms.Label; $l1.ForeColor = [System.Drawing.Color]::DimGray; $l1.SetBounds(14, 314, 692, 44)
     $l1.Text = J ("灰色は容量が足りないディスク（移す量＋余裕が入らない）。起動の方式は元と同じ {0}。`n時間の目安：使っている量 100GB で 30 分〜1 時間（ディスクの速さしだい）。" -f $fw) ("회색은 용량이 부족한 디스크. 부팅 방식은 원본과 같은 {0}.`n시간 기준：100GB에 30분～1시간." -f $fw)
-    $ok = New-Object System.Windows.Forms.Button; $ok.Text = J '次へ' '다음'; $ok.SetBounds(504, 372, 100, 36); $ok.DialogResult = 'OK'
-    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(610, 372, 96, 36); $cn.DialogResult = 'Cancel'
-    $d.Controls.AddRange(@($l0, $lv, $l1, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    # v2.6.0：読めないファイル（不良セクター）があったときの動き
+    $le = New-Object System.Windows.Forms.Label; $le.Text = J '読めないファイルがあったら：' '읽을 수 없는 파일이 있으면：'; $le.SetBounds(14, 366, 210, 24)
+    $ce = New-Object System.Windows.Forms.ComboBox; $ce.DropDownStyle = 'DropDownList'; $ce.SetBounds(226, 362, 480, 26)
+    [void]$ce.Items.Add((J '飛ばして続ける（まずふつうに移し、失敗したらファイル単位でコピー）' '건너뛰고 계속（먼저 일반 방식, 실패하면 파일 단위 복사）'))
+    [void]$ce.Items.Add((J '最初から飛ばす方式で移す（壊れかけのディスク。SMART 異常・異音のとき）' '처음부터 건너뛰는 방식（고장 나는 디스크）'))
+    [void]$ce.Items.Add((J '止める（読めないファイルがあれば中止）' '중지（읽을 수 없는 파일이 있으면 중단）'))
+    $ce.SelectedIndex = 0
+    $lr = New-Object System.Windows.Forms.Label; $lr.Text = J '読み直す回数：' '다시 읽는 횟수：'; $lr.SetBounds(14, 400, 210, 24)
+    $cr = New-Object System.Windows.Forms.ComboBox; $cr.DropDownStyle = 'DropDownList'; $cr.SetBounds(226, 396, 140, 26)
+    foreach ($x in @(0, 1, 3)) { [void]$cr.Items.Add((J "$x 回" "$x 회")) }
+    $cr.SelectedIndex = 0
+    $lr2 = New-Object System.Windows.Forms.Label; $lr2.ForeColor = [System.Drawing.Color]::DimGray; $lr2.SetBounds(372, 400, 334, 24)
+    $lr2.Text = J '（増やすと救える率は上がるが、壊れた所で時間がかかる）' '（늘리면 구출률은 오르지만 시간이 걸림）'
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = J '次へ' '다음'; $ok.SetBounds(504, 436, 100, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(610, 436, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($l0, $lv, $l1, $le, $ce, $lr, $cr, $lr2, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    $d.ClientSize = New-Object System.Drawing.Size(720, 484)
     if ($lv.Items.Count) { $lv.Items[0].Selected = $true }
     Set-FitToScreen $d
     $res = $d.ShowDialog($script:MainForm)
     $dst = if ($lv.SelectedItems.Count) { $lv.SelectedItems[0].Tag } else { $null }
+    $errMode = @('skip', 'rescue', 'stop')[$ce.SelectedIndex]
+    $retry = @(0, 1, 3)[$cr.SelectedIndex]
     $d.Dispose()
     if ($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $dst) { return 0 }
 
@@ -4188,15 +4204,18 @@ function Invoke-DiskClone($T) {
     if (-not $plan.Fits) { Show-Msg (J ('容量が足りません。コピー先は {0} GB、必要なのは約 {1} GB です。不要なファイルを消すか（「空き容量を作る」・データを退避して消す）、大きいディスクを使ってください。' -f $dst.GB, [Math]::Ceiling(($plan.NeedWinMB + $plan.SysMB + $plan.RecMB) / 1024)) ('용량이 부족합니다. 대상 {0} GB, 필요 약 {1} GB.' -f $dst.GB, [Math]::Ceiling(($plan.NeedWinMB + $plan.SysMB + $plan.RecMB) / 1024))) 'err_title' 'Warning' | Out-Null; return 1 }
     $tempDir = $null; $inTarget = $false
     $planT = Get-ClonePlan $dst.Exact $usedGB ($wimGB + 1) $fw
-    if ($planT.Fits) { $plan = $planT; $inTarget = $true }
+    if ($errMode -eq 'rescue') {
+        if (-not (Get-ClonePlan $dst.Exact ($usedGB * 1.1) 0 $fw).Fits) { Write-Act (J 'ファイル単位のコピーは少し多めに場所を使います（ハードリンクが別々のファイルになる）。入りきらないときは途中で止まります' '파일 단위 복사는 공간을 조금 더 사용합니다') 'Warn' }
+    }
+    elseif ($planT.Fits) { $plan = $planT; $inTarget = $true }
     else {
         # 新しいディスクに置けなければ、外付け・USB（NTFS／exFAT で空きのあるところ）
         $ext = @(Get-ImageDestinations $T.Letter | Where-Object { (Get-DiskOfLetter $_.Letter) -ne $dst.Num -and $_.FreeGB -ge ($wimGB + 1) } | Sort-Object { $_.FreeGB } -Descending)
         if (-not $ext.Count) { Show-Msg (J ("作業用の置き場所が足りません。`n途中のイメージ（約 {0} GB）を置く場所が要ります。コピー先のディスクには入らないので、空きが {0} GB 以上ある外付けディスク（NTFS か exFAT）をつないでやり直してください。" -f $wimGB) ("작업 공간이 부족합니다. 중간 이미지（약 {0} GB）를 둘 외장 디스크（NTFS 또는 exFAT, 여유 {0} GB 이상）를 연결하고 다시 시도하세요." -f $wimGB)) 'err_title' 'Warning' | Out-Null; return 1 }
         $tempDir = Join-Path $ext[0].Letter ('PCCloneTemp_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
     }
-    $where = if ($inTarget) { J 'コピー先のディスクの中（終わったら消して Windows の区画を広げる）' '대상 디스크 안（끝나면 지우고 Windows 파티션 확장）' } else { $tempDir }
-    $msg = J ("コピー先：ディスク {0}  {1}（{2} GB）`nこのディスクの中身は、すべて消えます。`n`nコピー元：{3}（コピー元には何も書き込みません）`n移す量：約 {4} GB　途中のイメージの置き場所：{5}`n起動の方式：{6}" -f $dst.Num, $dst.Name, $dst.GB, (Format-Target $T), $usedGB, $where, $fw) ("대상：디스크 {0}  {1}（{2} GB）`n이 디스크의 내용은 모두 지워집니다.`n`n원본：{3}（원본에는 아무것도 쓰지 않습니다）`n옮길 양：약 {4} GB　중간 이미지 위치：{5}`n부팅 방식：{6}" -f $dst.Num, $dst.Name, $dst.GB, (Format-Target $T), $usedGB, $where, $fw)
+    $where = if ($errMode -eq 'rescue') { J '要らない（ファイルを直接コピーする）' '필요 없음（파일을 직접 복사）' } elseif ($inTarget) { J 'コピー先のディスクの中（終わったら消して Windows の区画を広げる）' '대상 디스크 안（끝나면 지우고 Windows 파티션 확장）' } else { $tempDir }
+    $msg = J ("コピー先：ディスク {0}  {1}（{2} GB）`nこのディスクの中身は、すべて消えます。`n`nコピー元：{3}（コピー元には何も書き込みません）`n移す量：約 {4} GB　途中のイメージの置き場所：{5}`n起動の方式：{6}`n読めないファイル：{7}" -f $dst.Num, $dst.Name, $dst.GB, (Format-Target $T), $usedGB, $where, $fw, $(switch ($errMode) { 'skip' { "飛ばして続ける（読み直し $retry 回）" } 'rescue' { "最初から飛ばす方式（読み直し $retry 回）" } default { '止める' } })) ("대상：디스크 {0}  {1}（{2} GB）`n이 디스크의 내용은 모두 지워집니다.`n`n원본：{3}（원본에는 아무것도 쓰지 않습니다）`n옮길 양：약 {4} GB　중간 이미지 위치：{5}`n부팅 방식：{6}" -f $dst.Num, $dst.Name, $dst.GB, (Format-Target $T), $usedGB, $where, $fw)
     if (-not (Confirm-Typed $msg 'YES')) { return 0 }
 
     $L0 = Get-FreeLetters 4
@@ -4213,20 +4232,32 @@ function Invoke-DiskClone($T) {
         $code = Invoke-Tool 'diskpart.exe' ('/s "{0}"' -f $dpf)
         if ($code -ne 0 -or -not [System.IO.Directory]::Exists("$W\")) { throw ('diskpart ' + $code) }
 
-        # 2) C をイメージに保存（コピー元は読むだけ）
-        $stage = 'capture'
-        if ($inTarget) { $tempDir = "$($L.Y):\PCCloneTemp" }
-        [void][System.IO.Directory]::CreateDirectory($tempDir)
-        $wim = "$tempDir\clone.wim"
-        Write-Act (J '2/5  コピー元をイメージにしています（いちばん時間がかかる）…' '2/5  원본을 이미지로 만드는 중（가장 오래 걸림）…') 'Info'
-        $code = Invoke-Tool 'dism.exe' ('/Capture-Image /ImageFile:"{0}" /CaptureDir:{1}\ /Name:"Clone" /Compress:fast /ScratchDir:"{2}"' -f $wim, $T.Letter, $tempDir)
-        if ($code -ne 0) { throw ('capture ' + $code) }
-
-        # 3) 新しいディスクに戻す
-        $stage = 'apply'
-        Write-Act (J '3/5  新しいディスクに書き込んでいます…' '3/5  새 디스크에 쓰는 중…') 'Info'
-        $code = Invoke-Tool 'dism.exe' ('/Apply-Image /ImageFile:"{0}" /Index:1 /ApplyDir:{1}\ /ScratchDir:"{2}"' -f $wim, $W, $tempDir)
-        if ($code -ne 0) { throw ('apply ' + $code) }
+        $skipped = $null
+        if ($errMode -ne 'rescue') {
+            # 2) C をイメージに保存（コピー元は読むだけ）
+            $stage = 'capture'
+            if ($inTarget) { $tempDir = "$($L.Y):\PCCloneTemp" }
+            [void][System.IO.Directory]::CreateDirectory($tempDir)
+            $wim = "$tempDir\clone.wim"
+            Write-Act (J '2/5  コピー元をイメージにしています（いちばん時間がかかる）…' '2/5  원본을 이미지로 만드는 중（가장 오래 걸림）…') 'Info'
+            $code = Invoke-Tool 'dism.exe' ('/Capture-Image /ImageFile:"{0}" /CaptureDir:{1}\ /Name:"Clone" /Compress:fast /ScratchDir:"{2}"' -f $wim, $T.Letter, $tempDir)
+            if ($code -ne 0) {
+                if ($errMode -ne 'skip') { throw ('capture ' + $code) }
+                Write-Act (J ('イメージにできませんでした（コード {0}）。読めないファイルがある可能性が高いので、ファイル単位のコピーに切り替えます' -f $code) ('이미지를 만들지 못했습니다（코드 {0}）. 파일 단위 복사로 전환합니다' -f $code)) 'Warn'
+                Remove-CloneTemp $L $inTarget $tempDir; $inTarget = $false; $tempDir = $null
+                $stage = 'copy'
+                $skipped = Copy-CloneFiles $T.Letter $W $retry
+            } else {
+                # 3) 新しいディスクに戻す
+                $stage = 'apply'
+                Write-Act (J '3/5  新しいディスクに書き込んでいます…' '3/5  새 디스크에 쓰는 중…') 'Info'
+                $code = Invoke-Tool 'dism.exe' ('/Apply-Image /ImageFile:"{0}" /Index:1 /ApplyDir:{1}\ /ScratchDir:"{2}"' -f $wim, $W, $tempDir)
+                if ($code -ne 0) { throw ('apply ' + $code) }
+            }
+        } else {
+            $stage = 'copy'
+            $skipped = Copy-CloneFiles $T.Letter $W $retry
+        }
 
         # 4) 起動の仕組み・回復環境・ドライブ文字の記録
         $stage = 'boot'
@@ -4245,21 +4276,21 @@ function Invoke-DiskClone($T) {
         # 5) 片付け：一時置き場を消して Windows の区画を広げる
         $stage = 'cleanup'
         Write-Act (J '5/5  片付けています…' '5/5  정리 중…') 'Info'
-        try { [System.IO.Directory]::Delete($tempDir, $true) } catch {}
-        if ($inTarget) {
-            try {
-                Remove-Partition -DriveLetter $L.Y -Confirm:$false -ErrorAction Stop
-                $wp = Get-Partition -DriveLetter $L.W -ErrorAction Stop
-                $mx = (Get-PartitionSupportedSize -DiskNumber $wp.DiskNumber -PartitionNumber $wp.PartitionNumber -ErrorAction Stop).SizeMax
-                if ($mx -gt $wp.Size) { Resize-Partition -DiskNumber $wp.DiskNumber -PartitionNumber $wp.PartitionNumber -Size $mx -ErrorAction Stop }
-                Write-Act (J ('Windows の区画を {0} GB に広げました' -f [Math]::Round($mx / 1GB, 1)) ('Windows 파티션을 {0} GB로 확장했습니다' -f [Math]::Round($mx / 1GB, 1))) 'OK'
-            } catch { Write-Act ((J '一時置き場の区画を消せませんでした（Windows の「ディスクの管理」で消して C を拡張してください）：' '임시 파티션을 지우지 못했습니다：') + $_.Exception.Message) 'Warn' }
-        }
+        if ($tempDir) { Remove-CloneTemp $L $inTarget $tempDir }
         foreach ($x in @($L.S, $L.R, $L.W)) {
             try { $p = Get-Partition -DriveLetter $x -ErrorAction Stop; Remove-PartitionAccessPath -DiskNumber $p.DiskNumber -PartitionNumber $p.PartitionNumber -AccessPath "$($x):\" -ErrorAction Stop } catch {}
         }
         Write-Act (J ("クローンが終わりました。電源を切って、元のディスクを外して新しいディスクに付け替え（または起動順を新しいディスクに）してから起動してください。`n元のディスクはそのまま残っています。新しいディスクで問題なく動くのを確かめてから、消すか保管してください。") ("복제가 끝났습니다. 전원을 끄고 원래 디스크를 새 디스크로 교체（또는 부팅 순서를 새 디스크로）한 후 부팅하세요.`n원래 디스크는 그대로 남아 있습니다.")) 'OK'
-        Add-ActionRecord 'clone' ("{0} → ディスク{1} {2}（{3}GB）・移した量 約{4}GB" -f $T.Letter, $dst.Num, $dst.Name, $dst.GB, $usedGB)
+        $skipNote = ''
+        if ($skipped) {
+            $skipNote = "・読めずに飛ばしたファイル $($skipped.Count) 個"
+            if ($skipped.Count) {
+                Write-Act (J ('読めずに飛ばしたファイル：{0} 個（一覧：{1}）' -f $skipped.Count, $skipped.List) ('건너뛴 파일：{0}개（목록：{1}）' -f $skipped.Count, $skipped.List)) 'Warn'
+                if ($skipped.Sys) { Write-Act (J ("うち Windows のファイルが {0} 個。新しいディスクで起動しないときや調子が悪いときは、回復 USB で新しいディスクの Windows を選んで「おまかせ修復」（システムファイルの修復）をしてください" -f $skipped.Sys) ("그중 Windows 파일 {0}개. 새 디스크로 부팅되지 않으면 복구 USB에서 새 디스크의 Windows를 선택해「자동 복구」를 하세요" -f $skipped.Sys)) 'Warn' }
+                Write-Act (J '元のディスクは壊れかけています。新しいディスクで動いたら、元のディスクは使わないでください' '원래 디스크는 고장 나고 있습니다. 새 디스크가 동작하면 원래 디스크는 사용하지 마세요') 'Warn'
+            } else { Write-Act (J 'ファイル単位のコピーで、全部のファイルを移せました' '파일 단위 복사로 모든 파일을 옮겼습니다') 'OK' }
+        }
+        Add-ActionRecord 'clone' ("{0} → ディスク{1} {2}（{3}GB）・移した量 約{4}GB{5}" -f $T.Letter, $dst.Num, $dst.Name, $dst.GB, $usedGB, $skipNote)
         return 0
     } catch {
         Write-Act ((J 'クローンに失敗しました（' '복제 실패（') + $stage + '）：' + $_.Exception.Message) 'Error'
@@ -4268,6 +4299,46 @@ function Invoke-DiskClone($T) {
         Add-ActionRecord 'clone' ("失敗（$stage）")
         return 1
     }
+}
+
+# 一時置き場を消す。新しいディスクの中に作った区画なら、消して Windows の区画を広げる
+function Remove-CloneTemp($L, [bool]$InTarget, [string]$TempDir) {
+    if ($TempDir) { try { [System.IO.Directory]::Delete($TempDir, $true) } catch {} }
+    if (-not $InTarget) { return }
+    try {
+        Remove-Partition -DriveLetter $L.Y -Confirm:$false -ErrorAction Stop
+        $wp = Get-Partition -DriveLetter $L.W -ErrorAction Stop
+        $mx = (Get-PartitionSupportedSize -DiskNumber $wp.DiskNumber -PartitionNumber $wp.PartitionNumber -ErrorAction Stop).SizeMax
+        if ($mx -gt $wp.Size) { Resize-Partition -DiskNumber $wp.DiskNumber -PartitionNumber $wp.PartitionNumber -Size $mx -ErrorAction Stop }
+        Write-Act (J ('Windows の区画を {0} GB に広げました' -f [Math]::Round($mx / 1GB, 1)) ('Windows 파티션을 {0} GB로 확장했습니다' -f [Math]::Round($mx / 1GB, 1))) 'OK'
+    } catch { Write-Act ((J '一時置き場の区画を消せませんでした（Windows の「ディスクの管理」で消して C を拡張してください）：' '임시 파티션을 지우지 못했습니다：') + $_.Exception.Message) 'Warn' }
+}
+
+# v2.6.0：読めないファイルを飛ばして、ファイル単位でコピーする（robocopy。権限・属性・リンクもそのまま）
+# 戻り値：@{ Count = 飛ばした数; Sys = そのうち Windows フォルダーの数; List = 一覧のファイル }
+function Copy-CloneFiles([string]$Src, [string]$W, [int]$Retry) {
+    Write-Act (J '2/5  読めないファイルを飛ばしながら、ファイル単位でコピーしています（いちばん時間がかかる）…' '2/5  읽을 수 없는 파일을 건너뛰며 파일 단위로 복사하는 중…') 'Info'
+    # リンク（ジャンクション・シンボリックリンク）はリンクのままコピーする（新しい robocopy の /SJ /SL）
+    $help = (& robocopy.exe /? 2>&1 | Out-String)
+    $link = if ($help -match '/SJ') { '/SJ /SL' } else { '/XJ /SL' }
+    $log = Join-Path $script:SessionDir 'clone_copy.log'
+    $code = Invoke-Tool 'robocopy.exe' ('"{0}\." "{1}\." /E /COPYALL /B /DCOPY:DAT {2} /R:{3} /W:1 /NP /NFL /NDL /XF pagefile.sys hiberfil.sys swapfile.sys /XD "{0}\System Volume Information" "{0}\PCRecScratch" /UNILOG:"{4}" /TEE' -f $Src, $W, $link, $Retry, $log)
+    if ($code -ge 16) { throw ('robocopy ' + $code) }
+    if (-not [System.IO.File]::Exists("$W\Windows\System32\config\SYSTEM")) { throw 'Windows がコピーできていない' }
+    # 飛ばしたファイルの一覧（robocopy のログの ERROR の行から）
+    $failed = New-Object System.Collections.ArrayList
+    try {
+        foreach ($l in [System.IO.File]::ReadLines($log)) {
+            if ($l -match 'ERROR \d+ \(0x[0-9A-Fa-f]+\)') {
+                $m = [regex]::Match($l, '[A-Za-z]:\\.*$')
+                if ($m.Success -and -not $failed.Contains($m.Value.Trim())) { [void]$failed.Add($m.Value.Trim()) }
+            }
+        }
+    } catch {}
+    $list = Join-Path $script:SessionDir 'clone_skipped.txt'
+    try { [System.IO.File]::WriteAllLines($list, [string[]]$failed, (New-Object System.Text.UTF8Encoding($true))) } catch {}
+    $sys = @($failed | Where-Object { $_ -match '^[A-Za-z]:\\Windows\\' }).Count
+    return @{ Count = $failed.Count; Sys = $sys; List = $list }
 }
 
 # 回復環境（Winre.wim）を新しいディスクの回復区画へ移して登録する。見つからなくても Windows は起動できる
