@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.33.2
+# v1.33.3
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -226,9 +226,12 @@ param(
 #   【v1.33.2】データ移行に「パスワード移行の補助」を追加。各ブラウザーのパスワード管理ページを開き、
 #     本人確認とエクスポートは技術者が行い、書き出した CSV（平文）を移行フォルダーにまとめる／新PCで取り込む。
 #     ツールは本人確認（Windows の確認画面）を通さない・回避しない。CSV は取り扱い注意で、削除ボタンも用意。
+#   【v1.33.3】データ移行のコピーを高速化（FastCopy のように）。Windows 標準 robocopy の多重コピー /MT:16 で
+#     ファイルを同時にコピーし、大きいファイル（動画・OneDrive・ドライブ全体・PST）はバッファなし I/O /J を使う。
+#     既定はオン。遅い/不安定な USB で問題が出たときのために、チェックで切れる。
 # =====================================================
 
-$script:AppVersion = "1.33.2"
+$script:AppVersion = "1.33.3"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -7123,9 +7126,16 @@ function Show-DataMigrationForm {
     $lblItems.Location = New-Object System.Drawing.Point(16, 116); $lblItems.Size = New-Object System.Drawing.Size(748, 20)
     $f.Controls.Add($lblItems)
     $clb = New-Object System.Windows.Forms.CheckedListBox
-    $clb.Location = New-Object System.Drawing.Point(16, 138); $clb.Size = New-Object System.Drawing.Size(748, 180)
+    $clb.Location = New-Object System.Drawing.Point(16, 138); $clb.Size = New-Object System.Drawing.Size(748, 150)
     $clb.CheckOnClick = $true; $clb.MultiColumn = $true; $clb.ColumnWidth = 372
     $f.Controls.Add($clb)
+
+    # v1.33.3：FastCopy のように速く（robocopy の多重コピー /MT と、大きいファイルのバッファなし I/O /J）
+    $chkFast = New-Object System.Windows.Forms.CheckBox
+    $chkFast.Location = New-Object System.Drawing.Point(16, 294); $chkFast.Size = New-Object System.Drawing.Size(748, 22)
+    $chkFast.Text = BL "コピーを高速化（複数同時コピー・大きいファイルはバッファなし。遅い/不安定なUSBで問題が出たら外す）" "복사 고속화（동시 복사・큰 파일은 버퍼 없음. 느리거나 불안정한 USB에서 문제가 나면 해제）"
+    $chkFast.Checked = $true
+    $f.Controls.Add($chkFast)
 
     $chkKey = New-Object System.Windows.Forms.CheckBox
     $chkKey.Location = New-Object System.Drawing.Point(16, 322); $chkKey.Size = New-Object System.Drawing.Size(748, 24)
@@ -7170,7 +7180,7 @@ function Show-DataMigrationForm {
     $f.Controls.AddRange(@($btnStart, $btnStop, $btnOpen, $btnPwd, $btnClose))
 
     $M = @{ Running = $false; Steps = @(); Index = -1; Proc = $null; Log = ''; LogPos = 0L; LogRest = ''; Done = 0L; Total = 0L; Files = 0; Errors = 0
-            StepDone = 0L; Results = New-Object System.Collections.ArrayList; Cancel = $false; Root = ''; Mode = 'export'; Manifest = $null; Started = $null; ProfilePath = '' }
+            StepDone = 0L; Results = New-Object System.Collections.ArrayList; Cancel = $false; Root = ''; Mode = 'export'; Manifest = $null; Started = $null; ProfilePath = ''; Fast = $true }
     $addLog = { param($t) $tbLog.AppendText((UiText ([string]$t)) + "`r`n") }
     $script:MigCandMsgShown = $false
     $script:MigExtra = @{}
@@ -7289,7 +7299,7 @@ function Show-DataMigrationForm {
         $kind = if ($M.Mode -eq 'export') { 'データ移行（書き出し）' } else { 'データ移行（戻す）' }
         Update-Status ("{0}：{1} 件OK / {2} 件問題あり（{3}）" -f $kind, $okN, $ngN, $M.Root) $(if ($ngN -eq 0 -and $How -eq 'done') { 'OK' } else { 'Warn' })
         $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true; $btnBrowse.Enabled = $true; $btnPwd.Enabled = $true
-        $rbExport.Enabled = $true; $rbImport.Enabled = $true; $clb.Enabled = $true; $cmbUser.Enabled = $true; $txtPath.Enabled = $true
+        $rbExport.Enabled = $true; $rbImport.Enabled = $true; $clb.Enabled = $true; $cmbUser.Enabled = $true; $txtPath.Enabled = $true; $chkFast.Enabled = $true
         $btnOpen.Enabled = [bool]$M.Root
     }
 
@@ -7333,7 +7343,11 @@ function Show-DataMigrationForm {
                     try { foreach ($hd in @(Get-ChildItem -LiteralPath $st.Src -Directory -Force -ErrorAction SilentlyContinue | Where-Object { (($_.Attributes -band [System.IO.FileAttributes]::Hidden) -ne 0) -or (($_.Attributes -band [System.IO.FileAttributes]::System) -ne 0) })) { [void]$xdDirs.Add($hd.FullName) } } catch {}
                 }
                 $xd = if ($xdDirs.Count) { '/XD ' + ((@($xdDirs) | ForEach-Object { '"' + $_.TrimEnd('\') + '"' }) -join ' ') } else { '' }
-                $a = '"{0}" "{1}" {2} /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ {3} /XX {4} {5} /NP /NDL /NJH /BYTES /XF desktop.ini Thumbs.db ~$* *.tmp /UNILOG+:"{6}"' -f $st.Src.TrimEnd('\'), $st.Dst.TrimEnd('\'), $files, $xa, $extra, $xd, $M.Log
+                # v1.33.3：高速化。/MT＝複数ファイルを同時にコピー、/J＝大きいファイルはバッファなしI/O（動画・OneDrive・ドライブ全体・PST）
+                $mt = if ($M.Fast) { '/MT:16' } else { '' }
+                $big = ($st.Key -in @('videos', 'music', 'onedrive', 'extra', 'other')) -or ($st.Label -match 'PST')
+                $jf = if ($M.Fast -and $big) { '/J' } else { '' }
+                $a = '"{0}" "{1}" {2} /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ {3} /XX {4} {5} {6} {7} /NP /NDL /NJH /BYTES /XF desktop.ini Thumbs.db ~$* *.tmp /UNILOG+:"{8}"' -f $st.Src.TrimEnd('\'), $st.Dst.TrimEnd('\'), $files, $xa, $extra, $xd, $mt, $jf, $M.Log
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = Join-Path $env:SystemRoot 'System32\robocopy.exe'
                 $psi.Arguments = $a
@@ -7385,7 +7399,7 @@ function Show-DataMigrationForm {
         $folders = Get-MigrationFolders $prof
         $steps = New-Object System.Collections.ArrayList
         $item = { param($k) $script:MigItems | Where-Object { $_.K -eq $k } | Select-Object -First 1 }
-        $M.Results.Clear(); $M.Index = -1; $M.Done = 0L; $M.Files = 0; $M.Cancel = $false; $M.LogPos = 0L; $M.LogRest = ''; $M.ProfilePath = $prof
+        $M.Results.Clear(); $M.Index = -1; $M.Done = 0L; $M.Files = 0; $M.Cancel = $false; $M.LogPos = 0L; $M.LogRest = ''; $M.ProfilePath = $prof; $M.Fast = [bool]$chkFast.Checked
         $tbLog.Clear(); $M.Total = 0L
 
         if ($rbExport.Checked) {
@@ -7511,7 +7525,8 @@ function Show-DataMigrationForm {
         $M.Running = $true; $M.Started = Get-Date
         $pb.Value = 0
         $btnStop.Enabled = $true; $btnBrowse.Enabled = $false; $btnOpen.Enabled = $false; $btnPwd.Enabled = $false
-        $rbExport.Enabled = $false; $rbImport.Enabled = $false; $clb.Enabled = $false; $cmbUser.Enabled = $false; $txtPath.Enabled = $false
+        $rbExport.Enabled = $false; $rbImport.Enabled = $false; $clb.Enabled = $false; $cmbUser.Enabled = $false; $txtPath.Enabled = $false; $chkFast.Enabled = $false
+        if ($M.Fast) { & $addLog "高速コピー 有効（同時16・大きいファイルはバッファなし）" }
         & $addLog ("=== {0}：{1} ===" -f $(if ($M.Mode -eq 'export') { '書き出し' } else { '戻す' }), $M.Root)
         $tm.Start()
     })
