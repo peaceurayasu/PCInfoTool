@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.1.0'
+$script:RecVersion = '2.2.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -161,6 +161,8 @@ $script:Str = @{
         sec_mode        = '  セーフモード・回復環境'
         sec_loaner      = '  代替機（貸し出し）'
         lbl_auto        = 'おまかせ修復（まずこれ）'
+        lbl_scan        = 'PC の状態を調べる（何も変えない）'
+        lbl_memtest     = 'メモリを調べる（次の起動で診断）'
         lbl_boot        = '起動の仕組みを直す'
         lbl_diag        = '自動修復ループを止めて原因を見る'
         lbl_regfix      = 'レジストリの破損を直す'
@@ -179,7 +181,9 @@ $script:Str = @{
         lbl_winre       = '純正の回復環境で再起動'
         lbl_imgsave     = 'イメージを保存（貸出前）'
         lbl_imgrestore  = 'イメージから戻す（返却後）'
-        tip_auto        = '止まった更新の取り消し → 起動の仕組み → エラーチェック → システムファイルの修復 を順に。更新失敗で起動しないときは、まずこれ。'
+        tip_auto        = 'ディスク・起動の設定・レジストリ・ドライバー・ブルースクリーン・イベントログを詳しく調べて、原因に合う修復を選んで実行し、直ったか確かめる。'
+        tip_scan        = '詳しく調べて結果と診断レポートを出すだけ。PC には何も書き込まない。'
+        tip_memtest     = '次の 1 回だけ、Windows の代わりに Windows メモリ診断を起動する（10〜20 分）。'
         tip_boot        = 'bcdboot で起動情報を作り直す。EFI が無ければ作る、セーフブート解除、壊れた BCD の作り直しも。'
         tip_diag        = '「自動修復」がくり返し出て進まないのを止めて、最後のブルースクリーンの原因（停止コード）を表示する。'
         tip_regfix      = '「レジストリを読み込めません」等のとき、バックアップ（RegBack）から戻す。'
@@ -439,6 +443,8 @@ $script:Str = @{
         sec_mode        = '  안전 모드・복구 환경'
         sec_loaner      = '  대체기（대여）'
         lbl_auto        = '자동 복구（먼저 이것）'
+        lbl_scan        = 'PC 상태 조사（아무것도 바꾸지 않음）'
+        lbl_memtest     = '메모리 검사（다음 부팅 시 진단）'
         lbl_boot        = '부팅 구성 복구'
         lbl_diag        = '자동 복구 루프 중지 후 원인 보기'
         lbl_regfix      = '레지스트리 손상 복구'
@@ -457,7 +463,9 @@ $script:Str = @{
         lbl_winre       = '기본 복구 환경으로 재시작'
         lbl_imgsave     = '이미지 저장（대여 전）'
         lbl_imgrestore  = '이미지로 되돌리기（반납 후）'
-        tip_auto        = '중단된 업데이트 취소 → 부팅 구성 → 오류 검사 → 시스템 파일 복구 순서. 업데이트 실패로 부팅 안 되면 먼저 이것.'
+        tip_auto        = '디스크・부팅 설정・레지스트리・드라이버・블루스크린・이벤트 로그를 자세히 조사하고, 원인에 맞는 복구를 골라 실행한 뒤 확인.'
+        tip_scan        = '자세히 조사해서 결과와 진단 보고서만 출력. PC에는 아무것도 쓰지 않음.'
+        tip_memtest     = '다음 1회만 Windows 대신 Windows 메모리 진단 실행（10〜20분）.'
         tip_boot        = 'bcdboot로 부팅 정보 재작성. EFI 없으면 생성, 안전 부팅 해제, 손상된 BCD 재작성도.'
         tip_diag        = '「자동 복구」가 반복되어 진행 안 되는 것을 멈추고, 마지막 블루스크린 원인（정지 코드）을 표시.'
         tip_regfix      = '「레지스트리를 읽을 수 없습니다」등일 때 백업（RegBack）에서 되돌림.'
@@ -632,6 +640,7 @@ $script:ActNames = @{
     imgsave = 'イメージの保存'; imgrestore = 'イメージからの復元'; pwreset = 'ローカルパスワードの消去'
     bootloop = '自動修復ループの停止と原因調査'; regfix = 'レジストリの修復'; freespace = '空き容量の確保'
     smart = 'ディスクの健康状態'; driver = 'ドライバーの削除'; adminon = '管理者の有効化'
+    scan = 'PC の状態の調査'; memtest = 'メモリ診断の予約'
 }
 
 # -----------------------------------------------------
@@ -936,7 +945,8 @@ function Get-FreeLetter {
 }
 
 function Mount-SystemPartition($T) {
-    $fw = Get-FirmwareType
+    # v2.2.0：USB をどちらで起動したかではなく、ディスクの形式（GPT＝UEFI／MBR＝BIOS）で決める
+    $fw = Get-TargetFirmware $T
     $winPart = $null
     try { $winPart = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop } catch {}
     $disks = @()
@@ -1100,7 +1110,7 @@ function New-EspPartition($T) {
 function Invoke-RebuildBoot($T, [switch]$NoAsk) {
     $S = Mount-SystemPartition $T
     if (-not $S) {
-        $fw = Get-FirmwareType
+        $fw = Get-TargetFirmware $T
         if ($fw -eq 'UEFI') {
             Write-Act (L 'b_esp_missing') 'Warn'
             if ($NoAsk -or (Confirm-Yes (L 'b_esp_make'))) {
@@ -2287,51 +2297,21 @@ $script:BugCheckNames = @{
     0x7B = 'INACCESSIBLE_BOOT_DEVICE'; 0x7E = 'SYSTEM_THREAD_EXCEPTION_NOT_HANDLED'; 0x8E = 'KERNEL_MODE_EXCEPTION_NOT_HANDLED';
     0x9F = 'DRIVER_POWER_STATE_FAILURE'; 0xC2 = 'BAD_POOL_CALLER'; 0xC4 = 'DRIVER_VERIFIER_DETECTED_VIOLATION';
     0xC5 = 'DRIVER_CORRUPTED_EXPOOL'; 0xD1 = 'DRIVER_IRQL_NOT_LESS_OR_EQUAL'; 0xEF = 'CRITICAL_PROCESS_DIED';
-    0xF4 = 'CRITICAL_OBJECT_TERMINATION'; 0x50505050 = ''; 0x116 = 'VIDEO_TDR_ERROR'; 0x124 = 'WHEA_UNCORRECTABLE_ERROR';
-    0x133 = 'DPC_WATCHDOG_VIOLATION'; 0x139 = 'KERNEL_SECURITY_CHECK_FAILURE'
+    0xF4 = 'CRITICAL_OBJECT_TERMINATION'; 0x116 = 'VIDEO_TDR_ERROR'; 0x124 = 'WHEA_UNCORRECTABLE_ERROR';
+    0x133 = 'DPC_WATCHDOG_VIOLATION'; 0x139 = 'KERNEL_SECURITY_CHECK_FAILURE'; 0x1A = 'MEMORY_MANAGEMENT';
+    0x24 = 'NTFS_FILE_SYSTEM'; 0x6B = 'PROCESS1_INITIALIZATION_FAILED'; 0x77 = 'KERNEL_STACK_INPAGE_ERROR';
+    0x7A = 'KERNEL_DATA_INPAGE_ERROR'; 0xED = 'UNMOUNTABLE_BOOT_VOLUME'; 0x154 = 'UNEXPECTED_STORE_EXCEPTION';
+    0xC000021A = 'STATUS_SYSTEM_PROCESS_TERMINATED'
 }
 function Get-LastBugCheck($T) {
-    $md = Join-Path $T.Letter 'Windows\Minidump'
-    if (-not (Test-Path -LiteralPath $md)) { return $null }
-    $f = @(Get-ChildItem -LiteralPath $md -Filter '*.dmp' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
-    if ($f.Count -eq 0) { return $null }
-    $dmp = $f[0]
-    $info = @{ File = $dmp.Name; When = $dmp.LastWriteTime.ToString('yyyy/MM/dd HH:mm'); Code = $null; Name = ''; Params = @() }
-    try {
-        $fs = [System.IO.File]::OpenRead($dmp.FullName)
-        try {
-            $buf = New-Object byte[] 96
-            [void]$fs.Read($buf, 0, 96)
-            $sig = [System.Text.Encoding]::ASCII.GetString($buf, 0, 8)
-            if ($sig -eq 'PAGEDU64') {
-                $info.Code = [System.BitConverter]::ToUInt32($buf, 0x38)
-                $info.Params = @([System.BitConverter]::ToUInt64($buf, 0x40), [System.BitConverter]::ToUInt64($buf, 0x48), [System.BitConverter]::ToUInt64($buf, 0x50), [System.BitConverter]::ToUInt64($buf, 0x58))
-            } elseif ($sig -eq 'PAGEDUMP') {
-                $info.Code = [System.BitConverter]::ToUInt32($buf, 0x38)
-                $info.Params = @([System.BitConverter]::ToUInt32($buf, 0x3C), [System.BitConverter]::ToUInt32($buf, 0x40), [System.BitConverter]::ToUInt32($buf, 0x44), [System.BitConverter]::ToUInt32($buf, 0x48))
-            }
-        } finally { $fs.Close() }
-    } catch {}
-    if ($null -ne $info.Code) {
-        $n = $script:BugCheckNames[[int]$info.Code]
-        if ($n) { $info.Name = $n }
-    }
-    return $info
+    $r = @(Get-RecentBugChecks $T 1)
+    if ($r.Count) { return $r[0] }
+    return $null
 }
 
 function Invoke-StopRepairLoop($T) {
     # 1) 自動修復ループを止める（デスクトップまで起動させて、原因を見られるようにする）
-    $S = Mount-SystemPartition $T
-    if ($S) {
-        try {
-            $bcd = Get-BcdStorePath $S
-            [void](Invoke-Tool 'bcdedit.exe' ('/store "{0}" /set {{default}} recoveryenabled No' -f $bcd))
-            [void](Invoke-Tool 'bcdedit.exe' ('/store "{0}" /set {{default}} bootstatuspolicy IgnoreAllFailures' -f $bcd))
-            & bcdedit.exe /store $bcd /deletevalue '{default}' safeboot 2>$null | Out-Null
-            Write-Act (L 'd_loop_off') 'OK'
-            Add-ActionRecord 'bootloop' '自動修復ループを止めた'
-        } finally { Dismount-SystemPartition $S }
-    } else { Write-Act (L 's_sys_none') 'Warn' }
+    [void](Invoke-LoopOff $T)
 
     # 2) 最後のブルースクリーンの原因を調べる
     $bc = Get-LastBugCheck $T
@@ -2657,14 +2637,668 @@ function Start-Action([string]$Key, [scriptblock]$Body) {
     }
 }
 
+# =====================================================
+# 詳しい診断と、診断にもとづくおまかせ修復（v2.2.0）
+# =====================================================
+function J([string]$Ja, [string]$Ko) { if ($script:Lang -eq 'ko') { return $Ko } return $Ja }
+
+# 停止コードを、表のキー（16 進の数字。0x80000000 以上はマイナスの int）にそろえる
+function ConvertTo-BugKey($Code) { return [System.BitConverter]::ToInt32([System.BitConverter]::GetBytes([uint32]$Code), 0) }
+
+# 停止コードごとの原因の目安と、効きそうな修復
+$script:BugAdvice = @{
+    0x7B       = @{ Ja = 'Windows の入ったディスクを読めない。BIOS の SATA モード（AHCI／RAID・Intel RST）の変更、ストレージやフィルタードライバーの不具合、ディスク故障が多い'; Ko = 'Windows 디스크를 읽을 수 없음. BIOS SATA 모드（AHCI／RAID・Intel RST）변경, 스토리지・필터 드라이버 문제, 디스크 고장이 많음'; Fix = @('chkdsk', 'boot') }
+    0xED       = @{ Ja = '起動ボリュームを開けない（ファイルシステムの破損・ディスクの不良）'; Ko = '부팅 볼륨을 열 수 없음（파일 시스템 손상・디스크 불량）'; Fix = @('chkdsk') }
+    0x24       = @{ Ja = 'NTFS（ファイルシステム）の破損'; Ko = 'NTFS（파일 시스템）손상'; Fix = @('chkdsk') }
+    0x7A       = @{ Ja = 'ディスクから読み込めなかった（不良セクター・ケーブル・寿命。メモリのこともある）'; Ko = '디스크에서 읽지 못함（불량 섹터・케이블・수명. 메모리일 수도 있음）'; Fix = @('chkdsk', 'memtest') }
+    0x77       = @{ Ja = 'ディスクから読み込めなかった（不良セクター・ケーブル・寿命）'; Ko = '디스크에서 읽지 못함（불량 섹터・케이블・수명）'; Fix = @('chkdsk') }
+    0x154      = @{ Ja = 'ストレージ（SSD）の異常'; Ko = '스토리지（SSD）이상'; Fix = @('chkdsk') }
+    0xEF       = @{ Ja = '大事な Windows のプロセスが落ちた（システムファイル・更新・レジストリの破損）'; Ko = '중요한 Windows 프로세스 종료（시스템 파일・업데이트・레지스트리 손상）'; Fix = @('revert', 'sfc') }
+    0xF4       = @{ Ja = '大事な Windows のプロセスが落ちた（システムファイルの破損・ディスク）'; Ko = '중요한 Windows 프로세스 종료（시스템 파일 손상・디스크）'; Fix = @('sfc', 'chkdsk') }
+    0xC000021A = @{ Ja = 'Windows の中心のプロセスが落ちた（更新の失敗・システムファイルの破損）'; Ko = 'Windows 핵심 프로세스 종료（업데이트 실패・시스템 파일 손상）'; Fix = @('revert', 'removepkg', 'sfc') }
+    0x6B       = @{ Ja = 'Windows の起動の初期化に失敗（システムファイル・更新の破損）'; Ko = 'Windows 부팅 초기화 실패（시스템 파일・업데이트 손상）'; Fix = @('revert', 'sfc') }
+    0x1A       = @{ Ja = 'メモリ管理のエラー（メモリの故障かドライバー）'; Ko = '메모리 관리 오류（메모리 고장 또는 드라이버）'; Fix = @('memtest', 'driver') }
+    0x4E       = @{ Ja = 'メモリの異常（メモリの故障かドライバー）'; Ko = '메모리 이상（메모리 고장 또는 드라이버）'; Fix = @('memtest', 'driver') }
+    0x50       = @{ Ja = 'メモリやドライバーの不具合'; Ko = '메모리・드라이버 문제'; Fix = @('memtest', 'driver') }
+    0x124      = @{ Ja = 'ハードウェアのエラー（CPU・メモリ・電源・熱）'; Ko = '하드웨어 오류（CPU・메모리・전원・발열）'; Fix = @('memtest') }
+    0x9F       = @{ Ja = 'ドライバーの電源管理の不具合'; Ko = '드라이버 전원 관리 문제'; Fix = @('driver') }
+    0xD1       = @{ Ja = 'ドライバーの不具合'; Ko = '드라이버 문제'; Fix = @('driver') }
+    0x0A       = @{ Ja = 'ドライバーの不具合（メモリのこともある）'; Ko = '드라이버 문제（메모리일 수도 있음）'; Fix = @('driver', 'memtest') }
+    0x1E       = @{ Ja = 'ドライバーの不具合'; Ko = '드라이버 문제'; Fix = @('driver') }
+    0x3B       = @{ Ja = 'ドライバーやシステムファイルの不具合'; Ko = '드라이버・시스템 파일 문제'; Fix = @('driver', 'sfc') }
+    0x7E       = @{ Ja = 'ドライバーの不具合'; Ko = '드라이버 문제'; Fix = @('driver') }
+    0x8E       = @{ Ja = 'ドライバーの不具合（メモリのこともある）'; Ko = '드라이버 문제（메모리일 수도 있음）'; Fix = @('driver', 'memtest') }
+    0x133      = @{ Ja = 'ドライバー（ストレージ・グラフィックが多い）の応答なし'; Ko = '드라이버（스토리지・그래픽이 많음）응답 없음'; Fix = @('driver') }
+    0x139      = @{ Ja = 'ドライバーやシステムファイルの不具合'; Ko = '드라이버・시스템 파일 문제'; Fix = @('driver', 'sfc') }
+    0x116      = @{ Ja = 'グラフィックドライバーの不具合'; Ko = '그래픽 드라이버 문제'; Fix = @('driver') }
+}
+
+# 修復の順番と名前
+$script:FixOrder = @('hiber', 'filters', 'stordrv', 'regfix', 'revert', 'freespace', 'chkdsk', 'boot', 'loopoff', 'sfc', 'removepkg', 'driver', 'memtest')
+$script:FixNames = @{
+    hiber     = @('休止状態（高速スタートアップ）を解除する', '최대 절전（빠른 시작）해제')
+    filters   = @('ディスクのフィルターから、無いドライバーの登録を外す', '디스크 필터에서 없는 드라이버 등록 제거')
+    stordrv   = @('ストレージドライバー（AHCI・NVMe）を起動時に読み込むようにする', '스토리지 드라이버（AHCI・NVMe）를 부팅 시 로드하도록 설정')
+    regfix    = @('レジストリをバックアップ（RegBack）から戻す', '레지스트리를 백업（RegBack）에서 되돌리기')
+    revert    = @('止まった更新を取り消す', '중단된 업데이트 취소')
+    freespace = @('空き容量を作る（消すものを選ぶ）', '빈 공간 확보（지울 항목 선택）')
+    chkdsk    = @('ディスクのエラーチェック（chkdsk /f）', '디스크 오류 검사（chkdsk /f）')
+    boot      = @('起動の仕組みを作り直す', '부팅 구성 다시 만들기')
+    loopoff   = @('自動修復ループを止める（ブルースクリーンの内容を見えるように）', '자동 복구 루프 중지（블루스크린 내용이 보이도록）')
+    sfc       = @('システムファイルを直す（30〜60 分）', '시스템 파일 복구（30〜60분）')
+    removepkg = @('最近の更新プログラムを外す（選んで外す）', '최근 업데이트 제거（골라서 제거）')
+    driver    = @('最近のドライバーを外す（選んで外す）', '최근 드라이버 제거（골라서 제거）')
+    memtest   = @('次の起動でメモリ診断をする', '다음 부팅 시 메모리 진단')
+}
+function Get-FixName([string]$K) { $n = $script:FixNames[$K]; if ($script:Lang -eq 'ko') { return $n[1] } return $n[0] }
+
+# ディスクのパーティション形式から、Windows が起動する方式を決める（USB をどちらで起動したかではなく）
+function Get-TargetFirmware($T) {
+    try {
+        $wp = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop
+        $st = "$((Get-Disk -Number $wp.DiskNumber -ErrorAction Stop).PartitionStyle)"
+        if ($st -eq 'GPT') { return 'UEFI' }
+        if ($st -eq 'MBR') {
+            if (@(Get-Partition -DiskNumber $wp.DiskNumber -ErrorAction SilentlyContinue | Where-Object { $_.MbrType -eq 239 }).Count) { return 'UEFI' }
+            return 'BIOS'
+        }
+    } catch {}
+    return (Get-FirmwareType)
+}
+
+function New-Dx { return @{ Findings = New-Object System.Collections.ArrayList; Rec = @{}; Human = New-Object System.Collections.ArrayList; DiskBad = $false; FilterFix = @(); StorFix = @(); RegUsable = $false; Err = 0; Warn = 0 } }
+function Add-Dx($Dx, [string]$Level, [string]$Text, [string]$Fix = '', [string]$Reason = '') {
+    [void]$Dx.Findings.Add(('[{0}] {1}' -f $Level, $Text))
+    if ($Level -eq 'Error') { $Dx.Err++ } elseif ($Level -eq 'Warn') { $Dx.Warn++ }
+    Write-Act $Text $Level
+    if ($Fix) { Add-DxRec $Dx $Fix $(if ($Reason) { $Reason } else { $Text }) }
+}
+function Add-DxRec($Dx, [string]$Fix, [string]$Reason) {
+    if (-not $Dx.Rec.ContainsKey($Fix)) { $Dx.Rec[$Fix] = New-Object System.Collections.ArrayList }
+    if ($Reason -and -not $Dx.Rec[$Fix].Contains($Reason)) { [void]$Dx.Rec[$Fix].Add($Reason) }
+}
+function Add-DxHuman($Dx, [string]$Text) { if (-not $Dx.Human.Contains($Text)) { [void]$Dx.Human.Add($Text) } }
+
+function Read-MiniDump($File) {
+    $info = @{ File = $File.Name; When = $File.LastWriteTime.ToString('yyyy/MM/dd HH:mm'); Code = $null; Name = ''; Params = @() }
+    try {
+        $fs = [System.IO.File]::Open($File.FullName, 'Open', 'Read', 'ReadWrite')
+        try {
+            $buf = New-Object byte[] 96
+            [void]$fs.Read($buf, 0, 96)
+            $sig = [System.Text.Encoding]::ASCII.GetString($buf, 0, 8)
+            if ($sig -eq 'PAGEDU64') {
+                $info.Code = [System.BitConverter]::ToUInt32($buf, 0x38)
+                $info.Params = @([System.BitConverter]::ToUInt64($buf, 0x40), [System.BitConverter]::ToUInt64($buf, 0x48), [System.BitConverter]::ToUInt64($buf, 0x50), [System.BitConverter]::ToUInt64($buf, 0x58))
+            } elseif ($sig -eq 'PAGEDUMP') {
+                $info.Code = [System.BitConverter]::ToUInt32($buf, 0x38)
+                $info.Params = @([System.BitConverter]::ToUInt32($buf, 0x3C), [System.BitConverter]::ToUInt32($buf, 0x40), [System.BitConverter]::ToUInt32($buf, 0x44), [System.BitConverter]::ToUInt32($buf, 0x48))
+            }
+        } finally { $fs.Close() }
+    } catch {}
+    if ($null -ne $info.Code) {
+        $n = $script:BugCheckNames[(ConvertTo-BugKey $info.Code)]
+        if ($n) { $info.Name = $n }
+    }
+    return $info
+}
+function Get-RecentBugChecks($T, [int]$Count = 3) {
+    $md = Join-Path $T.Letter 'Windows\Minidump'
+    return @(Get-ChildItem -LiteralPath $md -Filter '*.dmp' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First $Count | ForEach-Object { Read-MiniDump $_ })
+}
+
+# 休止状態（高速スタートアップを含む）のまま止まっているか（hiberfil.sys の先頭が hibr／HIBR）
+function Test-Hibernated($T) {
+    $h = Join-Path $T.Letter 'hiberfil.sys'
+    if (-not (Test-Path -LiteralPath $h)) { return $false }
+    try {
+        $fs = [System.IO.File]::Open($h, 'Open', 'Read', 'ReadWrite')
+        try { $b = New-Object byte[] 4; [void]$fs.Read($b, 0, 4) } finally { $fs.Close() }
+        $s = [System.Text.Encoding]::ASCII.GetString($b)
+        return ($s -ceq 'hibr' -or $s -ceq 'HIBR')
+    } catch { return $false }
+}
+
+function Get-OfflineImageFile([string]$WinDrive, [string]$ImagePath, [string]$Name) {
+    $p = [string]$ImagePath
+    if (-not $p) { $p = "System32\drivers\$Name.sys" }
+    $p = $p -replace '^\\\?\?\\', '' -replace '^\\SystemRoot\\', '' -replace '^%SystemRoot%\\', '' -replace '^%windir%\\', ''
+    if ($p -match '^[A-Za-z]:\\') { return (Join-Path $WinDrive $p.Substring(3)) }
+    if ($p -match '^(?i)system32\\') { return (Join-Path $WinDrive ('Windows\' + $p)) }
+    if ($p -match '^(?i)windows\\') { return (Join-Path $WinDrive $p) }
+    return (Join-Path $WinDrive ('Windows\' + $p))
+}
+
+# ----- 起動の設定を確かめる（診断と、修復のあとの確認で使う） -----
+function Test-BootConfig($T, $Dx) {
+    $ok = $true
+    $fw = Get-TargetFirmware $T
+    $pe = Get-FirmwareType
+    Add-Dx $Dx 'Info' (J ('起動の方式：このディスクは {0}（USB は {1} で起動）' -f $fw, $pe) ('부팅 방식：이 디스크는 {0}（USB는 {1}로 부팅）' -f $fw, $pe))
+    if ($fw -ne $pe) {
+        $m = J ('ディスクは {0} で起動する形なのに、この PC は今 {1} で起動しています。BIOS 設定の起動モード（CSM／レガシー）が変わったせいで起動しないことがよくあります。BIOS 設定で {0} 起動にしてください。' -f $fw, $pe) ('디스크는 {0} 부팅 형식인데, 이 PC는 지금 {1}로 부팅하고 있습니다. BIOS의 부팅 모드（CSM／레거시）가 바뀌어 부팅되지 않는 경우가 많습니다. BIOS 설정에서 {0} 부팅으로 바꾸세요.' -f $fw, $pe)
+        Add-Dx $Dx 'Warn' $m
+        Add-DxHuman $Dx $m
+    }
+    $S = Mount-SystemPartition $T
+    if (-not $S) {
+        Add-Dx $Dx 'Error' (J '起動用のパーティション（EFI／システム予約）が見つかりません' '부팅용 파티션（EFI／시스템 예약）을 찾을 수 없습니다') 'boot'
+        return $false
+    }
+    try {
+        if ($S.Firmware -eq 'UEFI') {
+            try {
+                $v = Get-Volume -Partition $S.Partition -ErrorAction Stop
+                if ("$($v.FileSystem)" -ne 'FAT32') { $ok = $false; Add-Dx $Dx 'Error' (J ('EFI パーティションが FAT32 ではありません（{0}）' -f $v.FileSystem) ('EFI 파티션이 FAT32가 아닙니다（{0}）' -f $v.FileSystem)) 'boot' }
+                $freeMB = [Math]::Round($v.SizeRemaining / 1MB)
+                if ($freeMB -lt 10) { Add-Dx $Dx 'Warn' (J ('EFI パーティションの空きが {0}MB しかありません。起動の作り直しが失敗することがあります' -f $freeMB) ('EFI 파티션 여유 공간이 {0}MB뿐입니다. 부팅 구성 재작성이 실패할 수 있습니다' -f $freeMB)) }
+            } catch {}
+            if (-not (Test-Path -LiteralPath (Join-Path $S.Letter 'EFI\Microsoft\Boot\bootmgfw.efi'))) { $ok = $false; Add-Dx $Dx 'Error' (J 'Windows のブートマネージャー（bootmgfw.efi）がありません' 'Windows 부팅 관리자（bootmgfw.efi）가 없습니다') 'boot' }
+            if (-not (Test-Path -LiteralPath (Join-Path $S.Letter 'EFI\Boot\bootx64.efi'))) { Add-Dx $Dx 'Warn' (J '予備の起動ファイル（EFI\Boot\bootx64.efi）がありません。機種によってはこれが無いと起動しません' '예비 부팅 파일（EFI\Boot\bootx64.efi）이 없습니다. 기종에 따라 이 파일이 없으면 부팅되지 않습니다') 'boot' }
+        } else {
+            if (-not (Test-Path -LiteralPath (Join-Path $S.Letter 'bootmgr'))) { $ok = $false; Add-Dx $Dx 'Error' (J 'ブートマネージャー（bootmgr）がありません' '부팅 관리자（bootmgr）가 없습니다') 'boot' }
+            if (-not $S.Partition.IsActive) { $ok = $false; Add-Dx $Dx 'Error' (J '起動用のパーティションがアクティブになっていません' '부팅용 파티션이 활성 상태가 아닙니다') 'boot' }
+        }
+        $bcd = Get-BcdStorePath $S
+        if (-not (Test-Path -LiteralPath $bcd)) {
+            $ok = $false; Add-Dx $Dx 'Error' (J '起動の設定（BCD）がありません' '부팅 설정（BCD）이 없습니다') 'boot'
+        } else {
+            $out = @(& bcdedit.exe /store $bcd /enum '{default}' 2>&1)
+            if ($LASTEXITCODE -ne 0) {
+                $ok = $false; Add-Dx $Dx 'Error' (J '起動の設定（BCD）が壊れていて読めません' '부팅 설정（BCD）이 손상되어 읽을 수 없습니다') 'boot'
+            } else {
+                $txt = ($out | ForEach-Object { [string]$_ }) -join "`n"
+                $want = 'partition=' + $T.Letter
+                foreach ($el in @('device', 'osdevice')) {
+                    if ($txt -match ('(?m)^' + $el + '\s+(\S.*)$')) {
+                        $val = $Matches[1].Trim()
+                        if ($val -notlike "$want*") { $ok = $false; Add-Dx $Dx 'Error' (J ('起動の設定の {0} が、この Windows（{1}）ではなく「{2}」を指しています' -f $el, $T.Letter, $val) ('부팅 설정의 {0}이 이 Windows（{1}）가 아니라「{2}」를 가리킵니다' -f $el, $T.Letter, $val)) 'boot' }
+                    } else { $ok = $false; Add-Dx $Dx 'Error' (J ('起動の設定に {0} がありません' -f $el) ('부팅 설정에 {0}이 없습니다' -f $el)) 'boot' }
+                }
+                $wl = if ($S.Firmware -eq 'UEFI') { 'winload.efi' } else { 'winload.exe' }
+                if ($txt -match '(?m)^path\s+(\S.*)$') {
+                    $pth = $Matches[1].Trim()
+                    if ($pth -notmatch [regex]::Escape($wl) -or -not (Test-Path -LiteralPath (Join-Path $T.Letter $pth.TrimStart('\')))) { $ok = $false; Add-Dx $Dx 'Error' (J ('起動の設定の読み込み先（{0}）が、この PC の方式（{1}）に合わないか、ファイルがありません' -f $pth, $wl) ('부팅 설정의 로더（{0}）가 이 PC 방식（{1}）과 맞지 않거나 파일이 없습니다' -f $pth, $wl)) 'boot' }
+                }
+                if ($txt -match '(?m)^safeboot\s') { $ok = $false; Add-Dx $Dx 'Warn' (J 'セーフモードで起動する設定のまま（これで毎回セーフモードになることがある）' '안전 모드 부팅 설정이 남아 있음（매번 안전 모드로 부팅될 수 있음）') 'boot' }
+                if ($txt -match '(?m)^recoveryenabled\s+No') { Add-Dx $Dx 'Info' (J '自動修復は止めてある（recoveryenabled No）' '자동 복구가 꺼져 있음（recoveryenabled No）') }
+            }
+        }
+        if ($ok) { Add-Dx $Dx 'OK' (J '起動の設定：問題なし' '부팅 설정：문제 없음') }
+    } finally { Dismount-SystemPartition $S }
+    return $ok
+}
+
+function Invoke-Diagnose($T) {
+    $dx = New-Dx
+    $cfg = Join-Path $T.Letter 'Windows\System32\config'
+    $lastRun = $null
+    try { $lastRun = (Get-Item -LiteralPath (Join-Path $cfg 'SYSTEM') -Force -ErrorAction Stop).LastWriteTime } catch {}
+
+    # ---- PC ----
+    Write-Act (J '■ PC' '■ PC') 'Info'
+    try {
+        $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+        $bios = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue
+        Add-Dx $dx 'Info' ('{0} {1}  ／ RAM {2}GB ／ BIOS {3}（{4}）' -f $cs.Manufacturer, $cs.Model, [Math]::Round($cs.TotalPhysicalMemory / 1GB), $bios.SMBIOSBIOSVersion, $(if ($bios.ReleaseDate) { ([datetime]$bios.ReleaseDate).ToString('yyyy/MM/dd') } else { '-' }))
+    } catch {}
+    Add-Dx $dx 'Info' ('Windows：{0} {1}' -f $T.Product, $T.Build)
+    if ($lastRun) { Add-Dx $dx 'Info' (J ('最後に Windows が動いた日時（目安）：{0}' -f $lastRun.ToString('yyyy/MM/dd HH:mm')) ('마지막으로 Windows가 동작한 시각（참고）：{0}' -f $lastRun.ToString('yyyy/MM/dd HH:mm'))) }
+
+    # ---- ディスク ----
+    Write-Act (J '■ ディスク' '■ 디스크') 'Info'
+    $disk = $null
+    try { $wp = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop; $disk = Get-Disk -Number $wp.DiskNumber -ErrorAction Stop } catch {}
+    if ($disk) {
+        Add-Dx $dx 'Info' ('{0}（{1}GB・{2}・{3}）' -f $disk.FriendlyName, [Math]::Round($disk.Size / 1GB), $disk.BusType, $disk.PartitionStyle)
+        $pds = @(); try { $pds = @(Get-PhysicalDisk -ErrorAction Stop) } catch {}
+        $pd = $pds | Where-Object { "$($_.DeviceId)" -eq "$($disk.Number)" } | Select-Object -First 1
+        if ($pd) {
+            if ("$($pd.HealthStatus)" -notmatch 'Healthy') { $dx.DiskBad = $true; Add-Dx $dx 'Error' (J ('ディスクの状態が「{0}」です（故障の疑い）' -f $pd.HealthStatus) ('디스크 상태가「{0}」입니다（고장 의심）' -f $pd.HealthStatus)) }
+            try {
+                $rc = $pd | Get-StorageReliabilityCounter -ErrorAction Stop
+                if ($null -ne $rc.ReadErrorsUncorrected -and [int64]$rc.ReadErrorsUncorrected -gt 0) { $dx.DiskBad = $true; Add-Dx $dx 'Error' (J ('直せない読み込みエラーが {0} 回記録されています（故障の疑い）' -f $rc.ReadErrorsUncorrected) ('수정 불가 읽기 오류가 {0}회 기록되어 있습니다（고장 의심）' -f $rc.ReadErrorsUncorrected)) }
+                if ($null -ne $rc.Wear) {
+                    if ([int]$rc.Wear -ge 90) { $dx.DiskBad = $true; Add-Dx $dx 'Error' (J ('SSD の寿命をほぼ使い切っています（消耗 {0}%）' -f $rc.Wear) ('SSD 수명을 거의 다 썼습니다（소모 {0}%）' -f $rc.Wear)) }
+                    elseif ([int]$rc.Wear -ge 70) { Add-Dx $dx 'Warn' (J ('SSD の消耗が進んでいます（{0}%）' -f $rc.Wear) ('SSD 소모가 진행되었습니다（{0}%）' -f $rc.Wear)) }
+                }
+                if ($null -ne $rc.Temperature -and [int]$rc.Temperature -ge 70) { Add-Dx $dx 'Warn' (J ('ディスクの温度が高い（{0}℃）' -f $rc.Temperature) ('디스크 온도가 높음（{0}℃）' -f $rc.Temperature)) }
+            } catch {}
+        }
+        try {
+            $bad = @(Get-CimInstance -Namespace 'root\wmi' -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction Stop | Where-Object { $_.PredictFailure })
+            if ($bad.Count) {
+                if ($pds.Count -le 1) { $dx.DiskBad = $true; Add-Dx $dx 'Error' (J 'SMART がディスクの故障を予告しています' 'SMART가 디스크 고장을 예고하고 있습니다') }
+                else { Add-Dx $dx 'Warn' (J 'SMART が故障を予告しているディスクがあります（どのディスクかは「ディスクの健康状態を見る」で確認）' 'SMART가 고장을 예고하는 디스크가 있습니다（「디스크 건강 상태 보기」로 확인）') }
+            }
+        } catch {}
+        if (-not $dx.DiskBad) { Add-Dx $dx 'OK' (J 'ディスクの健康状態：大きな問題なし' '디스크 건강 상태：큰 문제 없음') }
+    }
+    if ($dx.DiskBad) { Add-DxHuman $dx (J 'ディスクが壊れかけています。修復より先に「データを退避する」をして、ディスクの交換を考えてください。' '디스크가 고장 나고 있습니다. 복구보다 먼저「데이터 백업」을 하고 디스크 교체를 검토하세요.') }
+    $dirty = (& fsutil.exe dirty query $T.Letter 2>&1 | Out-String)
+    if ($dirty -match 'NOT Dirty|ダーティではありません|더티 상태가 아닙니다') { }
+    elseif ($dirty -match 'Dirty|ダーティ|더티') { Add-Dx $dx 'Warn' (J 'ファイルシステムに「チェックが必要」の印（ダーティ）が付いています' '파일 시스템에「검사 필요」표시（더티）가 있습니다') 'chkdsk' }
+    try {
+        $di = New-Object System.IO.DriveInfo($T.Letter)
+        $freeGB = [Math]::Round($di.AvailableFreeSpace / 1GB, 1)
+        if ($freeGB -lt 2) { Add-Dx $dx 'Error' (J ('{0} の空きが {1}GB しかありません（更新や起動に失敗する）' -f $T.Letter, $freeGB) ('{0}의 여유 공간이 {1}GB뿐입니다（업데이트・부팅 실패）' -f $T.Letter, $freeGB)) 'freespace' }
+        elseif ($freeGB -lt 10) { Add-Dx $dx 'Warn' (J ('{0} の空きが少ない（{1}GB）' -f $T.Letter, $freeGB) ('{0}의 여유 공간이 적음（{1}GB）' -f $T.Letter, $freeGB)) 'freespace' }
+        else { Add-Dx $dx 'OK' (J ('{0} の空き：{1}GB' -f $T.Letter, $freeGB) ('{0} 여유 공간：{1}GB' -f $T.Letter, $freeGB)) }
+    } catch {}
+
+    # ---- 起動の設定 ----
+    Write-Act (J '■ 起動の設定' '■ 부팅 설정') 'Info'
+    [void](Test-BootConfig $T $dx)
+
+    # ---- Windows の状態 ----
+    Write-Act (J '■ Windows の状態' '■ Windows 상태') 'Info'
+    if (Test-Hibernated $T) { Add-Dx $dx 'Warn' (J '休止状態（高速スタートアップ）のまま止まっています。このまま直しても、次の起動で休止状態から戻ると直した内容が消えることがあります' '최대 절전（빠른 시작）상태로 멈춰 있습니다. 이대로 복구해도 다음 부팅 때 최대 절전에서 복귀하면 복구 내용이 사라질 수 있습니다') 'hiber' }
+    if (Test-Path -LiteralPath (Join-Path $T.Letter 'Windows\WinSxS\pending.xml')) { Add-Dx $dx 'Warn' (J '途中で止まった更新があります（pending.xml）' '중단된 업데이트가 있습니다（pending.xml）') 'revert' }
+    $wl = if ((Get-TargetFirmware $T) -eq 'UEFI') { 'winload.efi' } else { 'winload.exe' }
+    $missing = @()
+    foreach ($f in @("System32\$wl", 'System32\ntoskrnl.exe', 'System32\hal.dll', 'System32\ci.dll', 'System32\smss.exe', 'System32\csrss.exe', 'System32\wininit.exe', 'System32\winlogon.exe', 'System32\services.exe', 'System32\lsass.exe', 'System32\drivers\ntfs.sys', 'System32\drivers\disk.sys', 'System32\drivers\classpnp.sys', 'System32\drivers\volmgr.sys', 'System32\drivers\partmgr.sys')) {
+        $p = Join-Path $T.Letter ('Windows\' + $f)
+        try { if (-not (Test-Path -LiteralPath $p) -or (Get-Item -LiteralPath $p -Force).Length -eq 0) { $missing += $f } } catch { $missing += $f }
+    }
+    if ($missing.Count) { Add-Dx $dx 'Error' (J ('起動に必要なファイルが無い／壊れている：{0}' -f ($missing -join '、')) ('부팅에 필요한 파일이 없음／손상：{0}' -f ($missing -join ', '))) 'sfc' }
+    else { Add-Dx $dx 'OK' (J '起動に必要な主なファイル：そろっている' '부팅에 필요한 주요 파일：모두 있음') }
+
+    # レジストリ（読み込めるか）
+    $back = Join-Path $cfg 'RegBack'
+    $dx.RegUsable = ((Test-Path -LiteralPath (Join-Path $back 'SYSTEM')) -and ((Get-Item -LiteralPath (Join-Path $back 'SYSTEM') -Force -ErrorAction SilentlyContinue).Length -gt 0))
+    $badHive = @()
+    foreach ($h in @('SYSTEM', 'SOFTWARE', 'SAM', 'SECURITY', 'DEFAULT')) {
+        $hp = Join-Path $cfg $h
+        if (-not (Test-Path -LiteralPath $hp) -or (Get-Item -LiteralPath $hp -Force).Length -eq 0) { $badHive += $h; continue }
+        & reg.exe load 'HKLM\PCR_DX' $hp 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $badHive += $h } else { & reg.exe unload 'HKLM\PCR_DX' 2>$null | Out-Null }
+    }
+    if ($badHive.Count) {
+        if ($dx.RegUsable) { Add-Dx $dx 'Error' (J ('レジストリが読めません：{0}' -f ($badHive -join '、')) ('레지스트리를 읽을 수 없습니다：{0}' -f ($badHive -join ', '))) 'regfix' }
+        else {
+            Add-Dx $dx 'Error' (J ('レジストリが読めません：{0}（バックアップ RegBack が空なので自動では戻せません）' -f ($badHive -join '、')) ('레지스트리를 읽을 수 없습니다：{0}（백업 RegBack이 비어 있어 자동으로 되돌릴 수 없습니다）' -f ($badHive -join ', ')))
+            Add-DxHuman $dx (J 'レジストリが壊れていてバックアップもありません。Windows RE の「システムの復元」か、データを退避してから初期化・再インストールを考えてください。' '레지스트리가 손상되었고 백업도 없습니다. Windows RE의「시스템 복원」또는 데이터 백업 후 초기화・재설치를 검토하세요.')
+        }
+    } else { Add-Dx $dx 'OK' (J 'レジストリ：読み込める' '레지스트리：읽기 가능') }
+
+    # SYSTEM の中身：ストレージドライバー・ディスクのフィルター・高速スタートアップ
+    if ($badHive -notcontains 'SYSTEM') {
+        & reg.exe load 'HKLM\PCR_DXS' (Join-Path $cfg 'SYSTEM') 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            try {
+                $cur = 1; try { $cur = [int](Get-ItemProperty -LiteralPath 'HKLM:\PCR_DXS\Select' -ErrorAction Stop).Current } catch {}
+                $csk = 'HKLM:\PCR_DXS\ControlSet{0:D3}' -f $cur
+                $svc = Join-Path $csk 'Services'
+                # ストレージドライバー：WinPE から見えている接続の種類に合うドライバーが、起動時に読み込まれる設定か
+                $need = switch ("$($disk.BusType)") { 'SATA' { 'storahci' } 'NVMe' { 'stornvme' } default { '' } }
+                if ($need) {
+                    $st = $null; try { $st = [int](Get-ItemProperty -LiteralPath (Join-Path $svc $need) -ErrorAction Stop).Start } catch {}
+                    $ov = Test-Path -LiteralPath (Join-Path $svc "$need\StartOverride")
+                    if ($null -ne $st -and ($st -ne 0 -or $ov)) {
+                        $dx.StorFix = @($need)
+                        Add-Dx $dx 'Error' (J ('ディスクは {0} でつながっているのに、Windows はそのドライバー（{1}）を起動時に読み込まない設定です。BIOS の SATA モード（RAID／Intel RST ⇔ AHCI）が変わったときの「INACCESSIBLE_BOOT_DEVICE」の原因です' -f $disk.BusType, $need) ('디스크는 {0}로 연결되어 있는데 Windows가 해당 드라이버（{1}）를 부팅 시 로드하지 않는 설정입니다. BIOS SATA 모드（RAID／Intel RST ⇔ AHCI）변경 시「INACCESSIBLE_BOOT_DEVICE」의 원인입니다' -f $disk.BusType, $need)) 'stordrv'
+                        Add-DxHuman $dx (J 'BIOS の SATA モードが変わっていないかも確認してください（元が RAID／Intel RST なら、BIOS を元に戻すだけで起動することもあります）。' 'BIOS SATA 모드가 바뀌지 않았는지도 확인하세요（원래 RAID／Intel RST라면 BIOS를 되돌리기만 해도 부팅될 수 있습니다）.')
+                    } elseif ($null -ne $st) { Add-Dx $dx 'OK' (J ('ストレージドライバー（{0}）：起動時に読み込む設定' -f $need) ('스토리지 드라이버（{0}）：부팅 시 로드 설정' -f $need)) }
+                }
+                # ディスク・ボリュームのフィルター：無いドライバーが登録されていると起動できない（INACCESSIBLE_BOOT_DEVICE）
+                $classes = @{
+                    '{4d36e967-e325-11ce-bfc1-08002be10318}' = J 'ディスク' '디스크'
+                    '{71a27cdd-812a-11d0-bec7-08002be2092f}' = J 'ボリューム' '볼륨'
+                    '{4d36e96a-e325-11ce-bfc1-08002be10318}' = J 'ディスクコントローラー' '디스크 컨트롤러'
+                    '{4d36e97b-e325-11ce-bfc1-08002be10318}' = J 'ストレージコントローラー' '스토리지 컨트롤러'
+                    '{533c5b84-ec70-11d2-9505-00c04f79deaf}' = J 'ボリュームのスナップショット' '볼륨 스냅샷'
+                }
+                $ff = @()
+                foreach ($g in $classes.Keys) {
+                    $ck = Join-Path $csk "Control\Class\$g"
+                    $props = Get-ItemProperty -LiteralPath $ck -ErrorAction SilentlyContinue
+                    if (-not $props) { continue }
+                    foreach ($vn in @('UpperFilters', 'LowerFilters')) {
+                        foreach ($fn in @($props.$vn)) {
+                            if (-not $fn) { continue }
+                            $sk = Join-Path $svc $fn
+                            $okf = $false
+                            if (Test-Path -LiteralPath $sk) {
+                                $ip = (Get-ItemProperty -LiteralPath $sk -ErrorAction SilentlyContinue).ImagePath
+                                $okf = Test-Path -LiteralPath (Get-OfflineImageFile $T.Letter $ip $fn)
+                            }
+                            if (-not $okf) {
+                                $ff += @{ Class = $g; Value = $vn; Name = $fn }
+                                Add-Dx $dx 'Error' (J ('{0}のフィルター（{1}）に、無いドライバー「{2}」が登録されています（ソフトを消したときの残り。起動できなくなる原因）' -f $classes[$g], $vn, $fn) ('{0} 필터（{1}）에 없는 드라이버「{2}」가 등록되어 있습니다（프로그램 삭제 후 남은 것. 부팅 실패 원인）' -f $classes[$g], $vn, $fn)) 'filters'
+                            }
+                        }
+                    }
+                }
+                $dx.FilterFix = $ff
+                if (-not $ff.Count) { Add-Dx $dx 'OK' (J 'ディスクのフィルタードライバー：問題なし' '디스크 필터 드라이버：문제 없음') }
+                # 起動時に読み込むドライバーのうち、ファイルが無いもの
+                $lost = @()
+                foreach ($k in @(Get-ChildItem -LiteralPath $svc -ErrorAction SilentlyContinue)) {
+                    try {
+                        $sv = $k.GetValue('Start'); $ty = $k.GetValue('Type')
+                        if ($null -ne $sv -and [int]$sv -eq 0 -and $null -ne $ty -and ([int]$ty -band 3)) {
+                            if (-not (Test-Path -LiteralPath (Get-OfflineImageFile $T.Letter $k.GetValue('ImagePath') $k.PSChildName))) { $lost += $k.PSChildName }
+                        }
+                    } catch {} finally { $k.Close() }
+                }
+                if ($lost.Count) { Add-Dx $dx 'Warn' (J ('起動時に読み込む設定なのにファイルが無いドライバー：{0}' -f (($lost | Select-Object -First 10) -join '、')) ('부팅 시 로드 설정인데 파일이 없는 드라이버：{0}' -f (($lost | Select-Object -First 10) -join ', '))) }
+                $hb = (Get-ItemProperty -LiteralPath (Join-Path $csk 'Control\Session Manager\Power') -ErrorAction SilentlyContinue).HiberbootEnabled
+                if ($hb -eq 1) { Add-Dx $dx 'Info' (J '高速スタートアップ：オン' '빠른 시작：켜짐') }
+            } catch {} finally {
+                [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+                & reg.exe unload 'HKLM\PCR_DXS' 2>$null | Out-Null
+            }
+        }
+    }
+
+    # ---- 最近の出来事 ----
+    Write-Act (J '■ 不具合の手がかり' '■ 문제 단서') 'Info'
+    $bcs = @(Get-RecentBugChecks $T 3)
+    if ($bcs.Count) {
+        foreach ($bc in $bcs) {
+            if ($null -eq $bc.Code) { Add-Dx $dx 'Warn' (J ('ブルースクリーンの記録：{0}（{1}）' -f $bc.When, $bc.File) ('블루스크린 기록：{0}（{1}）' -f $bc.When, $bc.File)); continue }
+            $key = ConvertTo-BugKey $bc.Code
+            $hex = '0x{0:X8}' -f [uint32]$bc.Code
+            $adv = $script:BugAdvice[$key]
+            $why = if ($adv) { J $adv.Ja $adv.Ko } else { J '（原因の目安なし）' '（원인 정보 없음）' }
+            Add-Dx $dx 'Warn' (J ('ブルースクリーン {0}：{1} {2} … {3}' -f $bc.When, $hex, $bc.Name, $why) ('블루스크린 {0}：{1} {2} … {3}' -f $bc.When, $hex, $bc.Name, $why))
+            if ($adv) { foreach ($fx in $adv.Fix) { Add-DxRec $dx $fx (J ('停止コード {0}' -f $hex) ('정지 코드 {0}' -f $hex)) } }
+            if ($key -eq 0x124) { Add-DxHuman $dx (J 'ハードウェアのエラー（0x124）が出ています。メモリ診断・CPU と電源の温度・電源ユニットを確認してください。' '하드웨어 오류（0x124）가 있습니다. 메모리 진단・CPU와 전원 온도・파워를 확인하세요.') }
+        }
+    } else { Add-Dx $dx 'Info' (J 'ブルースクリーンの記録（ミニダンプ）はありません' '블루스크린 기록（미니덤프）이 없습니다') }
+    $srt = Join-Path $T.Letter 'Windows\System32\LogFiles\Srt\SrtTrail.txt'
+    if (Test-Path -LiteralPath $srt) {
+        try {
+            $sl = [System.IO.File]::ReadAllLines($srt)
+            $hits = @($sl | Where-Object { $_ -match 'Root cause|根本原因|근본 원인|Repair action|修復操作|복구 작업' } | Select-Object -Last 4)
+            if ($hits.Count) {
+                Add-Dx $dx 'Info' (J ('Windows の自動修復の記録（{0}）：' -f (Get-Item -LiteralPath $srt -Force).LastWriteTime.ToString('yyyy/MM/dd HH:mm')) ('Windows 자동 복구 기록（{0}）：' -f (Get-Item -LiteralPath $srt -Force).LastWriteTime.ToString('yyyy/MM/dd HH:mm')))
+                foreach ($h in $hits) { Write-Act ('  ' + $h.Trim()) 'Out'; [void]$dx.Findings.Add('  ' + $h.Trim()) }
+                $all = $hits -join ' '
+                if ($all -match '(?i)boot|ブート|부팅') { Add-DxRec $dx 'boot' (J '自動修復の記録' '자동 복구 기록') }
+                if ($all -match '(?i)patch|update|更新|패치|업데이트') { Add-DxRec $dx 'revert' (J '自動修復の記録（更新）' '자동 복구 기록（업데이트）'); Add-DxRec $dx 'removepkg' (J '自動修復の記録（更新）' '자동 복구 기록（업데이트）') }
+                if ($all -match '(?i)driver|ドライバー|드라이버') { Add-DxRec $dx 'driver' (J '自動修復の記録（ドライバー）' '자동 복구 기록（드라이버）') }
+                if ($all -match '(?i)disk|file system|ディスク|ファイル システム|디스크|파일 시스템') { Add-DxRec $dx 'chkdsk' (J '自動修復の記録（ディスク）' '자동 복구 기록（디스크）') }
+            }
+        } catch {}
+    }
+    if ($lastRun) {
+        $mum = @(Get-ChildItem -LiteralPath (Join-Path $T.Letter 'Windows\servicing\Packages') -Filter '*.mum' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+        if ($mum.Count -and ($lastRun - $mum[0].LastWriteTime).TotalDays -le 3) { Add-Dx $dx 'Warn' (J ('不具合の直前（{0}）に更新プログラムが入っています' -f $mum[0].LastWriteTime.ToString('yyyy/MM/dd')) ('문제 직전（{0}）에 업데이트가 설치되었습니다' -f $mum[0].LastWriteTime.ToString('yyyy/MM/dd'))) 'removepkg' }
+        $inf = @(Get-ChildItem -LiteralPath (Join-Path $T.Letter 'Windows\INF') -Filter 'oem*.inf' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+        if ($inf.Count -and ($lastRun - $inf[0].LastWriteTime).TotalDays -le 3) { Add-Dx $dx 'Warn' (J ('不具合の直前（{0}）にドライバーが入っています' -f $inf[0].LastWriteTime.ToString('yyyy/MM/dd')) ('문제 직전（{0}）에 드라이버가 설치되었습니다' -f $inf[0].LastWriteTime.ToString('yyyy/MM/dd'))) 'driver' }
+    }
+    # イベントログ（読めれば）
+    $evtx = Join-Path $T.Letter 'Windows\System32\winevt\Logs\System.evtx'
+    if (Test-Path -LiteralPath $evtx) {
+        try {
+            $xp = "*[System[Provider[@Name='disk' or @Name='Ntfs' or @Name='Microsoft-Windows-Ntfs' or @Name='Microsoft-Windows-Kernel-Power' or @Name='Microsoft-Windows-WHEA-Logger' or @Name='Service Control Manager' or @Name='storahci' or @Name='stornvme' or @Name='Microsoft-Windows-StorPort' or @Name='iaStorA' or @Name='iaStorAC' or @Name='Microsoft-Windows-WER-SystemErrorReporting'] and (Level=1 or Level=2 or Level=3)]]"
+            $ev = @(Get-WinEvent -Path $evtx -FilterXPath $xp -MaxEvents 2000 -ErrorAction Stop)
+            if ($lastRun) { $since = $lastRun.AddDays(-14); $ev = @($ev | Where-Object { $_.TimeCreated -ge $since }) }
+            $cnt = { param($cond) @($ev | Where-Object $cond).Count }
+            $nDisk = & $cnt { $_.ProviderName -eq 'disk' -and $_.Id -in 7, 51, 153, 154 }
+            $nNtfs = & $cnt { $_.ProviderName -match 'Ntfs' -and $_.Id -in 55, 98, 130, 137 -and $_.Level -le 2 }
+            $nPow = & $cnt { $_.ProviderName -eq 'Microsoft-Windows-Kernel-Power' -and $_.Id -eq 41 }
+            $nWhea = & $cnt { $_.ProviderName -eq 'Microsoft-Windows-WHEA-Logger' }
+            $nStor = & $cnt { $_.ProviderName -match 'storahci|stornvme|StorPort|iaStor' -and $_.Level -le 2 }
+            $nBsod = & $cnt { $_.ProviderName -eq 'Microsoft-Windows-WER-SystemErrorReporting' -and $_.Id -eq 1001 }
+            Add-Dx $dx 'Info' (J ('イベントログ（直近 2 週間）を確認：{0} 件' -f $ev.Count) ('이벤트 로그（최근 2주）확인：{0}건' -f $ev.Count))
+            if ($nDisk) { Add-Dx $dx 'Warn' (J ('ディスクの読み書きエラーが {0} 件（不良セクター・ケーブル・寿命）' -f $nDisk) ('디스크 읽기/쓰기 오류 {0}건（불량 섹터・케이블・수명）' -f $nDisk)) 'chkdsk'; Add-DxHuman $dx (J 'イベントログにディスクのエラーが出ています。ディスクの交換やケーブルの差し直しも考えてください。' '이벤트 로그에 디스크 오류가 있습니다. 디스크 교체나 케이블 재연결도 검토하세요.') }
+            if ($nNtfs) { Add-Dx $dx 'Warn' (J ('ファイルシステムの破損の記録が {0} 件' -f $nNtfs) ('파일 시스템 손상 기록 {0}건' -f $nNtfs)) 'chkdsk' }
+            if ($nStor) { Add-Dx $dx 'Warn' (J ('ストレージの通信エラーが {0} 件（SSD・ケーブル・ドライバー）' -f $nStor) ('스토리지 통신 오류 {0}건（SSD・케이블・드라이버）' -f $nStor)) 'chkdsk' }
+            if ($nPow) { Add-Dx $dx 'Warn' (J ('予期しない電源断が {0} 回（電源・バッテリー・熱・強制終了）' -f $nPow) ('예기치 않은 전원 차단 {0}회（전원・배터리・발열・강제 종료）' -f $nPow)); if ($nPow -ge 3) { Add-DxHuman $dx (J '予期しない電源断が何度もあります。電源アダプター・バッテリー・内部のほこり（熱）を確認してください。' '예기치 않은 전원 차단이 여러 번 있습니다. 전원 어댑터・배터리・내부 먼지（발열）를 확인하세요.') } }
+            if ($nWhea) { Add-Dx $dx 'Warn' (J ('ハードウェアのエラー（WHEA）が {0} 件' -f $nWhea) ('하드웨어 오류（WHEA）{0}건' -f $nWhea)) 'memtest'; Add-DxHuman $dx (J 'ハードウェアのエラー（WHEA）が出ています。メモリ診断・温度・電源を確認してください。' '하드웨어 오류（WHEA）가 있습니다. 메모리 진단・온도・전원을 확인하세요.') }
+            if ($nBsod) { Add-Dx $dx 'Info' (J ('ブルースクリーンの記録が {0} 回' -f $nBsod) ('블루스크린 기록 {0}회' -f $nBsod)) }
+            $scm = @($ev | Where-Object { $_.ProviderName -eq 'Service Control Manager' -and $_.Id -eq 7026 } | Select-Object -First 1)
+            if ($scm.Count) { try { Add-Dx $dx 'Info' (J ('起動時に読み込めなかったドライバー：{0}' -f (($scm[0].Properties[0].Value -split "`r?`n" | Where-Object { $_.Trim() }) -join '、')) ('부팅 시 로드하지 못한 드라이버：{0}' -f (($scm[0].Properties[0].Value -split "`r?`n" | Where-Object { $_.Trim() }) -join ', '))) } catch {} }
+        } catch { Add-Dx $dx 'Info' (J 'イベントログは読めませんでした（この WinPE では読めないことがあります）' '이벤트 로그를 읽을 수 없습니다（이 WinPE에서는 읽지 못할 수 있습니다）') }
+    }
+
+    # ---- まとめ ----
+    # 起動しない修理で基本になる 2 つは、いつもおすすめに入れる
+    Add-DxRec $dx 'boot' (J '起動しないときの基本' '부팅 안 될 때의 기본')
+    if (-not $dx.DiskBad) { Add-DxRec $dx 'chkdsk' (J '念のため（ファイルシステムの傷を直す）' '만약을 위해（파일 시스템 손상 복구）') }
+    if ($dx.Err -eq 0 -and -not $dx.Rec.ContainsKey('sfc')) { Add-DxRec $dx 'sfc' (J 'はっきりした原因が見つからないので、システムファイルも確かめる' '명확한 원인이 없어 시스템 파일도 확인') }
+    if ($dx.DiskBad) { foreach ($k in @('chkdsk', 'sfc')) { if ($dx.Rec.ContainsKey($k)) { $dx.Rec.Remove($k) } } }
+    Write-Act (J '■ まとめ' '■ 요약') 'Info'
+    Add-Dx $dx $(if ($dx.Err) { 'Error' } elseif ($dx.Warn) { 'Warn' } else { 'OK' }) (J ('エラー {0} 件・注意 {1} 件' -f $dx.Err, $dx.Warn) ('오류 {0}건・주의 {1}건' -f $dx.Err, $dx.Warn))
+    $recs = @($script:FixOrder | Where-Object { $dx.Rec.ContainsKey($_) } | ForEach-Object { Get-FixName $_ })
+    if ($recs.Count) { Write-Act ((J 'おすすめの修復：' '권장 복구：') + ($recs -join ' → ')) 'Info' }
+    foreach ($h in $dx.Human) { Write-Act ((J '人が確認すること：' '사람이 확인할 것：') + $h) 'Warn' }
+    Save-DxReport $T $dx @()
+    return $dx
+}
+
+function Save-DxReport($T, $Dx, [string[]]$Extra) {
+    try {
+        $lines = @(('PC Recovery Tool v{0}  診断レポート  {1}' -f $script:RecVersion, (Get-Date -Format 'yyyy/MM/dd HH:mm')), ('対象：{0}' -f (Format-Target $T)), '') + @($Dx.Findings) + @('')
+        if ($Dx.Human.Count) { $lines += '■ 人が確認すること'; $lines += @($Dx.Human | ForEach-Object { '・' + $_ }); $lines += '' }
+        $lines += @($Extra)
+        $p = Join-Path $script:SessionDir ('診断レポート_{0}.txt' -f (Get-Date -Format 'HHmmss'))
+        [System.IO.File]::WriteAllText($p, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+        Write-Act ((J '診断レポートを保存しました：' '진단 보고서를 저장했습니다：') + $p) 'Info'
+    } catch {}
+}
+
+# 修復の計画を見せて、やるものを選んでもらう
+function Show-RepairPlan($Dx) {
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = J 'おまかせ修復：やること' '자동 복구：할 일'
+    $d.ClientSize = New-Object System.Drawing.Size(700, 640); $d.StartPosition = 'CenterParent'
+    $d.Font = $script:UiFont; $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.FormBorderStyle = 'FixedDialog'
+    $sum = New-Object System.Windows.Forms.Label
+    $sum.Text = J ('調べた結果：エラー {0} 件・注意 {1} 件。原因に合う修復に印を付けました。くわしくは左のログか診断レポートを見てください。' -f $Dx.Err, $Dx.Warn) ('조사 결과：오류 {0}건・주의 {1}건. 원인에 맞는 복구에 표시했습니다. 자세한 내용은 왼쪽 로그나 진단 보고서를 보세요.' -f $Dx.Err, $Dx.Warn)
+    $sum.SetBounds(16, 12, 668, 44)
+    $d.Controls.Add($sum)
+    $y0 = 60
+    if ($Dx.DiskBad) {
+        $wb = New-Object System.Windows.Forms.Label
+        $wb.Text = J 'ディスクが壊れかけています。書き込みの多い修復（チェック・システムファイルの修復）は外しました。先に「データを退避する」をおすすめします。' '디스크가 고장 나고 있습니다. 쓰기가 많은 복구（검사・시스템 파일 복구）는 제외했습니다. 먼저「데이터 백업」을 권장합니다.'
+        $wb.ForeColor = [System.Drawing.Color]::White; $wb.BackColor = [System.Drawing.Color]::Firebrick
+        $wb.SetBounds(16, $y0, 668, 48); $d.Controls.Add($wb); $y0 += 56
+    }
+    $pn = New-Object System.Windows.Forms.Panel
+    $pn.AutoScroll = $true; $pn.BorderStyle = 'FixedSingle'; $pn.SetBounds(16, $y0, 668, (580 - $y0))
+    $d.Controls.Add($pn)
+    $checks = @{}
+    $y = 8
+    $gray = [System.Drawing.Color]::DimGray
+    foreach ($k in $script:FixOrder) {
+        $rec = $Dx.Rec.ContainsKey($k)
+        $cb = New-Object System.Windows.Forms.CheckBox
+        $cb.Text = Get-FixName $k; $cb.Checked = $rec; $cb.SetBounds(8, $y, 620, 24)
+        if ($rec) { $cb.Font = New-Object System.Drawing.Font($script:UiFont, [System.Drawing.FontStyle]::Bold) }
+        $pn.Controls.Add($cb); $checks[$k] = $cb; $y += 24
+        $why = if ($rec) { ($Dx.Rec[$k] | Select-Object -First 3) -join ' ／ ' } else { J '（今回は必要なさそう）' '（이번에는 필요 없어 보임）' }
+        if ($why) {
+            $lb = New-Object System.Windows.Forms.Label
+            $lb.Text = $why; $lb.ForeColor = $gray; $lb.AutoSize = $false
+            $h = [Math]::Max(20, $lb.GetPreferredSize((New-Object System.Drawing.Size(600, 0))).Height)
+            $lb.MaximumSize = New-Object System.Drawing.Size(600, 0)
+            $lb.SetBounds(30, $y, 600, $h)
+            $pn.Controls.Add($lb); $y += $h
+        }
+        $y += 8
+    }
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = J 'この内容で直す' '이 내용으로 복구'; $ok.SetBounds(440, 592, 140, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(588, 592, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    Set-FitToScreen $d
+    $res = $d.ShowDialog($script:MainForm)
+    $sel = @($script:FixOrder | Where-Object { $checks[$_].Checked })
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+    return , $sel
+}
+
+# ----- 個別の修復 -----
+function Invoke-FixHiber($T) {
+    $h = Join-Path $T.Letter 'hiberfil.sys'
+    try {
+        if (Test-Path -LiteralPath $h) { Remove-Item -LiteralPath $h -Force -ErrorAction Stop }
+        Write-Act (J '休止状態のファイル（hiberfil.sys）を消しました。次は普通に起動します' '최대 절전 파일（hiberfil.sys）을 삭제했습니다. 다음에는 일반 부팅합니다') 'OK'
+    } catch { Write-Act ((J '消せませんでした：' '삭제하지 못했습니다：') + $_.Exception.Message) 'Error'; return 1 }
+    # 高速スタートアップを切って、同じことが起きにくくする
+    & reg.exe load 'HKLM\PCR_FX' (Join-Path $T.Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        try {
+            $cur = 1; try { $cur = [int](Get-ItemProperty -LiteralPath 'HKLM:\PCR_FX\Select' -ErrorAction Stop).Current } catch {}
+            Set-ItemProperty -LiteralPath ('HKLM:\PCR_FX\ControlSet{0:D3}\Control\Session Manager\Power' -f $cur) -Name 'HiberbootEnabled' -Value 0 -Type DWord -ErrorAction Stop
+            Write-Act (J '高速スタートアップをオフにしました' '빠른 시작을 껐습니다') 'OK'
+        } catch {} finally { [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload 'HKLM\PCR_FX' 2>$null | Out-Null }
+    }
+    Add-ActionRecord 'auto' '休止状態を解除・高速スタートアップをオフ'
+    return 0
+}
+
+function Invoke-FixFilters($T, $Dx) {
+    if (-not $Dx.FilterFix.Count) { return 0 }
+    & reg.exe load 'HKLM\PCR_FX' (Join-Path $T.Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Act (J 'レジストリを読み込めませんでした' '레지스트리를 불러오지 못했습니다') 'Error'; return 1 }
+    $done = @()
+    try {
+        $cur = 1; try { $cur = [int](Get-ItemProperty -LiteralPath 'HKLM:\PCR_FX\Select' -ErrorAction Stop).Current } catch {}
+        foreach ($g in @($Dx.FilterFix | ForEach-Object { $_.Class } | Select-Object -Unique)) {
+            $rk = 'HKLM\PCR_FX\ControlSet{0:D3}\Control\Class\{1}' -f $cur, $g
+            & reg.exe export $rk (Join-Path $script:SessionDir ('class_{0}_before.reg' -f $g.Trim('{}'))) /y 2>$null | Out-Null
+            $pk = 'HKLM:\PCR_FX\ControlSet{0:D3}\Control\Class\{1}' -f $cur, $g
+            foreach ($vn in @('UpperFilters', 'LowerFilters')) {
+                $rm = @($Dx.FilterFix | Where-Object { $_.Class -eq $g -and $_.Value -eq $vn } | ForEach-Object { $_.Name })
+                if (-not $rm.Count) { continue }
+                $now = @((Get-ItemProperty -LiteralPath $pk -ErrorAction SilentlyContinue).$vn)
+                $keep = @($now | Where-Object { $_ -and $rm -notcontains $_ })
+                if ($keep.Count) { Set-ItemProperty -LiteralPath $pk -Name $vn -Value ([string[]]$keep) -Type MultiString -ErrorAction Stop }
+                else { Remove-ItemProperty -LiteralPath $pk -Name $vn -ErrorAction Stop }
+                $done += $rm
+                Write-Act (J ('{0} から外しました：{1}（元の設定は {2}）' -f $vn, ($rm -join '、'), $script:SessionDir) ('{0}에서 제거했습니다：{1}（원래 설정은 {2}）' -f $vn, ($rm -join ', '), $script:SessionDir)) 'OK'
+            }
+        }
+    } catch { Write-Act ((J '書き換えに失敗：' '수정 실패：') + $_.Exception.Message) 'Error' } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload 'HKLM\PCR_FX' 2>$null | Out-Null
+    }
+    if ($done.Count) { Add-ActionRecord 'auto' ('無いフィルタードライバーの登録を外した：' + ($done -join '、')); return 0 }
+    return 1
+}
+
+function Invoke-FixStorDrv($T, $Dx) {
+    if (-not $Dx.StorFix.Count) { return 0 }
+    & reg.exe load 'HKLM\PCR_FX' (Join-Path $T.Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Act (J 'レジストリを読み込めませんでした' '레지스트리를 불러오지 못했습니다') 'Error'; return 1 }
+    $code = 1
+    try {
+        $cur = 1; try { $cur = [int](Get-ItemProperty -LiteralPath 'HKLM:\PCR_FX\Select' -ErrorAction Stop).Current } catch {}
+        foreach ($n in $Dx.StorFix) {
+            $rk = 'HKLM\PCR_FX\ControlSet{0:D3}\Services\{1}' -f $cur, $n
+            & reg.exe export $rk (Join-Path $script:SessionDir ("service_{0}_before.reg" -f $n)) /y 2>$null | Out-Null
+            $pk = 'HKLM:\PCR_FX\ControlSet{0:D3}\Services\{1}' -f $cur, $n
+            Set-ItemProperty -LiteralPath $pk -Name 'Start' -Value 0 -Type DWord -ErrorAction Stop
+            if (Test-Path -LiteralPath "$pk\StartOverride") { Remove-Item -LiteralPath "$pk\StartOverride" -Recurse -Force -ErrorAction Stop }
+            Write-Act (J ('{0} を起動時に読み込むようにしました' -f $n) ('{0}를 부팅 시 로드하도록 설정했습니다' -f $n)) 'OK'
+            Add-ActionRecord 'auto' ("$n を起動時に読み込む設定にした")
+        }
+        $code = 0
+    } catch { Write-Act ((J '書き換えに失敗：' '수정 실패：') + $_.Exception.Message) 'Error' } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload 'HKLM\PCR_FX' 2>$null | Out-Null
+    }
+    return $code
+}
+
+function Invoke-LoopOff($T) {
+    $S = Mount-SystemPartition $T
+    if (-not $S) { Write-Act (L 's_sys_none') 'Warn'; return 1 }
+    try {
+        $bcd = Get-BcdStorePath $S
+        [void](Invoke-Tool 'bcdedit.exe' ('/store "{0}" /set {{default}} recoveryenabled No' -f $bcd))
+        [void](Invoke-Tool 'bcdedit.exe' ('/store "{0}" /set {{default}} bootstatuspolicy IgnoreAllFailures' -f $bcd))
+        & bcdedit.exe /store $bcd /deletevalue '{default}' safeboot 2>$null | Out-Null
+        Write-Act (L 'd_loop_off') 'OK'
+        Add-ActionRecord 'bootloop' '自動修復ループを止めた'
+        return 0
+    } finally { Dismount-SystemPartition $S }
+}
+
+function Invoke-MemTest($T) {
+    $S = Mount-SystemPartition $T
+    if (-not $S) { Write-Act (L 's_sys_none') 'Warn'; return 1 }
+    try {
+        $bcd = Get-BcdStorePath $S
+        & bcdedit.exe /store $bcd /enum '{memdiag}' 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Act (J 'メモリ診断の項目がありません。先に「起動の仕組みを直す」をすると入ります' '메모리 진단 항목이 없습니다. 먼저「부팅 구성 복구」를 하면 추가됩니다') 'Warn'; return 1 }
+        $code = Invoke-Tool 'bcdedit.exe' ('/store "{0}" /bootsequence {{memdiag}}' -f $bcd)
+        if ($code -eq 0) {
+            Write-Act (J '次の 1 回だけ、Windows の代わりにメモリ診断が起動します（10〜20 分）。「問題が検出されました」と出たらメモリの故障です' '다음 1회만 Windows 대신 메모리 진단이 실행됩니다（10〜20분）.「문제가 감지되었습니다」가 나오면 메모리 고장입니다') 'OK'
+            Add-ActionRecord 'memtest' '次の起動でメモリ診断'
+        }
+        return $code
+    } finally { Dismount-SystemPartition $S }
+}
+
+# ----- 調べるだけ -----
+function Invoke-Scan($T) {
+    $dx = Invoke-Diagnose $T
+    Add-ActionRecord 'scan' ("エラー {0}・注意 {1}" -f $dx.Err, $dx.Warn)
+    return 0
+}
+
+# ----- おまかせ修復：調べる → 計画 → 直す → 確かめる -----
+function Invoke-AutoRepair($T) {
+    $dx = Invoke-Diagnose $T
+    $sel = Show-RepairPlan $dx
+    if ($null -eq $sel -or $sel.Count -eq 0) { Write-Act (J 'おまかせ修復をやめました（調べた結果は診断レポートに残っています）' '자동 복구를 취소했습니다（조사 결과는 진단 보고서에 있습니다）') 'Info'; return 0 }
+    $results = [ordered]@{}
+    $i = 0
+    foreach ($k in $sel) {
+        $i++
+        Write-Act ('━━ {0}/{1}  {2} ━━' -f $i, $sel.Count, (Get-FixName $k)) 'Info'
+        $code = 0
+        try {
+            $code = switch ($k) {
+                'hiber'     { Invoke-FixHiber $T }
+                'filters'   { Invoke-FixFilters $T $dx }
+                'stordrv'   { Invoke-FixStorDrv $T $dx }
+                'regfix'    { Invoke-RegistryRepair $T }
+                'revert'    { Invoke-RevertPending $T }
+                'freespace' { Invoke-FreeSpace $T }
+                'chkdsk'    { Invoke-DiskCheck $T $false }
+                'boot'      { Invoke-RebuildBoot $T -NoAsk }
+                'loopoff'   { Invoke-LoopOff $T }
+                'sfc'       { Invoke-SystemFileRepair $T -NoAsk }
+                'removepkg' { Invoke-RemoveUpdates $T }
+                'driver'    { Invoke-DriverRemove $T }
+                'memtest'   { Invoke-MemTest $T }
+            }
+        } catch { Write-Act ('エラー：' + $_.Exception.Message) 'Error'; $code = -1 }
+        $code = @($code)[-1]; if ($null -eq $code) { $code = 0 }
+        $results[$k] = [int]$code
+    }
+    Write-Act (J '■ 直ったか確かめています' '■ 복구되었는지 확인 중') 'Info'
+    $v = New-Dx
+    $bootOk = Test-BootConfig $T $v
+    $sum = @('', '■ おまかせ修復の結果')
+    foreach ($k in $results.Keys) {
+        $okk = ($results[$k] -eq 0)
+        $line = '{0}：{1}' -f (Get-FixName $k), $(if ($okk) { J 'OK' 'OK' } else { (J 'うまくいかなかった（コード {0}）' '실패（코드 {0}）') -f $results[$k] })
+        Write-Act $line $(if ($okk) { 'OK' } else { 'Warn' })
+        $sum += $line
+    }
+    $bl = if ($bootOk) { J '起動の設定：問題なし。USB を抜いて再起動してみてください' '부팅 설정：문제 없음. USB를 빼고 재시작해 보세요' } else { J '起動の設定にまだ問題があります（上のログを確認）' '부팅 설정에 아직 문제가 있습니다（위 로그 확인）' }
+    Write-Act $bl $(if ($bootOk) { 'OK' } else { 'Warn' }); $sum += $bl
+    foreach ($h in $dx.Human) { Write-Act ((J '人が確認すること：' '사람이 확인할 것：') + $h) 'Warn' }
+    Save-DxReport $T $dx $sum
+    $ng = @($results.Keys | Where-Object { $results[$_] -ne 0 })
+    Add-ActionRecord 'auto' ("診断 エラー{0}・注意{1}／実行：{2}{3}" -f $dx.Err, $dx.Warn, (($results.Keys | ForEach-Object { Get-FixName $_ }) -join '・'), $(if ($ng.Count) { "／失敗あり" } else { '' }))
+    if ($ng.Count) { return $results[$ng[0]] }
+    return 0
+}
+
 # 画面に並べるメニュー（見出し sec と、ボタン k）
 $script:Menu = @(
     @{ sec = 'first' },
-    @{ k = 'auto' },
+    @{ k = 'auto' }, @{ k = 'scan' },
     @{ sec = 'boot' },
     @{ k = 'boot' }, @{ k = 'diag' }, @{ k = 'regfix' }, @{ k = 'revert' }, @{ k = 'removepkg' },
     @{ sec = 'disk' },
-    @{ k = 'chkdsk' }, @{ k = 'sfc' }, @{ k = 'freespace' }, @{ k = 'smart' },
+    @{ k = 'chkdsk' }, @{ k = 'sfc' }, @{ k = 'freespace' }, @{ k = 'smart' }, @{ k = 'memtest' },
     @{ sec = 'drv' },
     @{ k = 'driver' }, @{ k = 'logs' },
     @{ sec = 'acct' },
@@ -2756,6 +3390,8 @@ function New-MainForm {
         $b.BackColor = [System.Drawing.Color]::White
         if ($k -eq 'auto') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71); $b.ForeColor = [System.Drawing.Color]::White; $b.Font = $fontBold
+        } elseif ($k -eq 'scan') {
+            $b.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 233)
         } elseif ($k -eq 'imgsave' -or $k -eq 'imgrestore') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250)
         } elseif ($k -eq 'pwreset' -or $k -eq 'adminon') {
@@ -2822,18 +3458,9 @@ function Invoke-MenuAction([string]$k) {
     $T = Get-SelectedTarget
     if (-not $T) { return }
     switch ($k) {
-        'auto' {
-            if (-not (Confirm-Yes (L 'c1'))) { return }
-            Start-Action 'auto' {
-                $codes = @()
-                $codes += @(Invoke-RevertPending $T)[-1]
-                $codes += @(Invoke-RebuildBoot $T -NoAsk)[-1]
-                $codes += @(Invoke-DiskCheck $T $false)[-1]
-                $codes += @(Invoke-SystemFileRepair $T -NoAsk)[-1]
-                $bad = @($codes | Where-Object { [int]$_ -ne 0 })
-                if ($bad.Count) { $bad[0] } else { 0 }
-            }
-        }
+        'auto'      { Start-Action 'auto' { Invoke-AutoRepair $T } }   # v2.2.0：調べる → 計画を見せる → 直す → 確かめる
+        'scan'      { Start-Action 'scan' { Invoke-Scan $T } }
+        'memtest'   { Start-Action 'memtest' { Invoke-MemTest $T } }
         'boot'      { if (Confirm-Yes (L 'c4')) { Start-Action 'boot' { Invoke-RebuildBoot $T } } }
         'diag'      { if (Confirm-Yes (L 'd_confirm')) { Start-Action 'bootloop' { Invoke-StopRepairLoop $T } } }
         'regfix'    { Start-Action 'regfix' { Invoke-RegistryRepair $T } }
