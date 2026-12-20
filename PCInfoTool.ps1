@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.27.0
+# v1.28.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -192,9 +192,13 @@ param(
 #     （ProgramData\PCInfoTool\recovery_last.txt）を、次の起動で「前回メンテナンス」に付けて PC管理へ送る
 #   【v1.27.0】ディスククリーンアップを既定でオンにした（7日ごと。前の既定のままのPCも一度だけオンにする）。
 #     通常点検の既定は「速く終わるものだけ」：時間のかかる DISM・SFC・デフラグ・Windows Update の確認はオフのまま
+#   【v1.28.0】ディスククリーンアップが2つ同時に動いて長く待たされることがあったのを直した。
+#     ログオン時の自動実行と手動起動が重なっても cleanmgr は PC 全体で1つだけ（名前付きミューテックス）。
+#     Windows の自動クリーンアップ（SilentCleanup）は止めてから始め、前から動いている cleanmgr は最大3分待つ。
+#     cleanmgr が起動し直した分も含めて待ち、CPU を使わない状態が10分続いたら60分を待たずに打ち切る。
 # =====================================================
 
-$script:AppVersion = "1.27.0"
+$script:AppVersion = "1.28.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1464,6 +1468,12 @@ $script:I18N = @{
         log_cleanup_ok      = "ディスククリーンアップが完了しました"
         log_cleanup_fail    = "ディスククリーンアップの実行に失敗しました"
         log_cleanup_disabled = "ディスククリーンアップは設定で無効になっています"
+        log_cleanup_busy_tool = "別に起動したこのツールがディスククリーンアップを実行中のため、こちらではスキップします"
+        log_cleanup_wait_other = "ほかのディスククリーンアップが動いているため、終わるのを待っています（最大3分）..."
+        log_cleanup_busy_other = "ほかのディスククリーンアップが終わらないため、今回はスキップします（次回あらためて実行します）"
+        log_cleanup_stalled = "ディスククリーンアップが進んでいないため打ち切りました（"
+        log_cleanup_stalled2 = "分間 動きなし）。次回あらためて実行します"
+        log_cleanup_minutes = "分"
         log_memdiag_section = "--- Windows メモリ診断 ---"
         log_memdiag_started = "Windowsメモリ診断を起動しました。画面の案内に従って「今すぐ再起動」または「次回起動時に確認」を選択してください。"
         log_memdiag_fail    = "メモリ診断の起動に失敗しました"
@@ -1773,6 +1783,12 @@ $script:I18N = @{
         log_cleanup_ok      = "디스크 정리가 완료되었습니다"
         log_cleanup_fail    = "디스크 정리 실행 실패"
         log_cleanup_disabled = "디스크 정리는 설정에서 비활성화되어 있습니다"
+        log_cleanup_busy_tool = "따로 실행한 이 도구가 디스크 정리를 실행 중이므로 여기서는 건너뜁니다"
+        log_cleanup_wait_other = "다른 디스크 정리가 실행 중이어서 끝나기를 기다리는 중입니다（최대 3분）..."
+        log_cleanup_busy_other = "다른 디스크 정리가 끝나지 않아 이번에는 건너뜁니다（다음에 다시 실행합니다）"
+        log_cleanup_stalled = "디스크 정리가 진행되지 않아 중단했습니다（"
+        log_cleanup_stalled2 = "분간 움직임 없음）. 다음에 다시 실행합니다"
+        log_cleanup_minutes = "분"
         log_memdiag_section = "--- Windows 메모리 진단 ---"
         log_memdiag_started = "Windows 메모리 진단을 시작했습니다. 화면의 안내에 따라 「지금 다시 시작」 또는 「다음 시작 시 확인」을 선택해 주세요."
         log_memdiag_fail    = "메모리 진단 시작 실패"
@@ -4060,32 +4076,113 @@ function Invoke-DiskCleanup {
         return
     }
 
-    & $Status (T "log_cleanup_running") "Info"
+    # v1.28.0：ディスククリーンアップが2つ同時に動いて長く待たされることがあった。
+    #   ・ログオン時の自動実行と手動起動が重なると、両方が cleanmgr を起動していた
+    #     → PC全体で1つだけ動くよう名前付きミューテックスで守る
+    #   ・Windows の自動クリーンアップ（SilentCleanup タスク）や前回の残りの cleanmgr と重なると、
+    #     お互いを待って進まない → すでに cleanmgr が動いていたら終わるまで少し待ち、終わらなければスキップ
+    #   ・cleanmgr は自分をもう一度起動し直すことがあるので、最初の1つでなく、起動後に増えた cleanmgr 全部を待つ
+    #   ・止まったまま（CPU を使わない）が続いたら60分を待たずに打ち切る
+    $mutex = $null
+    $hasMutex = $false
+    try {
+        $mutex = New-Object System.Threading.Mutex($false, 'Global\PCInfoTool_DiskCleanup')
+        try { $hasMutex = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $hasMutex = $true }
+    } catch { $hasMutex = $true }   # ミューテックスが作れない環境では今までどおり進める
+    if (-not $hasMutex) {
+        & $Status (T "log_cleanup_busy_tool") "Warn"
+        if ($mutex) { $mutex.Dispose() }
+        return
+    }
 
     try {
+        # Windows の自動クリーンアップと重ならないよう、動いていれば止める（次回の予定は残る）
+        try { Stop-ScheduledTask -TaskPath '\Microsoft\Windows\DiskCleanup\' -TaskName 'SilentCleanup' -ErrorAction SilentlyContinue } catch {}
+
+        # すでに動いている cleanmgr（前回の残り・手で開いたもの）があれば最大3分待つ
+        $existing = @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue)
+        if ($existing.Count -gt 0) {
+            & $Status (T "log_cleanup_wait_other") "Info"
+            $waitUntil = (Get-Date).AddMinutes(3)
+            while ((Get-Date) -lt $waitUntil -and @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue).Count -gt 0) {
+                Start-Sleep -Milliseconds 500
+                [System.Windows.Forms.Application]::DoEvents()
+            }
+            if (@(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue).Count -gt 0) {
+                & $Status (T "log_cleanup_busy_other") "Warn"
+                return
+            }
+        }
+
+        & $Status (T "log_cleanup_running") "Info"
+
         # 表示モードでは cleanmgr 自身の進捗ダイアログを見せる（v1.3.0）
         $cleanStyle = if ($script:ShowConsoleWindow) { "Normal" } else { "Hidden" }
+        $startTime = Get-Date
         $process = Start-Process -FilePath "cleanmgr.exe" -ArgumentList "/sagerun:$sageNumber" -PassThru -WindowStyle $cleanStyle
-        # cleanmgr は、隠れた画面を出したまま止まることがあるため上限60分
+        $ourPids = @{ $process.Id = $true }
+
+        # 起動後に増えた cleanmgr（自分で起動し直した分）も自分のものとして待つ
+        $getOurs = {
+            foreach ($p in @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue)) {
+                if (-not $ourPids.ContainsKey($p.Id)) {
+                    $st = $null
+                    try { $st = $p.StartTime } catch {}
+                    if ($st -and $st -ge $startTime.AddSeconds(-2)) { $ourPids[$p.Id] = $true }
+                }
+            }
+            @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue | Where-Object { $ourPids.ContainsKey($_.Id) })
+        }
+        # 動いているかの目安：cleanmgr と、Windows Update の残骸を消すときに働く TiWorker・DismHost の CPU 時間の合計
+        $getCpu = {
+            $sum = 0.0
+            foreach ($p in @(Get-Process -Name 'cleanmgr', 'TiWorker', 'DismHost' -ErrorAction SilentlyContinue)) {
+                try { $sum += $p.TotalProcessorTime.TotalSeconds } catch {}
+            }
+            $sum
+        }
+
+        # 上限60分。CPU がほとんど増えないまま10分続いたら、隠れた画面で止まっているとみなす
         $deadline = (Get-Date).AddMinutes(60)
+        $stallMinutes = 10
+        $lastCpu = & $getCpu
+        $lastActive = Get-Date
+        $lastCheck = Get-Date
         $timedOut = $false
-        while (-not $process.HasExited) {
-            if ((Get-Date) -gt $deadline) {
-                try { $process.Kill() } catch {}
-                $timedOut = $true
-                break
+        $stalled = $false
+        Start-Sleep -Milliseconds 1500   # 起動し直しの分が出てくるのを少し待つ
+        while ((& $getOurs).Count -gt 0) {
+            $now = Get-Date
+            if ($now -gt $deadline) { $timedOut = $true; break }
+            if (($now - $lastCheck).TotalSeconds -ge 15) {
+                $lastCheck = $now
+                $cpu = & $getCpu
+                if (($cpu - $lastCpu) -gt 0.5) { $lastActive = $now }
+                $lastCpu = $cpu
+                if (($now - $lastActive).TotalMinutes -ge $stallMinutes) { $stalled = $true; break }
             }
             Start-Sleep -Milliseconds 500
             [System.Windows.Forms.Application]::DoEvents()
         }
+        if ($timedOut -or $stalled) {
+            foreach ($p in @(& $getOurs)) { try { $p.Kill() } catch {} }
+        }
+        $elapsedMin = [math]::Round(((Get-Date) - $startTime).TotalMinutes, 1)
         if ($timedOut) {
             & $Status ((T "log_timeout") + " cleanmgr（60分）") "Warn"
+        } elseif ($stalled) {
+            & $Status ((T "log_cleanup_stalled") + " ${stallMinutes}" + (T "log_cleanup_stalled2")) "Warn"
         } else {
             Save-RunTimestamp -Key "diskcleanup"
-            & $Status (T "log_cleanup_ok") "OK"
+            & $Status ((T "log_cleanup_ok") + "（${elapsedMin}" + (T "log_cleanup_minutes") + "）") "OK"
         }
     } catch {
         & $Status ((T "log_cleanup_fail") + ": $($_.Exception.Message)") "Error"
+    } finally {
+        if ($mutex) {
+            try { $mutex.ReleaseMutex() } catch {}
+            $mutex.Dispose()
+        }
     }
 }
 
