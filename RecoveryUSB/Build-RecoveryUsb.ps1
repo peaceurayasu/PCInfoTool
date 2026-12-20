@@ -138,12 +138,28 @@ Step '3. WinPE の作業フォルダーを用意'
 $media = Join-Path $WorkDir 'media'
 $mount = Join-Path $WorkDir 'mount'
 $osMount = Join-Path $WorkDir 'mount_os'
-if (Test-Path (Join-Path $mount 'Windows')) {
-    Warn '前回の作業でマウントしたままのイメージがあるので、破棄して外します。'
-    & $dism /Unmount-Image /MountDir:$mount /Discard | Out-Null
+# マウント用のフォルダーを空にする。前回の作業を途中で止めると、イメージがマウントされたまま残り、
+# 次の /Mount-Image が「空でないディレクトリ」（0xc1420114）で失敗するため。
+function Clear-MountDir([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null; return }
+    if (-not (Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) { return }
+    Warn "前回の作業のマウントが残っているので、破棄して外します：$Dir"
+    & $dism /Unmount-Image "/MountDir:$Dir" /Discard | Out-Null
+    & $dism /Cleanup-Mountpoints | Out-Null
+    if (-not (Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) { return }
+    # まだマウント中なら消さない（イメージを壊さないため）
+    $info = (& $dism /Get-MountedWimInfo | Out-String)
+    if ($info -match [regex]::Escape($Dir)) {
+        Fail "$Dir のマウントを外せませんでした。PC を再起動してから、もう一度実行してください。"
+    }
+    try { Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction Stop }
+    catch { Fail "$Dir を空にできませんでした。PC を再起動してから、このフォルダーを消して、もう一度実行してください。" }
+    New-Item -ItemType Directory -Path $Dir -Force | Out-Null
 }
+Clear-MountDir $mount
+Clear-MountDir $osMount
 if (Test-Path $media) { Remove-Item $media -Recurse -Force }
-New-Item -ItemType Directory -Path $media, $mount, $osMount -Force | Out-Null
+New-Item -ItemType Directory -Path $media -Force | Out-Null
 Copy-Item -Path (Join-Path $peRoot 'Media\*') -Destination $media -Recurse -Force
 New-Item -ItemType Directory -Path (Join-Path $media 'sources') -Force | Out-Null
 Copy-Item -Path (Join-Path $peRoot 'en-us\winpe.wim') -Destination (Join-Path $media 'sources\boot.wim') -Force
@@ -251,6 +267,7 @@ if ($IsoPath -and (-not $SkipInstallWim -or -not $SkipWinRE)) {
     }
     if (-not $SkipWinRE) {
         Info '純正の回復環境（winre.wim）を取り出しています…'
+        Clear-MountDir $osMount
         Invoke-Exe $dism @('/Mount-Image', "/ImageFile:$installWim", '/Index:1', "/MountDir:$osMount", '/ReadOnly') | Out-Null
         try {
             $re = Join-Path $osMount 'Windows\System32\Recovery\Winre.wim'
@@ -308,7 +325,8 @@ if ($IsoOnly -or $Ventoy) {
     $embedded = $false
     if ($IsoOnly -and -not $Ventoy -and $haveInstallWim) {
         Info 'install.wim を ISO の中に入れています…'
-        Copy-Item $installWim (Join-Path $media 'sources\install.wim') -Force
+        # コピーすると数 GB を2つ持つので移す（このあと作業フォルダーの install.wim は使わない）
+        Move-Item $installWim (Join-Path $media 'sources\install.wim') -Force
         [System.IO.File]::WriteAllText((Join-Path $media 'PCRecoveryMedia.tag'), 'PC Recovery boot media (install.wim inside)')
         $embedded = $true
     }

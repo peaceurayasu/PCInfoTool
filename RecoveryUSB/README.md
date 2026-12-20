@@ -86,7 +86,8 @@ RecoveryUSB\
 ```
 
 - 置いた ISO を自動で見つけて、修復の材料（install.wim。Pro のエディション）と純正の回復環境（winre.wim）を取り出し、**回復 ISO の中に入れる**。ISO 1つをコピーするだけで、「システムファイルを直す」が USB の材料を使えるようになる。
-- できる ISO は約 5〜6GB。時間は 30〜50 分くらい。作業フォルダー（`C:\PCRecoveryBuild`）に 15GB ほど空きが要る。
+- できる ISO は約 6〜8GB（Windows の版で変わる）。時間は 30〜50 分くらい。作業フォルダー（`C:\PCRecoveryBuild`）のドライブに 20GB ほど空きが要る。
+- 途中でウィンドウを閉じて止めても、次に実行したとき残ったマウントを自動で外してから作り直す（v2.0.2〜）。外せないと出たときは、PC を再起動してからもう一度実行する。
 - ISO が複数あるときは、いちばん新しいものを使う（できあがりの `PCRecovery_*.iso` は無視する）。Windows 11 の新しい版が出たら、古い ISO と入れ替えて作り直す。
 - Windows の ISO を置かなければ、今までどおり材料無しの小さい ISO（約 0.5GB・10〜20 分）を作る。修復は PC の中の部品だけで行う。
 - できた ISO は Ventoy の USB の好きなフォルダーにコピーすれば Ventoy から起動できる（Hyper-V の DVD にも使える）。Ventoy で起動したとき、ISO の中の install.wim が見つからないと出たら、下の `-Ventoy` で作る（install.wim を USB の `PCRecovery\sources` に置く方式）。
