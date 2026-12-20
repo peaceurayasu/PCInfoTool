@@ -29,7 +29,7 @@
 #      ディスクが1台だけの PC は、C を縮めて PC の中に保存領域（PCIMAGES。Windows には見せない）を作って保存できる
 #
 # Ventoy の USB に ISO を置いて起動してもよい（v1.3.0）。そのときは Ventoy のパーティションの PCRecovery フォルダーを
-# データ用（ログ・install.wim・退避・イメージ）に使う。純正の回復環境への切り替え（10）は使えない。
+# データ用（ログ・install.wim・退避・イメージ）に使う。「純正の回復環境で再起動」は使えない。
 #
 # やったことは USB の PCRecoveryLogs と、直した PC の ProgramData\PCInfoTool に残す。
 # 次に Windows が起動して PCInfoTool が動くと、その記録を PC管理へ送る。
@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.0.1'
+$script:RecVersion = '2.0.2'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -1157,13 +1157,22 @@ function Invoke-DiskCheck($T, [bool]$Thorough) {
 
 # ----- 6. システムファイルの修復（DISM → SFC） -----
 function Get-RepairSource {
-    if (-not $script:DataDrive) { return $null }
-    foreach ($n in @('sources\install.wim', 'sources\install.esd')) {
-        $p = Join-Path $script:DataDrive $n
-        if (Test-Path -LiteralPath $p) {
-            $build = 0
-            try { $img = Get-WindowsImage -ImagePath $p -Index 1 -ErrorAction Stop; $build = [int]([version]$img.Version).Build } catch {}
-            return @{ Path = $p; Kind = $(if ($n -like '*.esd') { 'esd' } else { 'wim' }); Build = $build }
+    # 探す順：USB のデータ用（PCRECOVERY／Ventoy の PCRecovery）→ 起動した ISO の中（v2.0.2。build-iso.cmd で Windows の ISO を使ったとき）
+    $roots = @()
+    if ($script:DataDrive) { $roots += $script:DataDrive }
+    foreach ($d in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
+        $r = $d.Root
+        if (-not $r -or $r -like 'X:*') { continue }
+        try { if (Test-Path -LiteralPath (Join-Path $r 'PCRecoveryMedia.tag') -ErrorAction Stop) { $roots += $r } } catch {}
+    }
+    foreach ($root in @($roots | Select-Object -Unique)) {
+        foreach ($n in @('sources\install.wim', 'sources\install.esd')) {
+            $p = Join-Path $root $n
+            if (Test-Path -LiteralPath $p) {
+                $build = 0
+                try { $img = Get-WindowsImage -ImagePath $p -Index 1 -ErrorAction Stop; $build = [int]([version]$img.Version).Build } catch {}
+                return @{ Path = $p; Kind = $(if ($n -like '*.esd') { 'esd' } else { 'wim' }); Build = $build }
+            }
         }
     }
     return $null

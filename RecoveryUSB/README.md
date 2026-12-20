@@ -74,11 +74,23 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 
 ## ISO だけ作る（いちばん簡単）
 
-`RecoveryUSB\build-iso.cmd` をダブルクリックするだけ。管理者の許可を1回求めたあと、10〜20 分で `PCRecovery_日付.iso` ができて、**デスクトップにコピーされ、エクスプローラーで開く**。
+`RecoveryUSB\build-iso.cmd` をダブルクリックするだけ。管理者の許可を1回求めたあと、`PCRecovery_日付.iso` ができて、**デスクトップに置かれ、エクスプローラーで開く**。
 
-- 要るのは Windows ADK と WinPE アドオン（手順 1）だけ。Windows 11 の ISO も USB も要らない。
-- できた ISO を Ventoy の USB の好きなフォルダーにコピーすれば、Ventoy から起動できる（Hyper-V の DVD にも使える）。
-- 修復の材料（install.wim）は入らないので、システムファイルの修復は PC の中の部品だけで行う。材料も入れたいときは、下の `-Ventoy` で作る。
+**おすすめ：Windows 11 の ISO を `build-iso.cmd` と同じフォルダー（`RecoveryUSB`）に置いてから実行する**（v2.0.2〜）。
+
+```
+RecoveryUSB\
+  build-iso.cmd
+  Build-RecoveryUsb.ps1
+  Win11_25H2_Japanese_x64.iso   ← ここに置く（名前は何でもいい）
+```
+
+- 置いた ISO を自動で見つけて、修復の材料（install.wim。Pro のエディション）と純正の回復環境（winre.wim）を取り出し、**回復 ISO の中に入れる**。ISO 1つをコピーするだけで、「システムファイルを直す」が USB の材料を使えるようになる。
+- できる ISO は約 5〜6GB。時間は 30〜50 分くらい。作業フォルダー（`C:\PCRecoveryBuild`）に 15GB ほど空きが要る。
+- ISO が複数あるときは、いちばん新しいものを使う（できあがりの `PCRecovery_*.iso` は無視する）。Windows 11 の新しい版が出たら、古い ISO と入れ替えて作り直す。
+- Windows の ISO を置かなければ、今までどおり材料無しの小さい ISO（約 0.5GB・10〜20 分）を作る。修復は PC の中の部品だけで行う。
+- できた ISO は Ventoy の USB の好きなフォルダーにコピーすれば Ventoy から起動できる（Hyper-V の DVD にも使える）。Ventoy で起動したとき、ISO の中の install.wim が見つからないと出たら、下の `-Ventoy` で作る（install.wim を USB の `PCRecovery\sources` に置く方式）。
+- `*.iso` は `.gitignore` 済みなので、Git で管理していても ISO がコミットされることはない。
 
 ## Ventoy で使う（v1.3.0〜）
 

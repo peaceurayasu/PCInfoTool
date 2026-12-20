@@ -5,3 +5,6 @@ Logs/
 # 本物の送信先URL・APIトークンが入るので入れない
 config.json
 build.local.json
+# Windows の ISO・できあがりの回復 ISO（数 GB あるので入れない）
+*.iso
+*.wim
