@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.33.3
+# v1.33.4
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -229,9 +229,12 @@ param(
 #   【v1.33.3】データ移行のコピーを高速化（FastCopy のように）。Windows 標準 robocopy の多重コピー /MT:16 で
 #     ファイルを同時にコピーし、大きいファイル（動画・OneDrive・ドライブ全体・PST）はバッファなし I/O /J を使う。
 #     既定はオン。遅い/不安定な USB で問題が出たときのために、チェックで切れる。
+#   【v1.33.4】単体の「高速コピー」ツールをボタンに追加（FastCopy 風）。動作モード（差分・全上書き・
+#     同期・移動）、複数のコピー元、除外フィルター、予測完了時間・速度（MB/秒）・残り時間の表示、
+#     ベリファイ（件数・容量の照合）、同時数の指定に対応。土台は Windows 標準 robocopy。
 # =====================================================
 
-$script:AppVersion = "1.33.3"
+$script:AppVersion = "1.33.4"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1417,6 +1420,7 @@ $script:I18N = @{
         btn_migrate         = "データ移行"
         btn_workreport      = "作業報告書"
         btn_devices         = "デバイス点検"
+        btn_fastcopy        = "高速コピー"
         btn_more            = "その他 ▾"
         confirm_run         = "実行する"
         confirm_skip        = "スキップ"
@@ -1738,6 +1742,7 @@ $script:I18N = @{
         btn_migrate         = "데이터 이전"
         btn_workreport      = "작업 보고서"
         btn_devices         = "장치 점검"
+        btn_fastcopy        = "고속 복사"
         btn_more            = "기타 ▾"
         confirm_run         = "실행"
         confirm_skip        = "건너뛰기"
@@ -6891,6 +6896,317 @@ function Import-MigrationWifi([string]$Src) {
 }
 
 # =====================================================
+# 高速コピー（FastCopy 風の補助ツール）（v1.33.4）
+# =====================================================
+# データ移行とは別に、単体のコピーツールとして使える。Windows 標準 robocopy を土台に、
+# FastCopy に近い使い勝手（動作モード・差分・除外フィルター・予測完了時間・速度表示）をそろえた。
+#   ・動作モード：差分（無い物だけ）／差分（サイズ・日付違いを上書き）／差分（新しい物だけ）／
+#     全部上書き／同期（コピー先の余分を削除）／移動（コピー後に元を削除）
+#   ・高速化：/MT（複数同時コピー）＋大きいファイルは /J（バッファなし I/O）
+#   ・予測完了時間・速度（MB/s）・経過・残り・件数・容量を表示
+$script:FastCopyModes = @(
+    @{ K = 'diff_new';   Ja = '差分（コピー先に無い物だけ）';           Ko = '차분（대상에 없는 것만）' },
+    @{ K = 'diff_size';  Ja = '差分（サイズ・日付が違う物を上書き）';   Ko = '차분（크기・날짜가 다른 것 덮어쓰기）' },
+    @{ K = 'diff_newer'; Ja = '差分（新しい物だけ上書き）';             Ko = '차분（새 것만 덮어쓰기）' },
+    @{ K = 'overwrite';  Ja = '全部上書き';                            Ko = '전부 덮어쓰기' },
+    @{ K = 'sync';       Ja = '同期（コピー先の余分を削除）';           Ko = '동기화（대상의 여분 삭제）' },
+    @{ K = 'move';       Ja = '移動（コピー後に元を削除）';             Ko = '이동（복사 후 원본 삭제）' }
+)
+
+function Show-FastCopyForm {
+    $isKo = ($script:CurrentLang -eq 'ko')
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = BL "高速コピー" "고속 복사"
+    $f.ClientSize = New-Object System.Drawing.Size(720, 664)
+    $f.StartPosition = 'CenterParent'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5); $f.BackColor = [System.Drawing.Color]::White
+
+    # 動作モード
+    $lblMode = New-Object System.Windows.Forms.Label
+    $lblMode.Location = New-Object System.Drawing.Point(16, 14); $lblMode.Size = New-Object System.Drawing.Size(90, 22); $lblMode.Text = BL "動作モード" "동작 모드"
+    $cmbMode = New-Object System.Windows.Forms.ComboBox
+    $cmbMode.DropDownStyle = 'DropDownList'
+    $cmbMode.Location = New-Object System.Drawing.Point(110, 10); $cmbMode.Size = New-Object System.Drawing.Size(360, 26)
+    foreach ($m in $script:FastCopyModes) { [void]$cmbMode.Items.Add($(if ($isKo) { $m.Ko } else { $m.Ja })) }
+    $cmbMode.SelectedIndex = 1
+    $f.Controls.AddRange(@($lblMode, $cmbMode))
+
+    # コピー元リスト
+    $lblSrc = New-Object System.Windows.Forms.Label
+    $lblSrc.Location = New-Object System.Drawing.Point(16, 44); $lblSrc.Size = New-Object System.Drawing.Size(300, 20); $lblSrc.Text = BL "コピー元（ファイル・フォルダー）" "복사 원본（파일・폴더）"
+    $f.Controls.Add($lblSrc)
+    $lst = New-Object System.Windows.Forms.ListBox
+    $lst.Location = New-Object System.Drawing.Point(16, 66); $lst.Size = New-Object System.Drawing.Size(560, 96); $lst.HorizontalScrollbar = $true; $lst.SelectionMode = 'MultiExtended'
+    $f.Controls.Add($lst)
+    $btnAddFolder = New-Object System.Windows.Forms.Button; $btnAddFolder.Location = New-Object System.Drawing.Point(584, 66); $btnAddFolder.Size = New-Object System.Drawing.Size(120, 30); $btnAddFolder.Text = BL "フォルダー追加" "폴더 추가"
+    $btnAddFile = New-Object System.Windows.Forms.Button; $btnAddFile.Location = New-Object System.Drawing.Point(584, 100); $btnAddFile.Size = New-Object System.Drawing.Size(120, 30); $btnAddFile.Text = BL "ファイル追加" "파일 추가"
+    $btnDelSrc = New-Object System.Windows.Forms.Button; $btnDelSrc.Location = New-Object System.Drawing.Point(584, 134); $btnDelSrc.Size = New-Object System.Drawing.Size(120, 28); $btnDelSrc.Text = BL "削除" "삭제"
+    $f.Controls.AddRange(@($btnAddFolder, $btnAddFile, $btnDelSrc))
+
+    # コピー先
+    $lblDst = New-Object System.Windows.Forms.Label
+    $lblDst.Location = New-Object System.Drawing.Point(16, 172); $lblDst.Size = New-Object System.Drawing.Size(90, 22); $lblDst.Text = BL "コピー先" "복사 대상"
+    $txtDst = New-Object System.Windows.Forms.TextBox
+    $txtDst.Location = New-Object System.Drawing.Point(110, 168); $txtDst.Size = New-Object System.Drawing.Size(466, 26)
+    $btnDstBrowse = New-Object System.Windows.Forms.Button; $btnDstBrowse.Location = New-Object System.Drawing.Point(584, 166); $btnDstBrowse.Size = New-Object System.Drawing.Size(120, 30); $btnDstBrowse.Text = BL "参照…" "찾아보기…"
+    $f.Controls.AddRange(@($lblDst, $txtDst, $btnDstBrowse))
+
+    # オプション
+    $chkFast = New-Object System.Windows.Forms.CheckBox; $chkFast.Location = New-Object System.Drawing.Point(16, 204); $chkFast.Size = New-Object System.Drawing.Size(250, 22); $chkFast.Text = BL "高速化（複数同時コピー）" "고속화（동시 복사）"; $chkFast.Checked = $true
+    $chkJ = New-Object System.Windows.Forms.CheckBox; $chkJ.Location = New-Object System.Drawing.Point(272, 204); $chkJ.Size = New-Object System.Drawing.Size(240, 22); $chkJ.Text = BL "大きいファイル最適化（バッファなし）" "큰 파일 최적화（버퍼 없음）"; $chkJ.Checked = $true
+    $lblMt = New-Object System.Windows.Forms.Label; $lblMt.Location = New-Object System.Drawing.Point(520, 206); $lblMt.Size = New-Object System.Drawing.Size(60, 20); $lblMt.Text = BL "同時数" "동시수"
+    $numMt = New-Object System.Windows.Forms.NumericUpDown; $numMt.Location = New-Object System.Drawing.Point(584, 203); $numMt.Size = New-Object System.Drawing.Size(60, 26); $numMt.Minimum = 1; $numMt.Maximum = 128; $numMt.Value = 16
+    $chkSub = New-Object System.Windows.Forms.CheckBox; $chkSub.Location = New-Object System.Drawing.Point(16, 230); $chkSub.Size = New-Object System.Drawing.Size(250, 22); $chkSub.Text = BL "空のフォルダーも作る" "빈 폴더도 생성"; $chkSub.Checked = $true
+    $chkHidden = New-Object System.Windows.Forms.CheckBox; $chkHidden.Location = New-Object System.Drawing.Point(272, 230); $chkHidden.Size = New-Object System.Drawing.Size(250, 22); $chkHidden.Text = BL "隠し・システムを除外" "숨김・시스템 제외"; $chkHidden.Checked = $false
+    $chkVerify = New-Object System.Windows.Forms.CheckBox; $chkVerify.Location = New-Object System.Drawing.Point(520, 230); $chkVerify.Size = New-Object System.Drawing.Size(190, 22); $chkVerify.Text = BL "ベリファイ（件数・容量照合）" "베리파이（건수・용량 대조）"; $chkVerify.Checked = $false
+    $f.Controls.AddRange(@($chkFast, $chkJ, $lblMt, $numMt, $chkSub, $chkHidden, $chkVerify))
+
+    # 除外フィルター
+    $lblEx = New-Object System.Windows.Forms.Label; $lblEx.Location = New-Object System.Drawing.Point(16, 258); $lblEx.Size = New-Object System.Drawing.Size(90, 22); $lblEx.Text = BL "除外" "제외"
+    $txtEx = New-Object System.Windows.Forms.TextBox; $txtEx.Location = New-Object System.Drawing.Point(110, 254); $txtEx.Size = New-Object System.Drawing.Size(594, 26)
+    $txtEx.Text = '*.tmp ~$* Thumbs.db desktop.ini'
+    $f.Controls.AddRange(@($lblEx, $txtEx))
+    $lblExHint = New-Object System.Windows.Forms.Label; $lblExHint.Location = New-Object System.Drawing.Point(110, 282); $lblExHint.Size = New-Object System.Drawing.Size(594, 18); $lblExHint.ForeColor = [System.Drawing.Color]::FromArgb(130, 140, 150)
+    $lblExHint.Text = BL "スペース区切り。ワイルドカード可（例：*.tmp *.log node_modules）。フォルダー名もここに書けます。" "공백 구분. 와일드카드 가능（예：*.tmp *.log node_modules）. 폴더명도 가능."
+    $f.Controls.Add($lblExHint)
+
+    # 進捗
+    $pb = New-Object System.Windows.Forms.ProgressBar; $pb.Location = New-Object System.Drawing.Point(16, 310); $pb.Size = New-Object System.Drawing.Size(688, 20); $pb.Maximum = 1000
+    $f.Controls.Add($pb)
+    $lblStat = New-Object System.Windows.Forms.Label; $lblStat.Location = New-Object System.Drawing.Point(16, 334); $lblStat.Size = New-Object System.Drawing.Size(688, 22); $lblStat.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $f.Controls.Add($lblStat)
+    $lblEta = New-Object System.Windows.Forms.Label; $lblEta.Location = New-Object System.Drawing.Point(16, 356); $lblEta.Size = New-Object System.Drawing.Size(688, 22); $lblEta.ForeColor = [System.Drawing.Color]::FromArgb(82, 96, 109)
+    $f.Controls.Add($lblEta)
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = 'Vertical'; $tb.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 250)
+    $tb.Location = New-Object System.Drawing.Point(16, 382); $tb.Size = New-Object System.Drawing.Size(688, 190)
+    $f.Controls.Add($tb)
+    $addLog = { param($t) $tb.AppendText((UiText ([string]$t)) + "`r`n") }
+
+    $btnRun = New-Object System.Windows.Forms.Button; $btnRun.Location = New-Object System.Drawing.Point(16, 582); $btnRun.Size = New-Object System.Drawing.Size(180, 40); $btnRun.Text = BL "実行" "실행"
+    $btnRun.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnRun.ForeColor = [System.Drawing.Color]::White; $btnRun.FlatStyle = 'Flat'
+    $btnStop = New-Object System.Windows.Forms.Button; $btnStop.Location = New-Object System.Drawing.Point(204, 582); $btnStop.Size = New-Object System.Drawing.Size(110, 40); $btnStop.Text = BL "中止" "중지"; $btnStop.Enabled = $false
+    $btnClose = New-Object System.Windows.Forms.Button; $btnClose.Location = New-Object System.Drawing.Point(604, 582); $btnClose.Size = New-Object System.Drawing.Size(100, 40); $btnClose.Text = BL "閉じる" "닫기"
+    $btnClose.Add_Click({ $f.Close() })
+    $f.Controls.AddRange(@($btnRun, $btnStop, $btnClose))
+
+    $J = @{ Running = $false; Steps = @(); Index = -1; Proc = $null; Log = ''; LogPos = 0L; LogRest = ''; Done = 0L; Total = 0L; Files = 0; Errors = 0; StepDone = 0L; Cancel = $false; Started = $null; Results = New-Object System.Collections.ArrayList; Verify = $false }
+
+    $btnAddFolder.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        if ($fb.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { if (-not $lst.Items.Contains($fb.SelectedPath)) { [void]$lst.Items.Add($fb.SelectedPath) } }
+    })
+    $btnAddFile.Add_Click({
+        $od = New-Object System.Windows.Forms.OpenFileDialog; $od.Multiselect = $true
+        if ($od.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { foreach ($x in $od.FileNames) { if (-not $lst.Items.Contains($x)) { [void]$lst.Items.Add($x) } } }
+    })
+    $btnDelSrc.Add_Click({ for ($i = $lst.SelectedIndices.Count - 1; $i -ge 0; $i--) { $lst.Items.RemoveAt($lst.SelectedIndices[$i]) } })
+    $btnDstBrowse.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        try { $fb.SelectedPath = $txtDst.Text } catch {}
+        if ($fb.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { $txtDst.Text = $fb.SelectedPath }
+    })
+
+    $fmtGB = { param([int64]$b) if ($b -ge 1GB) { "{0:N1} GB" -f ($b / 1GB) } elseif ($b -ge 1MB) { "{0:N0} MB" -f ($b / 1MB) } else { "{0:N0} KB" -f ($b / 1KB) } }
+    $fmtSpan = { param($sec) if ($null -eq $sec -or $sec -lt 0 -or [double]::IsInfinity([double]$sec) -or [double]::IsNaN([double]$sec)) { return '—' } $ts = [TimeSpan]::FromSeconds([math]::Round([double]$sec)); if ($ts.TotalHours -ge 1) { '{0}:{1:00}:{2:00}' -f [int]$ts.TotalHours, $ts.Minutes, $ts.Seconds } else { '{0}:{1:00}' -f $ts.Minutes, $ts.Seconds } }
+
+    $readLog = {
+        if (-not $J.Log -or -not (Test-Path -LiteralPath $J.Log)) { return }
+        $fs = $null
+        try {
+            $fs = [System.IO.File]::Open($J.Log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            if ($fs.Length -le $J.LogPos) { return }
+            $fs.Position = $J.LogPos
+            $len = [int][math]::Min($fs.Length - $J.LogPos, 4MB); $len -= ($len % 2)
+            if ($len -le 0) { return }
+            $buf = New-Object byte[] $len; $n = $fs.Read($buf, 0, $len); $n -= ($n % 2); $J.LogPos += $n
+            $text = $J.LogRest + [System.Text.Encoding]::Unicode.GetString($buf, 0, $n)
+            $cut = $text.LastIndexOf("`n"); if ($cut -lt 0) { $J.LogRest = $text; return }
+            $J.LogRest = $text.Substring($cut + 1); $text = $text.Substring(0, $cut)
+            foreach ($m in [regex]::Matches($text, '(?m)^\t[^\t\r\n]*\t+\s*(\d+)\t')) { $J.StepDone += [int64]$m.Groups[1].Value; $J.Files++ }
+            $J.Errors += [regex]::Matches($text, '\(0x[0-9A-Fa-f]{8}\)').Count
+        } catch {} finally { if ($fs) { $fs.Dispose() } }
+    }
+
+    $setUi = { param([bool]$run)
+        $btnRun.Enabled = -not $run; $btnStop.Enabled = $run; $btnClose.Enabled = -not $run
+        foreach ($c in @($cmbMode, $lst, $btnAddFolder, $btnAddFile, $btnDelSrc, $txtDst, $btnDstBrowse, $chkFast, $chkJ, $numMt, $chkSub, $chkHidden, $chkVerify, $txtEx)) { $c.Enabled = -not $run }
+    }
+
+    $doVerify = {
+        $ng = 0
+        foreach ($st in $J.Steps) {
+            try {
+                if ($st.IsFile) {
+                    $d = Join-Path $st.Dst (Split-Path $st.SingleFile -Leaf)
+                    if (-not (Test-Path -LiteralPath $d)) { $ng++; & $addLog ("照合NG：" + (Split-Path $st.SingleFile -Leaf) + " がコピー先にありません") }
+                } else {
+                    $sc = @(Get-ChildItem -LiteralPath $st.Src -Recurse -File -Force -ErrorAction SilentlyContinue)
+                    $ssum = ($sc | Measure-Object Length -Sum).Sum
+                    if (Test-Path -LiteralPath $st.Dst) {
+                        $dc = @(Get-ChildItem -LiteralPath $st.Dst -Recurse -File -Force -ErrorAction SilentlyContinue)
+                        $dsum = ($dc | Measure-Object Length -Sum).Sum
+                        if ($dc.Count -lt $sc.Count -or $dsum -lt $ssum) { $ng++; & $addLog ("照合NG：{0}（元 {1}件 → 先 {2}件）" -f (Split-Path $st.Src -Leaf), $sc.Count, $dc.Count) }
+                        else { & $addLog ("照合OK：{0}（{1}件）" -f (Split-Path $st.Src -Leaf), $dc.Count) }
+                    } else { $ng++; & $addLog ("照合NG：" + (Split-Path $st.Src -Leaf) + " がコピー先にありません") }
+                }
+            } catch {}
+            [System.Windows.Forms.Application]::DoEvents()
+        }
+        if ($ng -eq 0) { & $addLog "ベリファイ：すべて一致しました" } else { & $addLog ("ベリファイ：{0} 件で差がありました（ログを確認してください）" -f $ng) }
+    }
+
+    $finish = { param([string]$how)
+        $tm.Stop(); $J.Running = $false
+        $okN = @($J.Results | Where-Object { $_.Ok }).Count; $ngN = @($J.Results | Where-Object { -not $_.Ok }).Count
+        $mins = [math]::Round(((Get-Date) - $J.Started).TotalMinutes, 1)
+        if ($how -eq 'done') { $pb.Value = 1000 }
+        if ($how -eq 'done' -and $J.Verify) { & $addLog ''; & $addLog '--- ベリファイ ---'; & $doVerify }
+        $word = if ($how -eq 'done') { BL "完了" "완료" } else { BL "中止しました" "중지함" }
+        $lblStat.Text = "$word：" + ((BL "{0} 件OK / {1} 件問題あり・{2}・{3} 分" "{0}건 OK / {1}건 문제・{2}・{3}분") -f $okN, $ngN, (& $fmtGB $J.Done), $mins)
+        $lblStat.ForeColor = if ($ngN -eq 0 -and $how -eq 'done') { [System.Drawing.Color]::FromArgb(46, 125, 50) } else { [System.Drawing.Color]::FromArgb(180, 83, 9) }
+        $lblEta.Text = ''
+        & $addLog ("=== {0}（{1} 件OK / {2} 件問題あり・{3}・{4} ファイル・{5} 分） ===" -f $word, $okN, $ngN, (& $fmtGB $J.Done), $J.Files, $mins)
+        Update-Status ("高速コピー：{0} 件OK / {1} 件問題あり（{2}）" -f $okN, $ngN, (& $fmtGB $J.Done)) $(if ($ngN -eq 0 -and $how -eq 'done') { 'OK' } else { 'Warn' })
+        & $setUi $false
+    }
+
+    $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 400
+    $tm.Add_Tick({
+        if ($J.Proc) {
+            & $readLog
+            $cur = $J.Done + $J.StepDone
+            if ($J.Total -gt 0) { $pb.Value = [int][math]::Min(1000, 1000.0 * $cur / $J.Total) }
+            $el = ((Get-Date) - $J.Started).TotalSeconds
+            $spd = if ($el -gt 0) { $cur / $el } else { 0 }
+            $eta = if ($spd -gt 0 -and $J.Total -gt $cur) { ($J.Total - $cur) / $spd } else { -1 }
+            $st = $J.Steps[$J.Index]
+            $lblStat.Text = ("({0}/{1}) {2}" -f ($J.Index + 1), $J.Steps.Count, (UiText $st.Name))
+            $lblEta.Text = ("{0} / {1}　｜　{2}/秒　｜　経過 {3}　｜　残り {4}　｜　{5} ファイル" -f (& $fmtGB $cur), (& $fmtGB $J.Total), (& $fmtGB ([int64]$spd)), (& $fmtSpan $el), (& $fmtSpan $eta), $J.Files)
+            if (-not $J.Proc.HasExited) { return }
+            Start-Sleep -Milliseconds 150; & $readLog
+            $code = $J.Proc.ExitCode; $J.Proc.Dispose(); $J.Proc = $null; $J.Done += $J.StepDone
+            $ok = ($code -lt 8)
+            $detail = if ($ok) { "OK（{0}）" -f (& $fmtGB $J.StepDone) } else { "一部できませんでした（robocopy コード {0}・エラー {1} 件）" -f $code, $J.Errors }
+            [void]$J.Results.Add(@{ Name = $st.Name; Ok = $ok })
+            & $addLog ("{0} {1}：{2}" -f $(if ($ok) { '○' } else { '×' }), $st.Name, $detail)
+        }
+        if ($J.Cancel) { & $finish 'cancel'; return }
+        $J.Index++
+        if ($J.Index -ge $J.Steps.Count) { & $finish 'done'; return }
+        $st = $J.Steps[$J.Index]
+        [System.Windows.Forms.Application]::DoEvents()
+        try {
+            New-Item -ItemType Directory -Path $st.Dst -Force | Out-Null
+            $J.StepDone = 0L; $J.Errors = 0
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+            $psi.Arguments = $st.Args
+            $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+            $J.Proc = [System.Diagnostics.Process]::Start($psi)
+        } catch {
+            [void]$J.Results.Add(@{ Name = $st.Name; Ok = $false }); & $addLog ("× {0}：始められません：{1}" -f $st.Name, $_.Exception.Message)
+        }
+    })
+
+    $btnRun.Add_Click({
+        $sources = @($lst.Items | ForEach-Object { [string]$_ })
+        if (-not $sources.Count) { $script:UiMsg.Show($f, "コピー元を追加してください", (BL "高速コピー" "고속 복사")) | Out-Null; return }
+        $dest = $txtDst.Text.Trim()
+        if (-not $dest) { $script:UiMsg.Show($f, "コピー先を選んでください", (BL "高速コピー" "고속 복사")) | Out-Null; return }
+        $modeKey = $script:FastCopyModes[$cmbMode.SelectedIndex].K
+
+        # 削除をともなうモードは確認
+        if ($modeKey -eq 'sync') {
+            $r = $script:UiMsg.Show($f, "同期モードは、コピー先にしか無いファイル・フォルダーを削除します。よろしいですか？", (BL "高速コピー" "고속 복사"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        } elseif ($modeKey -eq 'move') {
+            $r = $script:UiMsg.Show($f, "移動モードは、コピーが終わったらコピー元を削除します。よろしいですか？", (BL "高速コピー" "고속 복사"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        }
+
+        # 共通フラグ
+        $copyFlags = '/COPY:DAT /DCOPY:T /R:1 /W:1 /XJ'
+        $sub = if ($chkSub.Checked) { '/E' } else { '/S' }
+        $mt = if ($chkFast.Checked) { '/MT:' + [int]$numMt.Value } else { '' }
+        $jf = if ($chkFast.Checked -and $chkJ.Checked) { '/J' } else { '' }
+        $xa = if ($chkHidden.Checked) { '/XA:SH' } else { '' }
+        $modeFlag = switch ($modeKey) {
+            'diff_new'   { '/XC /XN /XO' }
+            'diff_size'  { '' }
+            'diff_newer' { '/XO' }
+            'overwrite'  { '/IS /IT' }
+            'sync'       { '/MIR' }
+            'move'       { '/MOVE' }
+        }
+        $exItems = @($txtEx.Text -split '\s+' | Where-Object { $_ })
+        $xf = @(); $xd = @()
+        foreach ($e in $exItems) { if ($e -match '[\\/]' -or $e -notmatch '[.*?]') { $xd += $e } else { $xf += $e } }
+        $xfS = if ($xf.Count) { '/XF ' + (($xf | ForEach-Object { '"' + $_ + '"' }) -join ' ') } else { '' }
+        $xdS = if ($xd.Count) { '/XD ' + (($xd | ForEach-Object { '"' + $_ + '"' }) -join ' ') } else { '' }
+
+        $J.Log = Join-Path $script:LogDir ("fastcopy_{0}.log" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+        $steps = New-Object System.Collections.ArrayList
+        $roboSrcDirs = New-Object System.Collections.ArrayList
+        $fileBytes = 0L
+        foreach ($srcItem in $sources) {
+            if (-not (Test-Path -LiteralPath $srcItem)) { & $addLog ("－ ありません：" + $srcItem); continue }
+            $isFile = Test-Path -LiteralPath $srcItem -PathType Leaf
+            if ($isFile) {
+                $parent = Split-Path $srcItem -Parent; $leaf = Split-Path $srcItem -Leaf
+                $mf = switch ($modeKey) { 'move' { '/MOV' } 'sync' { '' } default { $modeFlag } }
+                $a = '"{0}" "{1}" "{2}" {3} {4} {5} {6} {7} {8} /NP /NDL /NJH /BYTES /UNILOG+:"{9}"' -f $parent, $dest, $leaf, $copyFlags, $mf, $mt, $jf, $xfS, $xdS, $J.Log
+                [void]$steps.Add(@{ Name = $leaf; Dst = $dest; Args = $a; IsFile = $true; SingleFile = $srcItem; Src = $parent })
+                try { $fileBytes += (Get-Item -LiteralPath $srcItem).Length } catch {}
+            } else {
+                $leaf = Split-Path $srcItem.TrimEnd('\') -Leaf
+                $tgt = Join-Path $dest $leaf
+                $a = '"{0}" "{1}" {2} {3} {4} {5} {6} {7} {8} {9} /NP /NDL /NJH /BYTES /UNILOG+:"{10}"' -f $srcItem.TrimEnd('\'), $tgt.TrimEnd('\'), $sub, $copyFlags, $modeFlag, $mt, $jf, $xa, $xfS, $xdS, $J.Log
+                [void]$steps.Add(@{ Name = $leaf; Dst = $tgt; Args = $a; IsFile = $false; Src = $srcItem })
+                [void]$roboSrcDirs.Add($srcItem)
+            }
+        }
+        if (-not $steps.Count) { & $addLog "コピーする物がありません"; return }
+        # 自分自身への再帰を防ぐ
+        foreach ($st in $steps) { if (-not $st.IsFile -and ($st.Dst.TrimEnd('\') + '\').StartsWith($st.Src.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) { $script:UiMsg.Show($f, ("コピー先がコピー元「{0}」の中にあります。別の場所を選んでください。" -f $st.Name), (BL "高速コピー" "고속 복사")) | Out-Null; return } }
+
+        $tb.Clear()
+        $btnRun.Enabled = $false; $lblStat.Text = BL "大きさを数えています…" "용량 계산 중…"; [System.Windows.Forms.Application]::DoEvents()
+        $sz = Get-FolderSizeLimited -Paths @($roboSrcDirs) -Seconds 60 -SkipOffline
+        $J.Total = [int64]$sz.MB * 1MB + $fileBytes
+        & $addLog ("コピー量：約 {0}{1}（{2} 項目）" -f (& $fmtGB $J.Total), $(if ($sz.Partial) { '以上' } else { '' }), $steps.Count)
+        # 空き容量
+        try {
+            if ($dest -notmatch '^\\\\') {
+                $dv = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($dest))
+                & $addLog ("{0} の空き：{1}（{2}）" -f $dv.Name, (& $fmtGB $dv.AvailableFreeSpace), $dv.DriveFormat)
+                if ($modeKey -ne 'move' -and $J.Total -gt ($dv.AvailableFreeSpace - 256MB)) {
+                    $r = $script:UiMsg.Show($f, "空き容量が足りないかもしれません。続けますか？", (BL "高速コピー" "고속 복사"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $btnRun.Enabled = $true; $lblStat.Text = ''; return }
+                }
+            }
+        } catch {}
+
+        $J.Steps = @($steps); $J.Index = -1; $J.Done = 0L; $J.Files = 0; $J.Cancel = $false; $J.LogPos = 0L; $J.LogRest = ''; $J.Results.Clear(); $J.Verify = [bool]$chkVerify.Checked
+        $J.Running = $true; $J.Started = Get-Date; $pb.Value = 0
+        & $setUi $true
+        & $addLog ("=== {0}：{1} → {2} ===" -f $script:FastCopyModes[$cmbMode.SelectedIndex].Ja, (($sources | ForEach-Object { Split-Path $_ -Leaf }) -join '、'), $dest)
+        $tm.Start()
+    })
+    $btnStop.Add_Click({ $J.Cancel = $true; if ($J.Proc) { try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {} } })
+    $f.Add_FormClosing({ param($s, $e)
+        if ($J.Running) {
+            $r = $script:UiMsg.Show($f, "コピーの途中です。中止して閉じますか？", (BL "高速コピー" "고속 복사"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
+            $J.Cancel = $true; if ($J.Proc) { try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {} }
+        }
+        $tm.Stop()
+    })
+    Set-UiLangTree $f
+    [void]$f.ShowDialog($script:MainForm)
+    $tm.Dispose(); $f.Dispose()
+}
+
+# =====================================================
 # パスワード移行の補助（手動エクスポート）（v1.33.2）
 # =====================================================
 # ブラウザーの保存パスワードは、Windows の本人確認を通さないと書き出せない仕組みになっている。
@@ -10959,9 +11275,10 @@ $btnRunNetwork.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
 # v1.33.0〜：データ移行・作業報告書を追加。v1.33.1：デバイス点検は Go！で毎回行うのでボタンは「その他」へ移した
 $btnRunMigrate     = New-FlatButton (T "btn_migrate")
 $btnRunWorkReport  = New-FlatButton (T "btn_workreport")
+$btnRunFastCopy    = New-FlatButton (T "btn_fastcopy")
 $btnRunDevices     = New-FlatButton (T "btn_devices")
 $btnRunMore        = New-FlatButton (T "btn_more")
-foreach ($b in @($btnRunMigrate, $btnRunWorkReport)) { $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200) }
+foreach ($b in @($btnRunMigrate, $btnRunWorkReport, $btnRunFastCopy)) { $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200) }
 $moreMenu = New-Object System.Windows.Forms.ContextMenuStrip
 $moreMenu.Font = $fontBase
 $miDevices = $moreMenu.Items.Add((T "btn_devices"))
@@ -10974,7 +11291,7 @@ $miMemDiag.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-MemoryDiagnostic 
 $miSmb.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-EnableSmb -Status $statusCb } finally { Set-ToolbarEnabled $true } })
 $miWinUpd.Add_Click({ Set-ToolbarEnabled $false; try { Get-WindowsUpdateStatus -Status $statusCb | Out-Null } finally { Set-ToolbarEnabled $true } })
 $btnRunMore.Add_Click({ $moreMenu.Show($btnRunMore, (New-Object System.Drawing.Point(0, $btnRunMore.Height))) })
-foreach ($b in @($btnRunNetwork, $btnRunBench, $btnRunWorkReport, $btnRunMigrate, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunMore)) {
+foreach ($b in @($btnRunNetwork, $btnRunBench, $btnRunWorkReport, $btnRunMigrate, $btnRunFastCopy, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunMore)) {
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
@@ -11109,6 +11426,7 @@ function Set-ToolbarEnabled {
     $btnRunMigrate.Enabled    = $Enabled
     $btnRunWorkReport.Enabled = $Enabled
     $btnRunDevices.Enabled    = $Enabled
+    $btnRunFastCopy.Enabled   = $Enabled
     $btnRunMore.Enabled       = $Enabled
     # 実行中は設定も開けないようにし、閉じる操作も止める（v1.5.0 フリーズ対策）
     $btnSettings.Enabled = $Enabled
@@ -11192,6 +11510,11 @@ $btnRunMigrate.Add_Click({
 $btnRunWorkReport.Add_Click({
     Set-ToolbarEnabled $false
     try { Show-WorkReportForm } catch { Update-Status ("作業報告書でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
+})
+
+$btnRunFastCopy.Add_Click({
+    Set-ToolbarEnabled $false
+    try { Show-FastCopyForm } catch { Update-Status ("高速コピーでエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
 })
 
 $btnRunDevices.Add_Click({
