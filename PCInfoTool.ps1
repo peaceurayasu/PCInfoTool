@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.33.4
+# v1.33.5
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -232,9 +232,12 @@ param(
 #   【v1.33.4】単体の「高速コピー」ツールをボタンに追加（FastCopy 風）。動作モード（差分・全上書き・
 #     同期・移動）、複数のコピー元、除外フィルター、予測完了時間・速度（MB/秒）・残り時間の表示、
 #     ベリファイ（件数・容量の照合）、同時数の指定に対応。土台は Windows 標準 robocopy。
+#   【v1.33.5】バグ修正。ドライブ直下（H:\ など）をコピー元・先にするとエラーで始められなかった不具合を
+#     修正（コピー先の名前を安全化、robocopy へ渡すパスの作り方を修正、システム領域を自動除外）。
+#     あわせて高速コピーの実行ボタンを try/catch で包み、こけても分かりやすいメッセージを出すように。
 # =====================================================
 
-$script:AppVersion = "1.33.4"
+$script:AppVersion = "1.33.5"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -7109,6 +7112,7 @@ function Show-FastCopyForm {
     })
 
     $btnRun.Add_Click({
+      try {
         $sources = @($lst.Items | ForEach-Object { [string]$_ })
         if (-not $sources.Count) { $script:UiMsg.Show($f, "コピー元を追加してください", (BL "高速コピー" "고속 복사")) | Out-Null; return }
         $dest = $txtDst.Text.Trim()
@@ -7154,13 +7158,34 @@ function Show-FastCopyForm {
             if ($isFile) {
                 $parent = Split-Path $srcItem -Parent; $leaf = Split-Path $srcItem -Leaf
                 $mf = switch ($modeKey) { 'move' { '/MOV' } 'sync' { '' } default { $modeFlag } }
-                $a = '"{0}" "{1}" "{2}" {3} {4} {5} {6} {7} {8} /NP /NDL /NJH /BYTES /UNILOG+:"{9}"' -f $parent, $dest, $leaf, $copyFlags, $mf, $mt, $jf, $xfS, $xdS, $J.Log
+                # ルート直下のファイルは親が "H:\" になりクォートが壊れるので "H:\." にする
+                $roboParent = if ($parent -match '^[A-Za-z]:\\?$') { $parent.Substring(0, 2) + '\.' } else { $parent.TrimEnd('\') }
+                $roboDst = if ($dest -match '^[A-Za-z]:\\?$') { $dest.Substring(0, 2) + '\.' } else { $dest.TrimEnd('\') }
+                $a = '"{0}" "{1}" "{2}" {3} {4} {5} {6} {7} {8} /NP /NDL /NJH /BYTES /UNILOG+:"{9}"' -f $roboParent, $roboDst, $leaf, $copyFlags, $mf, $mt, $jf, $xfS, $xdS, $J.Log
                 [void]$steps.Add(@{ Name = $leaf; Dst = $dest; Args = $a; IsFile = $true; SingleFile = $srcItem; Src = $parent })
                 try { $fileBytes += (Get-Item -LiteralPath $srcItem).Length } catch {}
             } else {
-                $leaf = Split-Path $srcItem.TrimEnd('\') -Leaf
+                $srcTrim = $srcItem.TrimEnd('\')
+                $isDriveRoot = ($srcTrim -match '^[A-Za-z]:$')
+                # コピー先サブフォルダー名を安全に決める（ドライブ直下 H:\ は「Hドライブ」）
+                if ($isDriveRoot) {
+                    $leaf = $srcTrim.Substring(0, 1) + 'ドライブ'
+                } else {
+                    $leaf = Split-Path $srcTrim -Leaf
+                }
+                if (-not $leaf -or $leaf -match '^[A-Za-z]:') { $leaf = ($srcTrim -replace '[:\\/]', '_') }
+                $leaf = ($leaf -replace '[<>:"/\\|?*]', '_').Trim().TrimEnd('.')
+                if (-not $leaf) { $leaf = 'copy' }
                 $tgt = Join-Path $dest $leaf
-                $a = '"{0}" "{1}" {2} {3} {4} {5} {6} {7} {8} {9} /NP /NDL /NJH /BYTES /UNILOG+:"{10}"' -f $srcItem.TrimEnd('\'), $tgt.TrimEnd('\'), $sub, $copyFlags, $modeFlag, $mt, $jf, $xa, $xfS, $xdS, $J.Log
+                # ドライブ直下はシステム領域・ゴミ箱などを除外（アクセス拒否でコケないように）
+                $xdRoot = ''
+                if ($isDriveRoot) {
+                    $rootEx = @('System Volume Information', '$RECYCLE.BIN', '$WinREAgent', 'found.000', 'Recovery', 'Config.Msi', 'MSOCache')
+                    $xdRoot = '/XD ' + (($rootEx | ForEach-Object { '"' + (Join-Path $srcTrim $_) + '"' }) -join ' ')
+                }
+                # robocopy は "H:"（\なし）だとドライブのカレント位置を指すので、直下は "H:\" を渡す
+                $roboSrc = if ($isDriveRoot) { $srcTrim + '\.' } else { $srcTrim }
+                $a = '"{0}" "{1}" {2} {3} {4} {5} {6} {7} {8} {9} {10} /NP /NDL /NJH /BYTES /UNILOG+:"{11}"' -f $roboSrc, $tgt.TrimEnd('\'), $sub, $copyFlags, $modeFlag, $mt, $jf, $xa, $xfS, $xdS, $xdRoot, $J.Log
                 [void]$steps.Add(@{ Name = $leaf; Dst = $tgt; Args = $a; IsFile = $false; Src = $srcItem })
                 [void]$roboSrcDirs.Add($srcItem)
             }
@@ -7191,6 +7216,12 @@ function Show-FastCopyForm {
         & $setUi $true
         & $addLog ("=== {0}：{1} → {2} ===" -f $script:FastCopyModes[$cmbMode.SelectedIndex].Ja, (($sources | ForEach-Object { Split-Path $_ -Leaf }) -join '、'), $dest)
         $tm.Start()
+      } catch {
+        try { if ($J.Proc -and -not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {}
+        $J.Running = $false; try { $tm.Stop() } catch {}
+        & $setUi $false
+        $script:UiMsg.Show($f, ("開始できませんでした：" + $_.Exception.Message), (BL "高速コピー" "고속 복사")) | Out-Null
+      }
     })
     $btnStop.Add_Click({ $J.Cancel = $true; if ($J.Proc) { try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {} } })
     $f.Add_FormClosing({ param($s, $e)
@@ -7663,7 +7694,9 @@ function Show-DataMigrationForm {
                 $mt = if ($M.Fast) { '/MT:16' } else { '' }
                 $big = ($st.Key -in @('videos', 'music', 'onedrive', 'extra', 'other')) -or ($st.Label -match 'PST')
                 $jf = if ($M.Fast -and $big) { '/J' } else { '' }
-                $a = '"{0}" "{1}" {2} /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ {3} /XX {4} {5} {6} {7} /NP /NDL /NJH /BYTES /XF desktop.ini Thumbs.db ~$* *.tmp /UNILOG+:"{8}"' -f $st.Src.TrimEnd('\'), $st.Dst.TrimEnd('\'), $files, $xa, $extra, $xd, $mt, $jf, $M.Log
+                # robocopy は "D:"（\なし）だとドライブのカレント位置を指すので、ドライブ直下は "D:\." を渡す
+                $roboSrc = if ($st.Src -match '^[A-Za-z]:\\?$') { $st.Src.Substring(0, 2) + '\.' } else { $st.Src.TrimEnd('\') }
+                $a = '"{0}" "{1}" {2} /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ {3} /XX {4} {5} {6} {7} /NP /NDL /NJH /BYTES /XF desktop.ini Thumbs.db ~$* *.tmp /UNILOG+:"{8}"' -f $roboSrc, $st.Dst.TrimEnd('\'), $files, $xa, $extra, $xd, $mt, $jf, $M.Log
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = Join-Path $env:SystemRoot 'System32\robocopy.exe'
                 $psi.Arguments = $a
