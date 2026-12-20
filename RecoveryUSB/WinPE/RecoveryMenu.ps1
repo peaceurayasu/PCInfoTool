@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.2.0'
+$script:RecVersion = '2.3.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -153,15 +153,15 @@ $script:Str = @{
         pw_ng           = 'パスワードを空にする設定ができませんでした。'
         pw_ok           = 'パスワードを空にする予約をしました：{0}'
         pw_done         = '設定しました。USB を抜いて Windows を起動してください。`n起動のとき黒い画面が少し出たあと、パスワードなしでサインインできます。'
-        sec_first       = '  まず試す'
-        sec_boot        = '  起動しない・ループする'
-        sec_disk        = '  ディスク・ファイル'
+        sec_first       = '  まずはここから'
+        sec_boot        = '  起動・Windows'
+        sec_disk        = '  ディスク・ハード'
         sec_drv         = '  ドライバー・ログ'
-        sec_acct        = '  データ・アカウント'
+        sec_acct        = '  アカウント・ログ'
         sec_mode        = '  セーフモード・回復環境'
         sec_loaner      = '  代替機（貸し出し）'
-        lbl_auto        = 'おまかせ修復（まずこれ）'
-        lbl_scan        = 'PC の状態を調べる（何も変えない）'
+        lbl_auto        = 'おまかせ修復'
+        lbl_scan        = 'PC の状態を調べる'
         lbl_memtest     = 'メモリを調べる（次の起動で診断）'
         lbl_boot        = '起動の仕組みを直す'
         lbl_diag        = '自動修復ループを止めて原因を見る'
@@ -181,13 +181,25 @@ $script:Str = @{
         lbl_winre       = '純正の回復環境で再起動'
         lbl_imgsave     = 'イメージを保存（貸出前）'
         lbl_imgrestore  = 'イメージから戻す（返却後）'
-        tip_auto        = 'ディスク・起動の設定・レジストリ・ドライバー・ブルースクリーン・イベントログを詳しく調べて、原因に合う修復を選んで実行し、直ったか確かめる。'
-        tip_scan        = '詳しく調べて結果と診断レポートを出すだけ。PC には何も書き込まない。'
+        tip_auto        = 'ディスク・起動の設定・レジストリ・ドライバー・Windows Update・ブルースクリーン・イベントログを詳しく調べて、原因に合う修復を選んで実行し、直ったか確かめる。結果は HTML のレポートになる。'
+        tip_scan        = '詳しく調べて結果と診断レポート（HTML）を出すだけ。PC には何も書き込まない。'
         tip_memtest     = '次の 1 回だけ、Windows の代わりに Windows メモリ診断を起動する（10〜20 分）。'
         tip_boot        = 'bcdboot で起動情報を作り直す。EFI が無ければ作る、セーフブート解除、壊れた BCD の作り直しも。'
         tip_diag        = '「自動修復」がくり返し出て進まないのを止めて、最後のブルースクリーンの原因（停止コード）を表示する。'
         tip_regfix      = '「レジストリを読み込めません」等のとき、バックアップ（RegBack）から戻す。'
         tip_revert      = '途中で止まった更新を取り消す（DISM /RevertPendingActions）。'
+        sub_auto        = '調べて、原因に合う修復を選んで実行する（まずこれ）'
+        sub_scan        = '何も変えずに、診断レポート（HTML）を作る'
+        lbl_data        = 'データの退避・救出'
+        sub_data        = 'バックアップ・壊れかけのディスク・ごみ箱・消えたファイル'
+        lbl_loaner      = '代替機のイメージ'
+        sub_loaner      = '貸し出し前に保存・返却後に元へ戻す'
+        tip_data        = 'ふつうのバックアップのほか、壊れかけのディスクからの救出、ごみ箱から戻す、場所を問わず写真・書類を探す、消えたファイルの復元（PhotoRec）。'
+        tip_loaner      = '代替機の中身をまるごと保存しておき、返却されたら元に戻す。'
+        adv_show        = '詳しい道具を表示する  ▼'
+        adv_hide        = '詳しい道具を隠す  ▲'
+        lbl_wufix       = 'Windows Update の失敗を直す'
+        tip_wufix       = '途中で止まった更新の取り消し・部品ストアの「処理中」の印の削除・更新のダウンロード置き場（SoftwareDistribution・catroot2）のリセットをまとめて行う。「更新を構成できませんでした」のくり返しに。'
         tip_removepkg   = '最近入った更新プログラムを一覧から選んで外す。'
         tip_chkdsk      = 'ディスクのファイルシステムの傷を直す（chkdsk /f、念入りは /r）。'
         tip_sfc         = 'DISM と SFC でシステムファイルを直す。USB の install.wim を材料に使う。'
@@ -435,15 +447,15 @@ $script:Str = @{
         pw_ng           = '비밀번호를 비우는 설정을 하지 못했습니다.'
         pw_ok           = '비밀번호를 비우는 예약을 했습니다：{0}'
         pw_done         = '설정했습니다. USB를 빼고 Windows를 부팅하세요.`n부팅할 때 검은 화면이 잠깐 나온 뒤 비밀번호 없이 로그인할 수 있습니다.'
-        sec_first       = '  먼저 시도'
-        sec_boot        = '  부팅 안 됨・반복'
-        sec_disk        = '  디스크・파일'
+        sec_first       = '  여기서 시작'
+        sec_boot        = '  부팅・Windows'
+        sec_disk        = '  디스크・하드웨어'
         sec_drv         = '  드라이버・로그'
-        sec_acct        = '  데이터・계정'
+        sec_acct        = '  계정・로그'
         sec_mode        = '  안전 모드・복구 환경'
         sec_loaner      = '  대체기（대여）'
-        lbl_auto        = '자동 복구（먼저 이것）'
-        lbl_scan        = 'PC 상태 조사（아무것도 바꾸지 않음）'
+        lbl_auto        = '자동 복구'
+        lbl_scan        = 'PC 상태 조사'
         lbl_memtest     = '메모리 검사（다음 부팅 시 진단）'
         lbl_boot        = '부팅 구성 복구'
         lbl_diag        = '자동 복구 루프 중지 후 원인 보기'
@@ -463,13 +475,25 @@ $script:Str = @{
         lbl_winre       = '기본 복구 환경으로 재시작'
         lbl_imgsave     = '이미지 저장（대여 전）'
         lbl_imgrestore  = '이미지로 되돌리기（반납 후）'
-        tip_auto        = '디스크・부팅 설정・레지스트리・드라이버・블루스크린・이벤트 로그를 자세히 조사하고, 원인에 맞는 복구를 골라 실행한 뒤 확인.'
-        tip_scan        = '자세히 조사해서 결과와 진단 보고서만 출력. PC에는 아무것도 쓰지 않음.'
+        tip_auto        = '디스크・부팅 설정・레지스트리・드라이버・Windows Update・블루스크린・이벤트 로그를 자세히 조사하고, 원인에 맞는 복구를 골라 실행한 뒤 확인. 결과는 HTML 보고서로 저장.'
+        tip_scan        = '자세히 조사해서 결과와 진단 보고서（HTML）만 출력. PC에는 아무것도 쓰지 않음.'
         tip_memtest     = '다음 1회만 Windows 대신 Windows 메모리 진단 실행（10〜20분）.'
         tip_boot        = 'bcdboot로 부팅 정보 재작성. EFI 없으면 생성, 안전 부팅 해제, 손상된 BCD 재작성도.'
         tip_diag        = '「자동 복구」가 반복되어 진행 안 되는 것을 멈추고, 마지막 블루스크린 원인（정지 코드）을 표시.'
         tip_regfix      = '「레지스트리를 읽을 수 없습니다」등일 때 백업（RegBack）에서 되돌림.'
         tip_revert      = '중단된 업데이트를 취소（DISM /RevertPendingActions）.'
+        sub_auto        = '조사하고 원인에 맞는 복구를 골라 실행（먼저 이것）'
+        sub_scan        = '아무것도 바꾸지 않고 진단 보고서（HTML）작성'
+        lbl_data        = '데이터 백업・구출'
+        sub_data        = '백업・고장 나는 디스크・휴지통・사라진 파일'
+        lbl_loaner      = '대체기 이미지'
+        sub_loaner      = '대여 전에 저장・반납 후 원래대로'
+        tip_data        = '일반 백업 외에 고장 나는 디스크에서 구출, 휴지통에서 되돌리기, 위치와 관계없이 사진・문서 찾기, 사라진 파일 복원（PhotoRec）.'
+        tip_loaner      = '대체기 내용을 통째로 저장해 두고, 반납되면 원래대로 되돌림.'
+        adv_show        = '자세한 도구 표시  ▼'
+        adv_hide        = '자세한 도구 숨기기  ▲'
+        lbl_wufix       = 'Windows Update 실패 복구'
+        tip_wufix       = '중단된 업데이트 취소・구성 요소 저장소의「처리 중」표시 삭제・업데이트 다운로드 폴더（SoftwareDistribution・catroot2）재설정을 한 번에. 「업데이트를 구성할 수 없습니다」반복에.'
         tip_removepkg   = '최근 설치된 업데이트를 목록에서 골라 제거.'
         tip_chkdsk      = '디스크 파일 시스템 손상 복구（chkdsk /f, 정밀은 /r）.'
         tip_sfc         = 'DISM와 SFC로 시스템 파일 복구. USB의 install.wim을 재료로 사용.'
@@ -641,6 +665,7 @@ $script:ActNames = @{
     bootloop = '自動修復ループの停止と原因調査'; regfix = 'レジストリの修復'; freespace = '空き容量の確保'
     smart = 'ディスクの健康状態'; driver = 'ドライバーの削除'; adminon = '管理者の有効化'
     scan = 'PC の状態の調査'; memtest = 'メモリ診断の予約'
+    wufix = 'Windows Update の修復'; recycle = 'ごみ箱から取り出し'; hunt = '写真・書類の救出'; photorec = '消えたファイルの復元'; rescue = '壊れかけのディスクから救出'
 }
 
 # -----------------------------------------------------
@@ -720,7 +745,14 @@ $script:ProgressLabel = $null
 function Write-Act {
     param([string]$Text, [string]$Level = 'Info')
     $line = '[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $Text
-    try { Add-Content -LiteralPath $script:ActionLogFile -Value $line -Encoding UTF8 } catch {}
+    try {
+        if (-not $script:ActWriter) {
+            $fs = New-Object System.IO.FileStream($script:ActionLogFile, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            $script:ActWriter = New-Object System.IO.StreamWriter($fs, (New-Object System.Text.UTF8Encoding($true)))
+            $script:ActWriter.AutoFlush = $true
+        }
+        $script:ActWriter.WriteLine($line)
+    } catch { $script:ActWriter = $null }
     if ($script:LogBox) {
         $color = switch ($Level) {
             'OK'    { [System.Drawing.Color]::ForestGreen }
@@ -815,52 +847,36 @@ function Invoke-Tool {
 # -----------------------------------------------------
 # 直す Windows を探す（WinPE ではドライブ文字がずれるので、中身で見分ける）
 # -----------------------------------------------------
-function Get-RegValueFromHive([string]$Hive, [string]$SubKey, [string]$Name) {
-    try {
-        $out = & reg.exe query ("{0}\{1}" -f $Hive, $SubKey) /v $Name 2>$null
-        foreach ($l in $out) {
-            if ($l -match ('^\s*' + [regex]::Escape($Name) + '\s+(REG_\w+)\s+(.*)$')) {
-                $type = $Matches[1]; $val = $Matches[2].Trim()
-                if ($type -eq 'REG_DWORD' -and $val -match '^0x([0-9a-fA-F]+)$') { return [string][Convert]::ToInt64($Matches[1], 16) }
-                return $val
-            }
-        }
-    } catch {}
-    return $null
-}
-
 function Get-OfflineWindowsInfo([string]$Letter) {
     $info = @{ Letter = $Letter; Product = 'Windows'; Build = ''; BuildNum = 0; Name = ''; Locked = $false; SizeGB = 0 }
     try {
         $di = New-Object System.IO.DriveInfo($Letter)
         $info.SizeGB = [Math]::Round($di.TotalSize / 1GB)
     } catch {}
-    $hs = 'HKLM\PCR_SOFT'
-    $hy = 'HKLM\PCR_SYS'
-    try {
-        & reg.exe load $hs (Join-Path $Letter 'Windows\System32\config\SOFTWARE') 2>$null | Out-Null
-        $cv = 'Microsoft\Windows NT\CurrentVersion'
-        $pn = Get-RegValueFromHive $hs $cv 'ProductName'
-        $dv = Get-RegValueFromHive $hs $cv 'DisplayVersion'
-        $cb = Get-RegValueFromHive $hs $cv 'CurrentBuild'
-        $ubr = Get-RegValueFromHive $hs $cv 'UBR'
-        if ($cb) {
-            $info.BuildNum = [int]$cb
-            $info.Build = $(if ($ubr) { "$cb.$ubr" } else { $cb })
-        }
-        if ($pn) {
-            # Windows 11 でもレジストリには「Windows 10」と書かれているので直す
-            if ($info.BuildNum -ge 22000) { $pn = $pn -replace 'Windows 10', 'Windows 11' }
-            $info.Product = $pn + $(if ($dv) { " $dv" } else { '' })
-        }
-    } catch {} finally { & reg.exe unload $hs 2>$null | Out-Null }
-    try {
-        & reg.exe load $hy (Join-Path $Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
-        $cur = Get-RegValueFromHive $hy 'Select' 'Current'
-        $cs = if ($cur) { 'ControlSet{0:D3}' -f [int]$cur } else { 'ControlSet001' }
-        $nm = Get-RegValueFromHive $hy "$cs\Control\ComputerName\ComputerName" 'ComputerName'
-        if ($nm) { $info.Name = $nm }
-    } catch {} finally { & reg.exe unload $hy 2>$null | Out-Null }
+    & reg.exe load 'HKLM\PCR_SOFT' (Join-Path $Letter 'Windows\System32\config\SOFTWARE') 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        try {
+            $cv = Get-ItemProperty -LiteralPath 'HKLM:\PCR_SOFT\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+            if ($cv.CurrentBuild) {
+                $info.BuildNum = [int]$cv.CurrentBuild
+                $info.Build = $(if ($null -ne $cv.UBR) { '{0}.{1}' -f $cv.CurrentBuild, $cv.UBR } else { [string]$cv.CurrentBuild })
+            }
+            if ($cv.ProductName) {
+                # Windows 11 でもレジストリには「Windows 10」と書かれているので直す
+                $pn = [string]$cv.ProductName
+                if ($info.BuildNum -ge 22000) { $pn = $pn -replace 'Windows 10', 'Windows 11' }
+                $info.Product = $pn + $(if ($cv.DisplayVersion) { ' ' + $cv.DisplayVersion } else { '' })
+            }
+        } catch {} finally { $cv = $null; [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload 'HKLM\PCR_SOFT' 2>$null | Out-Null }
+    }
+    & reg.exe load 'HKLM\PCR_SYS' (Join-Path $Letter 'Windows\System32\config\SYSTEM') 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        try {
+            $cur = 1; try { $cur = [int](Get-ItemProperty -LiteralPath 'HKLM:\PCR_SYS\Select' -ErrorAction Stop).Current } catch {}
+            $nm = (Get-ItemProperty -LiteralPath ('HKLM:\PCR_SYS\ControlSet{0:D3}\Control\ComputerName\ComputerName' -f $cur) -ErrorAction SilentlyContinue).ComputerName
+            if ($nm) { $info.Name = [string]$nm }
+        } catch {} finally { [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload 'HKLM\PCR_SYS' 2>$null | Out-Null }
+    }
     return $info
 }
 
@@ -1276,7 +1292,7 @@ function Invoke-BackupCopy([string]$S, [string]$D, [string[]]$Files = @(), [swit
     if (-not (Test-Path -LiteralPath $S)) { return 0 }
     $f = (@($Files) | ForEach-Object { '"{0}"' -f $_ }) -join ' '
     $opt = if ($Tree) { '/E /XJ' } else { '' }
-    $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" {2} {3} /R:1 /W:1 /NP /NFL /NDL /NJH /NJS /COPY:DAT /DCOPY:T /A-:SH /LOG+:"{4}"' -f $S, $D, $f, $opt, $script:BkLog)
+    $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" {2} {3} {5} /NP /NFL /NDL /NJH /NJS /COPY:DAT /DCOPY:T /A-:SH /LOG+:"{4}"' -f $S, $D, $f, $opt, $script:BkLog, $(if ($script:BkRetry) { $script:BkRetry } else { '/R:1 /W:1' }))
     if ($code -ge 8 -and $code -gt $script:BkWorst) { $script:BkWorst = $code }
     return $code
 }
@@ -1613,7 +1629,7 @@ function Write-BackupReadme([string]$Root, [hashtable]$Done) {
     [System.IO.File]::WriteAllText((Join-Path $Root '戻し方.txt'), ($t -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
 }
 
-function Invoke-Backup($T) {
+function Invoke-Backup($T, [switch]$Rescue) {
     $users = @()
     try {
         $users = @(Get-ChildItem -LiteralPath (Join-Path $T.Letter 'Users') -Directory -Force -ErrorAction Stop |
@@ -1624,7 +1640,7 @@ function Invoke-Backup($T) {
     if ($dests.Count -eq 0) { Show-Msg (L 'k_no_dest') 'err_title' 'Warning' | Out-Null; return 1 }
 
     $d = New-Object System.Windows.Forms.Form
-    $d.Text = L 'k_title'; $d.ClientSize = New-Object System.Drawing.Size(620, 500); $d.StartPosition = 'CenterParent'
+    $d.Text = $(if ($Rescue) { J '壊れかけのディスクから救出する' '고장 나는 디스크에서 구출' } else { L 'k_title' }); $d.ClientSize = New-Object System.Drawing.Size(620, 500); $d.StartPosition = 'CenterParent'
     $d.Font = $script:UiFont; $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.FormBorderStyle = 'FixedDialog'
     $l1 = New-Object System.Windows.Forms.Label; $l1.Text = L 'k_user'; $l1.SetBounds(16, 18, 120, 24)
     $cu = New-Object System.Windows.Forms.ComboBox; $cu.DropDownStyle = 'DropDownList'; $cu.SetBounds(140, 14, 460, 26)
@@ -1676,6 +1692,10 @@ function Invoke-Backup($T) {
     $src = Join-Path $T.Letter ('Users\' + $user)
     $script:BkLog = Join-Path $script:SessionDir ('robocopy_' + $user + '.log')
     $script:BkWorst = 0
+    # 救出モード：読めないファイルで待たない（再試行なし）・同時に読まない（壊れかけのディスクに負担をかけない）
+    $script:BkRetry = if ($Rescue) { '/R:0 /W:0' } else { '/R:1 /W:1' }
+    $mt = if ($Rescue) { '' } else { '/MT:8' }
+    if ($Rescue) { Write-Act (J '救出モード：読めないファイルは飛ばして先へ進みます。終わったら、読めなかった数を表示します' '구출 모드：읽을 수 없는 파일은 건너뜁니다. 끝나면 읽지 못한 수를 표시합니다') 'Info' }
     $items = @()
     foreach ($fo in $selFolders) { $items += @{ S = (Join-Path $src $fo); D = (Join-Path $root $fo) } }
     if ($want.OneDrive) {
@@ -1685,7 +1705,7 @@ function Invoke-Backup($T) {
     }
     foreach ($it in $items) {
         if (-not (Test-Path -LiteralPath $it.S)) { continue }
-        $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" /E /XJ /R:1 /W:1 /MT:8 /NP /NFL /NDL /COPY:DAT /DCOPY:T /TEE /LOG+:"{2}"' -f $it.S, $it.D, $script:BkLog)
+        $code = Invoke-Tool 'robocopy.exe' ('"{0}" "{1}" /E /XJ {2} {3} /NP /NFL /NDL /COPY:DAT /DCOPY:T /TEE /LOG+:"{4}"' -f $it.S, $it.D, $script:BkRetry, $mt, $script:BkLog)
         if ($code -ge 8 -and $code -gt $script:BkWorst) { $script:BkWorst = $code }
     }
     $done = @{}
@@ -1710,7 +1730,14 @@ function Invoke-Backup($T) {
         if ($o.Count) { $done.Misc = $true; $parts += ($o -join '・'); Write-Act ((L 's_bk_misc') -f ($o -join '、')) 'OK' }
     }
     Write-BackupReadme $root $done
+    $script:BkRetry = $null
     $extra = if ($parts) { '（' + ($parts -join '・') + '）' } else { '' }
+    if ($Rescue) {
+        $nf = 0; try { $nf = @(Select-String -LiteralPath $script:BkLog -Pattern 'ERROR \d+ \(0x' -ErrorAction Stop).Count } catch {}
+        if ($nf) { Write-Act (J ('読めなかったファイル：{0} 個（一覧は {1}）。大事なファイルが含まれていたら、「消えたファイルを復元」や専門業者を検討' -f $nf, $script:BkLog) ('읽지 못한 파일：{0}개（목록은 {1}）' -f $nf, $script:BkLog)) 'Warn' }
+        else { Write-Act (J '読めなかったファイルはありません' '읽지 못한 파일이 없습니다') 'OK' }
+        $extra += "（救出モード・読めなかった $nf 個）"
+    }
     $worst = $script:BkWorst
     if ($worst -ge 8) {
         Write-Act ((L 's_backup_ng') -f $worst) 'Warn'
@@ -2551,6 +2578,7 @@ function Complete-Session {
             New-Item -ItemType Directory -Path $ldir -Force | Out-Null
             $summary = '回復USB（{0}）：{1}' -f (Get-Date -Format 'yyyy/MM/dd HH:mm'), ($script:Actions -join '、')
             [System.IO.File]::WriteAllText((Join-Path $dir 'recovery_last.txt'), $summary, (New-Object System.Text.UTF8Encoding($true)))
+            if ($script:ActWriter) { try { $script:ActWriter.Dispose() } catch {}; $script:ActWriter = $null }   # 開いたままだとコピーできない
             if (Test-Path -LiteralPath $script:ActionLogFile) {
                 Copy-Item -LiteralPath $script:ActionLogFile -Destination (Join-Path $ldir ('recovery_{0}.log' -f $script:SessionStamp)) -Force -ErrorAction SilentlyContinue
             }
@@ -2653,10 +2681,10 @@ $script:BugAdvice = @{
     0x7A       = @{ Ja = 'ディスクから読み込めなかった（不良セクター・ケーブル・寿命。メモリのこともある）'; Ko = '디스크에서 읽지 못함（불량 섹터・케이블・수명. 메모리일 수도 있음）'; Fix = @('chkdsk', 'memtest') }
     0x77       = @{ Ja = 'ディスクから読み込めなかった（不良セクター・ケーブル・寿命）'; Ko = '디스크에서 읽지 못함（불량 섹터・케이블・수명）'; Fix = @('chkdsk') }
     0x154      = @{ Ja = 'ストレージ（SSD）の異常'; Ko = '스토리지（SSD）이상'; Fix = @('chkdsk') }
-    0xEF       = @{ Ja = '大事な Windows のプロセスが落ちた（システムファイル・更新・レジストリの破損）'; Ko = '중요한 Windows 프로세스 종료（시스템 파일・업데이트・레지스트리 손상）'; Fix = @('revert', 'sfc') }
+    0xEF       = @{ Ja = '大事な Windows のプロセスが落ちた（システムファイル・更新・レジストリの破損）'; Ko = '중요한 Windows 프로세스 종료（시스템 파일・업데이트・레지스트리 손상）'; Fix = @('wufix', 'sfc') }
     0xF4       = @{ Ja = '大事な Windows のプロセスが落ちた（システムファイルの破損・ディスク）'; Ko = '중요한 Windows 프로세스 종료（시스템 파일 손상・디스크）'; Fix = @('sfc', 'chkdsk') }
-    0xC000021A = @{ Ja = 'Windows の中心のプロセスが落ちた（更新の失敗・システムファイルの破損）'; Ko = 'Windows 핵심 프로세스 종료（업데이트 실패・시스템 파일 손상）'; Fix = @('revert', 'removepkg', 'sfc') }
-    0x6B       = @{ Ja = 'Windows の起動の初期化に失敗（システムファイル・更新の破損）'; Ko = 'Windows 부팅 초기화 실패（시스템 파일・업데이트 손상）'; Fix = @('revert', 'sfc') }
+    0xC000021A = @{ Ja = 'Windows の中心のプロセスが落ちた（更新の失敗・システムファイルの破損）'; Ko = 'Windows 핵심 프로세스 종료（업데이트 실패・시스템 파일 손상）'; Fix = @('wufix', 'removepkg', 'sfc') }
+    0x6B       = @{ Ja = 'Windows の起動の初期化に失敗（システムファイル・更新の破損）'; Ko = 'Windows 부팅 초기화 실패（시스템 파일・업데이트 손상）'; Fix = @('wufix', 'sfc') }
     0x1A       = @{ Ja = 'メモリ管理のエラー（メモリの故障かドライバー）'; Ko = '메모리 관리 오류（메모리 고장 또는 드라이버）'; Fix = @('memtest', 'driver') }
     0x4E       = @{ Ja = 'メモリの異常（メモリの故障かドライバー）'; Ko = '메모리 이상（메모리 고장 또는 드라이버）'; Fix = @('memtest', 'driver') }
     0x50       = @{ Ja = 'メモリやドライバーの不具合'; Ko = '메모리・드라이버 문제'; Fix = @('memtest', 'driver') }
@@ -2674,13 +2702,13 @@ $script:BugAdvice = @{
 }
 
 # 修復の順番と名前
-$script:FixOrder = @('hiber', 'filters', 'stordrv', 'regfix', 'revert', 'freespace', 'chkdsk', 'boot', 'loopoff', 'sfc', 'removepkg', 'driver', 'memtest')
+$script:FixOrder = @('hiber', 'filters', 'stordrv', 'regfix', 'wufix', 'freespace', 'chkdsk', 'boot', 'loopoff', 'sfc', 'removepkg', 'driver', 'memtest')
 $script:FixNames = @{
     hiber     = @('休止状態（高速スタートアップ）を解除する', '최대 절전（빠른 시작）해제')
     filters   = @('ディスクのフィルターから、無いドライバーの登録を外す', '디스크 필터에서 없는 드라이버 등록 제거')
     stordrv   = @('ストレージドライバー（AHCI・NVMe）を起動時に読み込むようにする', '스토리지 드라이버（AHCI・NVMe）를 부팅 시 로드하도록 설정')
     regfix    = @('レジストリをバックアップ（RegBack）から戻す', '레지스트리를 백업（RegBack）에서 되돌리기')
-    revert    = @('止まった更新を取り消す', '중단된 업데이트 취소')
+    wufix     = @('Windows Update の失敗を片付ける（止まった更新の取り消しを含む）', 'Windows Update 실패 정리（중단된 업데이트 취소 포함）')
     freespace = @('空き容量を作る（消すものを選ぶ）', '빈 공간 확보（지울 항목 선택）')
     chkdsk    = @('ディスクのエラーチェック（chkdsk /f）', '디스크 오류 검사（chkdsk /f）')
     boot      = @('起動の仕組みを作り直す', '부팅 구성 다시 만들기')
@@ -2706,7 +2734,7 @@ function Get-TargetFirmware($T) {
     return (Get-FirmwareType)
 }
 
-function New-Dx { return @{ Findings = New-Object System.Collections.ArrayList; Rec = @{}; Human = New-Object System.Collections.ArrayList; DiskBad = $false; FilterFix = @(); StorFix = @(); RegUsable = $false; Err = 0; Warn = 0 } }
+function New-Dx { return @{ Findings = New-Object System.Collections.ArrayList; Rec = @{}; Human = New-Object System.Collections.ArrayList; DiskBad = $false; FilterFix = @(); StorFix = @(); RegUsable = $false; Err = 0; Warn = 0; Pc = ''; CompFlags = @() } }
 function Add-Dx($Dx, [string]$Level, [string]$Text, [string]$Fix = '', [string]$Reason = '') {
     [void]$Dx.Findings.Add(('[{0}] {1}' -f $Level, $Text))
     if ($Level -eq 'Error') { $Dx.Err++ } elseif ($Level -eq 'Warn') { $Dx.Warn++ }
@@ -2718,6 +2746,7 @@ function Add-DxRec($Dx, [string]$Fix, [string]$Reason) {
     if ($Reason -and -not $Dx.Rec[$Fix].Contains($Reason)) { [void]$Dx.Rec[$Fix].Add($Reason) }
 }
 function Add-DxHuman($Dx, [string]$Text) { if (-not $Dx.Human.Contains($Text)) { [void]$Dx.Human.Add($Text) } }
+function Add-DxSec($Dx, [string]$Title) { [void]$Dx.Findings.Add('[Sec] ' + $Title); Write-Act ('■ ' + $Title) 'Info' }
 
 function Read-MiniDump($File) {
     $info = @{ File = $File.Name; When = $File.LastWriteTime.ToString('yyyy/MM/dd HH:mm'); Code = $null; Name = ''; Params = @() }
@@ -2830,23 +2859,26 @@ function Test-BootConfig($T, $Dx) {
 }
 
 function Invoke-Diagnose($T) {
+    Clear-PcrHives   # 前の作業で外れなかったレジストリが残っていると「壊れている」と誤判定する
     $dx = New-Dx
     $cfg = Join-Path $T.Letter 'Windows\System32\config'
     $lastRun = $null
     try { $lastRun = (Get-Item -LiteralPath (Join-Path $cfg 'SYSTEM') -Force -ErrorAction Stop).LastWriteTime } catch {}
 
     # ---- PC ----
-    Write-Act (J '■ PC' '■ PC') 'Info'
+    Add-DxSec $dx (J 'PC' 'PC')
     try {
         $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
         $bios = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue
+        $dx.Pc = '{0} {1}  ／ RAM {2}GB' -f $cs.Manufacturer, $cs.Model, [Math]::Round($cs.TotalPhysicalMemory / 1GB)
         Add-Dx $dx 'Info' ('{0} {1}  ／ RAM {2}GB ／ BIOS {3}（{4}）' -f $cs.Manufacturer, $cs.Model, [Math]::Round($cs.TotalPhysicalMemory / 1GB), $bios.SMBIOSBIOSVersion, $(if ($bios.ReleaseDate) { ([datetime]$bios.ReleaseDate).ToString('yyyy/MM/dd') } else { '-' }))
     } catch {}
     Add-Dx $dx 'Info' ('Windows：{0} {1}' -f $T.Product, $T.Build)
+    $dx.Pc = (($dx.Pc, ('{0} {1}' -f $T.Product, $T.Build)) | Where-Object { $_ }) -join '  ／ '
     if ($lastRun) { Add-Dx $dx 'Info' (J ('最後に Windows が動いた日時（目安）：{0}' -f $lastRun.ToString('yyyy/MM/dd HH:mm')) ('마지막으로 Windows가 동작한 시각（참고）：{0}' -f $lastRun.ToString('yyyy/MM/dd HH:mm'))) }
 
     # ---- ディスク ----
-    Write-Act (J '■ ディスク' '■ 디스크') 'Info'
+    Add-DxSec $dx (J 'ディスク' '디스크')
     $disk = $null
     try { $wp = Get-Partition -DriveLetter $T.Letter.Substring(0, 1) -ErrorAction Stop; $disk = Get-Disk -Number $wp.DiskNumber -ErrorAction Stop } catch {}
     if ($disk) {
@@ -2887,13 +2919,12 @@ function Invoke-Diagnose($T) {
     } catch {}
 
     # ---- 起動の設定 ----
-    Write-Act (J '■ 起動の設定' '■ 부팅 설정') 'Info'
+    Add-DxSec $dx (J '起動の設定' '부팅 설정')
     [void](Test-BootConfig $T $dx)
 
     # ---- Windows の状態 ----
-    Write-Act (J '■ Windows の状態' '■ Windows 상태') 'Info'
+    Add-DxSec $dx (J 'Windows の状態' 'Windows 상태')
     if (Test-Hibernated $T) { Add-Dx $dx 'Warn' (J '休止状態（高速スタートアップ）のまま止まっています。このまま直しても、次の起動で休止状態から戻ると直した内容が消えることがあります' '최대 절전（빠른 시작）상태로 멈춰 있습니다. 이대로 복구해도 다음 부팅 때 최대 절전에서 복귀하면 복구 내용이 사라질 수 있습니다') 'hiber' }
-    if (Test-Path -LiteralPath (Join-Path $T.Letter 'Windows\WinSxS\pending.xml')) { Add-Dx $dx 'Warn' (J '途中で止まった更新があります（pending.xml）' '중단된 업데이트가 있습니다（pending.xml）') 'revert' }
     $wl = if ((Get-TargetFirmware $T) -eq 'UEFI') { 'winload.efi' } else { 'winload.exe' }
     $missing = @()
     foreach ($f in @("System32\$wl", 'System32\ntoskrnl.exe', 'System32\hal.dll', 'System32\ci.dll', 'System32\smss.exe', 'System32\csrss.exe', 'System32\wininit.exe', 'System32\winlogon.exe', 'System32\services.exe', 'System32\lsass.exe', 'System32\drivers\ntfs.sys', 'System32\drivers\disk.sys', 'System32\drivers\classpnp.sys', 'System32\drivers\volmgr.sys', 'System32\drivers\partmgr.sys')) {
@@ -2991,8 +3022,11 @@ function Invoke-Diagnose($T) {
         }
     }
 
+    # ---- Windows Update（v2.3.0） ----
+    Test-WindowsUpdateState $T $dx
+
     # ---- 最近の出来事 ----
-    Write-Act (J '■ 不具合の手がかり' '■ 문제 단서') 'Info'
+    Add-DxSec $dx (J '不具合の手がかり' '문제 단서')
     $bcs = @(Get-RecentBugChecks $T 3)
     if ($bcs.Count) {
         foreach ($bc in $bcs) {
@@ -3016,7 +3050,7 @@ function Invoke-Diagnose($T) {
                 foreach ($h in $hits) { Write-Act ('  ' + $h.Trim()) 'Out'; [void]$dx.Findings.Add('  ' + $h.Trim()) }
                 $all = $hits -join ' '
                 if ($all -match '(?i)boot|ブート|부팅') { Add-DxRec $dx 'boot' (J '自動修復の記録' '자동 복구 기록') }
-                if ($all -match '(?i)patch|update|更新|패치|업데이트') { Add-DxRec $dx 'revert' (J '自動修復の記録（更新）' '자동 복구 기록（업데이트）'); Add-DxRec $dx 'removepkg' (J '自動修復の記録（更新）' '자동 복구 기록（업데이트）') }
+                if ($all -match '(?i)patch|update|更新|패치|업데이트') { Add-DxRec $dx 'wufix' (J '自動修復の記録（更新）' '자동 복구 기록（업데이트）'); Add-DxRec $dx 'removepkg' (J '自動修復の記録（更新）' '자동 복구 기록（업데이트）') }
                 if ($all -match '(?i)driver|ドライバー|드라이버') { Add-DxRec $dx 'driver' (J '自動修復の記録（ドライバー）' '자동 복구 기록（드라이버）') }
                 if ($all -match '(?i)disk|file system|ディスク|ファイル システム|디스크|파일 시스템') { Add-DxRec $dx 'chkdsk' (J '自動修復の記録（ディスク）' '자동 복구 기록（디스크）') }
             }
@@ -3060,27 +3094,14 @@ function Invoke-Diagnose($T) {
     if (-not $dx.DiskBad) { Add-DxRec $dx 'chkdsk' (J '念のため（ファイルシステムの傷を直す）' '만약을 위해（파일 시스템 손상 복구）') }
     if ($dx.Err -eq 0 -and -not $dx.Rec.ContainsKey('sfc')) { Add-DxRec $dx 'sfc' (J 'はっきりした原因が見つからないので、システムファイルも確かめる' '명확한 원인이 없어 시스템 파일도 확인') }
     if ($dx.DiskBad) { foreach ($k in @('chkdsk', 'sfc')) { if ($dx.Rec.ContainsKey($k)) { $dx.Rec.Remove($k) } } }
-    Write-Act (J '■ まとめ' '■ 요약') 'Info'
+    Add-DxSec $dx (J 'まとめ' '요약')
     Add-Dx $dx $(if ($dx.Err) { 'Error' } elseif ($dx.Warn) { 'Warn' } else { 'OK' }) (J ('エラー {0} 件・注意 {1} 件' -f $dx.Err, $dx.Warn) ('오류 {0}건・주의 {1}건' -f $dx.Err, $dx.Warn))
     $recs = @($script:FixOrder | Where-Object { $dx.Rec.ContainsKey($_) } | ForEach-Object { Get-FixName $_ })
     if ($recs.Count) { Write-Act ((J 'おすすめの修復：' '권장 복구：') + ($recs -join ' → ')) 'Info' }
     foreach ($h in $dx.Human) { Write-Act ((J '人が確認すること：' '사람이 확인할 것：') + $h) 'Warn' }
-    Save-DxReport $T $dx @()
     return $dx
 }
 
-function Save-DxReport($T, $Dx, [string[]]$Extra) {
-    try {
-        $lines = @(('PC Recovery Tool v{0}  診断レポート  {1}' -f $script:RecVersion, (Get-Date -Format 'yyyy/MM/dd HH:mm')), ('対象：{0}' -f (Format-Target $T)), '') + @($Dx.Findings) + @('')
-        if ($Dx.Human.Count) { $lines += '■ 人が確認すること'; $lines += @($Dx.Human | ForEach-Object { '・' + $_ }); $lines += '' }
-        $lines += @($Extra)
-        $p = Join-Path $script:SessionDir ('診断レポート_{0}.txt' -f (Get-Date -Format 'HHmmss'))
-        [System.IO.File]::WriteAllText($p, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
-        Write-Act ((J '診断レポートを保存しました：' '진단 보고서를 저장했습니다：') + $p) 'Info'
-    } catch {}
-}
-
-# 修復の計画を見せて、やるものを選んでもらう
 function Show-RepairPlan($Dx) {
     $d = New-Object System.Windows.Forms.Form
     $d.Text = J 'おまかせ修復：やること' '자동 복구：할 일'
@@ -3236,6 +3257,7 @@ function Invoke-MemTest($T) {
 # ----- 調べるだけ -----
 function Invoke-Scan($T) {
     $dx = Invoke-Diagnose $T
+    Save-DxReport $T $dx
     Add-ActionRecord 'scan' ("エラー {0}・注意 {1}" -f $dx.Err, $dx.Warn)
     return 0
 }
@@ -3244,7 +3266,7 @@ function Invoke-Scan($T) {
 function Invoke-AutoRepair($T) {
     $dx = Invoke-Diagnose $T
     $sel = Show-RepairPlan $dx
-    if ($null -eq $sel -or $sel.Count -eq 0) { Write-Act (J 'おまかせ修復をやめました（調べた結果は診断レポートに残っています）' '자동 복구를 취소했습니다（조사 결과는 진단 보고서에 있습니다）') 'Info'; return 0 }
+    if ($null -eq $sel -or $sel.Count -eq 0) { Save-DxReport $T $dx; Write-Act (J 'おまかせ修復をやめました（調べた結果は診断レポートに残っています）' '자동 복구를 취소했습니다（조사 결과는 진단 보고서에 있습니다）') 'Info'; return 0 }
     $results = [ordered]@{}
     $i = 0
     foreach ($k in $sel) {
@@ -3257,7 +3279,7 @@ function Invoke-AutoRepair($T) {
                 'filters'   { Invoke-FixFilters $T $dx }
                 'stordrv'   { Invoke-FixStorDrv $T $dx }
                 'regfix'    { Invoke-RegistryRepair $T }
-                'revert'    { Invoke-RevertPending $T }
+                'wufix'     { Invoke-WuFix $T $dx }
                 'freespace' { Invoke-FreeSpace $T }
                 'chkdsk'    { Invoke-DiskCheck $T $false }
                 'boot'      { Invoke-RebuildBoot $T -NoAsk }
@@ -3274,39 +3296,484 @@ function Invoke-AutoRepair($T) {
     Write-Act (J '■ 直ったか確かめています' '■ 복구되었는지 확인 중') 'Info'
     $v = New-Dx
     $bootOk = Test-BootConfig $T $v
-    $sum = @('', '■ おまかせ修復の結果')
     foreach ($k in $results.Keys) {
         $okk = ($results[$k] -eq 0)
         $line = '{0}：{1}' -f (Get-FixName $k), $(if ($okk) { J 'OK' 'OK' } else { (J 'うまくいかなかった（コード {0}）' '실패（코드 {0}）') -f $results[$k] })
         Write-Act $line $(if ($okk) { 'OK' } else { 'Warn' })
-        $sum += $line
     }
     $bl = if ($bootOk) { J '起動の設定：問題なし。USB を抜いて再起動してみてください' '부팅 설정：문제 없음. USB를 빼고 재시작해 보세요' } else { J '起動の設定にまだ問題があります（上のログを確認）' '부팅 설정에 아직 문제가 있습니다（위 로그 확인）' }
-    Write-Act $bl $(if ($bootOk) { 'OK' } else { 'Warn' }); $sum += $bl
+    Write-Act $bl $(if ($bootOk) { 'OK' } else { 'Warn' })
     foreach ($h in $dx.Human) { Write-Act ((J '人が確認すること：' '사람이 확인할 것：') + $h) 'Warn' }
-    Save-DxReport $T $dx $sum
+    Save-DxReport $T $dx $results $bl -ToTarget
     $ng = @($results.Keys | Where-Object { $results[$_] -ne 0 })
     Add-ActionRecord 'auto' ("診断 エラー{0}・注意{1}／実行：{2}{3}" -f $dx.Err, $dx.Warn, (($results.Keys | ForEach-Object { Get-FixName $_ }) -join '・'), $(if ($ng.Count) { "／失敗あり" } else { '' }))
     if ($ng.Count) { return $results[$ng[0]] }
     return 0
 }
 
+# =====================================================
+# v2.3.0：Windows Update の失敗・HTML レポート・データ救出・共通の部品
+# =====================================================
+
+# 残ったまま読み込まれているレジストリ（HKLM\PCR_*）を外す。残っていると次の読み込みが失敗して「壊れている」と誤判定するため
+function Clear-PcrHives {
+    $names = @(Get-ChildItem -LiteralPath 'HKLM:\' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'PCR_*' } | ForEach-Object { $_.PSChildName })
+    if (-not $names.Count) { return }
+    [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+    foreach ($n in $names) { & reg.exe unload "HKLM\$n" 2>$null | Out-Null }
+}
+
+# 大きいログの最後の部分だけ読む（CBS.log は 100MB を超えることがある）
+function Read-FileTail([string]$Path, [int]$Bytes = 1MB) {
+    try {
+        $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        try {
+            $len = $fs.Length; $n = [int][Math]::Min($len, $Bytes)
+            [void]$fs.Seek($len - $n, 'Begin')
+            $buf = New-Object byte[] $n
+            [void]$fs.Read($buf, 0, $n)
+        } finally { $fs.Close() }
+        $enc = if ($n -ge 2 -and $buf[1] -eq 0) { [System.Text.Encoding]::Unicode } else { [System.Text.Encoding]::UTF8 }
+        return ($enc.GetString($buf) -split "`r?`n")
+    } catch { return @() }
+}
+
+# Windows Update・大型アップデートのエラーコードの意味と、効く修復
+$script:WuCodes = @{
+    '0x800F0922' = @{ Ja = '更新の取り付けに失敗（システム予約・回復パーティションの空き不足、.NET・ネットワーク）'; Ko = '업데이트 설치 실패（시스템 예약・복구 파티션 공간 부족, .NET・네트워크）'; Fix = @('wufix') }
+    '0x800F081F' = @{ Ja = '修復の材料が見つからない（部品ストアの破損）'; Ko = '복구 재료를 찾을 수 없음（구성 요소 저장소 손상）'; Fix = @('sfc') }
+    '0x80073712' = @{ Ja = '部品ストア（WinSxS）の破損'; Ko = '구성 요소 저장소（WinSxS）손상'; Fix = @('sfc', 'wufix') }
+    '0x8007000D' = @{ Ja = '更新のデータが壊れている'; Ko = '업데이트 데이터 손상'; Fix = @('wufix', 'sfc') }
+    '0x80070002' = @{ Ja = '更新に必要なファイルが無い'; Ko = '업데이트에 필요한 파일이 없음'; Fix = @('wufix') }
+    '0x80070003' = @{ Ja = '更新に必要なフォルダーが無い'; Ko = '업데이트에 필요한 폴더가 없음'; Fix = @('wufix') }
+    '0x80070070' = @{ Ja = 'ディスクの空き不足'; Ko = '디스크 공간 부족'; Fix = @('freespace') }
+    '0x800F0831' = @{ Ja = '前提の更新が無い・部品ストアの不整合'; Ko = '선행 업데이트 없음・구성 요소 저장소 불일치'; Fix = @('wufix', 'sfc') }
+    '0x80070005' = @{ Ja = 'アクセス拒否（権限・セキュリティソフト）'; Ko = '액세스 거부（권한・보안 프로그램）'; Fix = @('wufix') }
+    '0x8024A105' = @{ Ja = 'Windows Update の部品の不具合'; Ko = 'Windows Update 구성 요소 문제'; Fix = @('wufix') }
+    '0x80240034' = @{ Ja = '更新のダウンロードに失敗'; Ko = '업데이트 다운로드 실패'; Fix = @('wufix') }
+    '0xC1900101' = @{ Ja = '大型アップデートがドライバーのせいで失敗して元に戻った'; Ko = '대형 업데이트가 드라이버 때문에 실패하여 되돌아감'; Fix = @('driver') }
+    '0xC1900208' = @{ Ja = '大型アップデートを止める互換性のないソフトがある'; Ko = '대형 업데이트를 막는 호환되지 않는 프로그램이 있음'; Fix = @() }
+    '0xC1900200' = @{ Ja = 'PC が大型アップデートの条件を満たしていない'; Ko = 'PC가 대형 업데이트 조건을 충족하지 않음'; Fix = @() }
+    '0xC1900107' = @{ Ja = '前回の大型アップデートの片付けが終わっていない'; Ko = '이전 대형 업데이트 정리가 끝나지 않음'; Fix = @('freespace') }
+}
+
+function Find-WuErrorCodes([string[]]$Lines) {
+    $h = @{}
+    foreach ($l in $Lines) {
+        if ($l -notmatch '(?i)error|fail|失敗') { continue }
+        foreach ($m in [regex]::Matches($l, '0x[0-9A-Fa-f]{8}')) {
+            $c = $m.Value.ToUpper().Replace('0X', '0x')
+            if ($c -eq '0x00000000' -or $c -eq '0x00000001') { continue }
+            $h[$c] = 1 + [int]$h[$c]
+        }
+    }
+    return @($h.GetEnumerator() | Sort-Object Value -Descending)
+}
+
+# ----- 診断：Windows Update -----
+function Test-WindowsUpdateState($T, $Dx) {
+    Add-DxSec $Dx 'Windows Update'
+    $found = $false
+    if (Test-Path -LiteralPath (Join-Path $T.Letter 'Windows\WinSxS\pending.xml')) {
+        $found = $true
+        Add-Dx $Dx 'Warn' (J '途中で止まった更新があります（pending.xml）。「更新を構成できませんでした」のくり返しの原因になる' '중단된 업데이트가 있습니다（pending.xml）.「업데이트를 구성할 수 없습니다」반복의 원인') 'wufix'
+    }
+    # COMPONENTS の「処理中」の印（RevertPendingActions で取れないときの定番の原因）
+    $comp = Join-Path $T.Letter 'Windows\System32\config\COMPONENTS'
+    if (Test-Path -LiteralPath $comp) {
+        & reg.exe load 'HKLM\PCR_DXC' $comp 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            try {
+                $p = Get-ItemProperty -LiteralPath 'HKLM:\PCR_DXC' -ErrorAction SilentlyContinue
+                $flags = @(@('PendingXmlIdentifier', 'NextQueueEntryIndex', 'AdvancedInstallersNeedResolving') | Where-Object { $null -ne $p.$_ })
+                if ($flags.Count) {
+                    $found = $true; $Dx.CompFlags = $flags
+                    Add-Dx $Dx 'Warn' (J ('更新の処理が途中のままの印が残っています（{0}）' -f ($flags -join '・')) ('업데이트 처리 중 표시가 남아 있습니다（{0}）' -f ($flags -join '・'))) 'wufix'
+                }
+            } catch {} finally { [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload 'HKLM\PCR_DXC' 2>$null | Out-Null }
+        }
+    }
+    # CBS.log・setuperr.log のエラーコード
+    # CBS.log には普段から出る無害なエラー（ファイルが無い 0x80070002 など）が多いので、更新の失敗に結びつくものだけ見る
+    $cbsOnly = @('0x800F0922', '0x800F081F', '0x80073712', '0x8007000D', '0x800F0831', '0x80070070')
+    $logs = @(
+        @{ P = (Join-Path $T.Letter 'Windows\Logs\CBS\CBS.log'); N = 'CBS.log'; Only = $cbsOnly },
+        @{ P = (Join-Path $T.Letter 'Windows\Panther\setuperr.log'); N = 'setuperr.log' },
+        @{ P = (Join-Path $T.Letter '$WINDOWS.~BT\Sources\Panther\setuperr.log'); N = 'setuperr.log（大型アップデート）' }
+    )
+    foreach ($lg in $logs) {
+        if (-not (Test-Path -LiteralPath $lg.P)) { continue }
+        $codes = @(Find-WuErrorCodes (Read-FileTail $lg.P 1MB) | Where-Object { -not $lg.Only -or $lg.Only -contains $_.Key } | Select-Object -First 3)
+        foreach ($c in $codes) {
+            $w = $script:WuCodes[$c.Key]
+            if (-not $w) { continue }   # 意味の分かるものだけ出す（CBS.log には無害なコードも多い）
+            $found = $true
+            Add-Dx $Dx 'Warn' (J ('{0} にエラー {1}（{2} 回）：{3}' -f $lg.N, $c.Key, $c.Value, $w.Ja) ('{0}에 오류 {1}（{2}회）：{3}' -f $lg.N, $c.Key, $c.Value, $w.Ko))
+            foreach ($fx in $w.Fix) { Add-DxRec $Dx $fx (J ('エラー {0}' -f $c.Key) ('오류 {0}' -f $c.Key)) }
+        }
+    }
+    $bt = Join-Path $T.Letter '$WINDOWS.~BT'
+    if (Test-Path -LiteralPath $bt) {
+        $d = (Get-Item -LiteralPath $bt -Force).LastWriteTime.ToString('yyyy/MM/dd')
+        Add-Dx $Dx 'Info' (J ('大型アップデートの作業フォルダーが残っています（{0}）。失敗して元に戻ったときにも残る' -f $d) ('대형 업데이트 작업 폴더가 남아 있습니다（{0}）. 실패 후 되돌아갔을 때도 남음' -f $d))
+    }
+    if (-not $found) { Add-Dx $Dx 'OK' (J 'Windows Update：途中で止まった更新は見つからない' 'Windows Update：중단된 업데이트 없음') }
+}
+
+# ----- 修復：Windows Update の失敗を片付ける -----
+function Invoke-WuFix($T, $Dx) {
+    $done = @()
+    # 1) 途中で止まった更新を取り消す
+    $c = @(Invoke-RevertPending $T)[-1]
+    if ($c -eq 0) { $done += '途中の更新の取り消し' }
+    # 2) COMPONENTS の「処理中」の印を消す（1 で取れなかったときの定番の直し方）
+    $comp = Join-Path $T.Letter 'Windows\System32\config\COMPONENTS'
+    if (Test-Path -LiteralPath $comp) {
+        & reg.exe load 'HKLM\PCR_FXC' $comp 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            try {
+                $p = Get-ItemProperty -LiteralPath 'HKLM:\PCR_FXC' -ErrorAction SilentlyContinue
+                $rm = @()
+                foreach ($n in @('PendingXmlIdentifier', 'NextQueueEntryIndex', 'AdvancedInstallersNeedResolving')) {
+                    if ($null -ne $p.$n) {
+                        $v = $p.$n; if ($v -is [byte[]]) { $v = [System.BitConverter]::ToString($v) }
+                        Add-Content -LiteralPath (Join-Path $script:SessionDir 'components_before.txt') -Value ('{0} = {1}' -f $n, $v) -Encoding UTF8
+                        Remove-ItemProperty -LiteralPath 'HKLM:\PCR_FXC' -Name $n -ErrorAction Stop
+                        $rm += $n
+                    }
+                }
+                if ($rm.Count) { $done += '処理中の印を削除'; Write-Act (J ('更新の処理中の印を消しました：{0}' -f ($rm -join '・')) ('업데이트 처리 중 표시를 삭제했습니다：{0}' -f ($rm -join '・'))) 'OK' }
+            } catch { Write-Act ((J '印を消せませんでした：' '표시를 삭제하지 못했습니다：') + $_.Exception.Message) 'Warn' } finally {
+                [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload 'HKLM\PCR_FXC' 2>$null | Out-Null
+            }
+        }
+    }
+    # 3) 更新のダウンロード置き場と署名の置き場を作り直させる（名前を変えるだけ。Windows が作り直す）
+    $stamp = Get-Date -Format 'yyyyMMddHHmm'
+    foreach ($d in @('Windows\SoftwareDistribution', 'Windows\System32\catroot2')) {
+        $p = Join-Path $T.Letter $d
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try {
+            Rename-Item -LiteralPath $p -NewName ((Split-Path $p -Leaf) + '.old_' + $stamp) -ErrorAction Stop
+            $done += (Split-Path $p -Leaf) + ' をリセット'
+            Write-Act (J ('{0} をリセットしました（元は {0}.old_{1}）' -f (Split-Path $p -Leaf), $stamp) ('{0}을 재설정했습니다（원본은 {0}.old_{1}）' -f (Split-Path $p -Leaf), $stamp)) 'OK'
+        } catch { Write-Act ((J '名前を変えられませんでした：' '이름을 바꾸지 못했습니다：') + $p) 'Warn' }
+    }
+    Add-ActionRecord 'wufix' $(if ($done.Count) { $done -join '・' } else { '変更なし' })
+    if ($done.Count) { return 0 }
+    return 1
+}
+
+# ----- 診断レポート（テキストと HTML） -----
+function ConvertTo-HtmlText([string]$s) { return [System.Net.WebUtility]::HtmlEncode($s) }
+function Save-DxReport($T, $Dx, $Results = $null, [string]$BootLine = '', [switch]$ToTarget) {
+    $stamp = Get-Date -Format 'HHmmss'
+    $now = Get-Date -Format 'yyyy/MM/dd HH:mm'
+    # --- テキスト ---
+    try {
+        $lines = @(('PC Recovery Tool v{0}  {1}  {2}' -f $script:RecVersion, (J '診断レポート' '진단 보고서'), $now), ((J '対象：' '대상：') + (Format-Target $T)), '')
+        foreach ($f in $Dx.Findings) { $lines += $(if ($f -like '`[Sec`]*') { '■ ' + $f.Substring(6) } else { $f }) }
+        if ($Dx.Human.Count) { $lines += ''; $lines += '■ ' + (J '人が確認すること' '사람이 확인할 것'); $lines += @($Dx.Human | ForEach-Object { '・' + $_ }) }
+        if ($Results) {
+            $lines += ''; $lines += '■ ' + (J 'おまかせ修復の結果' '자동 복구 결과')
+            foreach ($k in $Results.Keys) { $lines += ('{0}：{1}' -f (Get-FixName $k), $(if ($Results[$k] -eq 0) { 'OK' } else { 'NG（' + $Results[$k] + '）' })) }
+            if ($BootLine) { $lines += $BootLine }
+        }
+        $tp = Join-Path $script:SessionDir ('診断レポート_{0}.txt' -f $stamp)
+        [System.IO.File]::WriteAllText($tp, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+    } catch {}
+    # --- HTML（お客様に見せられる形） ---
+    try {
+        $icon = @{ Error = '✖'; Warn = '!'; OK = '✔'; Info = 'i' }
+        $sb = New-Object System.Text.StringBuilder
+        $title = if ($Results) { J 'PC 修理レポート' 'PC 수리 보고서' } else { J 'PC 診断レポート' 'PC 진단 보고서' }
+        [void]$sb.Append('<!DOCTYPE html><html lang="' + $(if ($script:Lang -eq 'ko') { 'ko' } else { 'ja' }) + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + (ConvertTo-HtmlText $title) + '</title><style>')
+        [void]$sb.Append('body{font-family:"Yu Gothic UI","Meiryo","Malgun Gothic",sans-serif;margin:24px auto;max-width:980px;color:#222;padding:0 16px}h1{font-size:24px;margin:0}.meta{color:#666;font-size:13px;margin-top:4px}')
+        [void]$sb.Append('.cards{display:flex;gap:12px;margin:18px 0;flex-wrap:wrap}.card{flex:1;min-width:150px;border-radius:10px;padding:12px 16px;color:#fff}.card b{display:block;font-size:26px}.e{background:#c62828}.w{background:#ef6c00}.o{background:#2e7d32}.b{background:#1565c0}')
+        [void]$sb.Append('h2{font-size:17px;border-left:5px solid #1565c0;padding-left:8px;margin:26px 0 8px}table{width:100%;border-collapse:collapse}td{padding:7px 8px;border-bottom:1px solid #eee;vertical-align:top;font-size:14px}td.i{width:26px;text-align:center;font-weight:bold}')
+        [void]$sb.Append('tr.Error td.i{color:#c62828}tr.Warn td.i{color:#ef6c00}tr.OK td.i{color:#2e7d32}tr.Info td.i{color:#1565c0}tr.Error td{background:#fff5f5}tr.Warn td{background:#fffaf2}tr.sub td{color:#666;font-size:12px}')
+        [void]$sb.Append('.human{background:#fff8e1;border:1px solid #ffcc80;border-radius:8px;padding:10px 18px}.human li{margin:5px 0}.foot{color:#999;font-size:12px;margin-top:30px}@media print{body{margin:0}.card{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>')
+        [void]$sb.Append('<h1>' + (ConvertTo-HtmlText $title) + '</h1><div class="meta">' + (ConvertTo-HtmlText ($now + '　' + (Format-Target $T))) + $(if ($Dx.Pc) { '<br>' + (ConvertTo-HtmlText $Dx.Pc) } else { '' }) + '</div>')
+        [void]$sb.Append('<div class="cards"><div class="card ' + $(if ($Dx.Err) { 'e' } else { 'o' }) + '">' + (J 'エラー' '오류') + '<b>' + $Dx.Err + '</b></div><div class="card ' + $(if ($Dx.Warn) { 'w' } else { 'o' }) + '">' + (J '注意' '주의') + '<b>' + $Dx.Warn + '</b></div>')
+        if ($Results) {
+            $ng = @($Results.Keys | Where-Object { $Results[$_] -ne 0 }).Count
+            [void]$sb.Append('<div class="card ' + $(if ($ng) { 'w' } else { 'b' }) + '">' + (J '実施した修復' '실시한 복구') + '<b>' + $Results.Count + $(if ($ng) { (J '（うち失敗 ' '（실패 ') + $ng + '）' } else { '' }) + '</b></div>')
+        }
+        [void]$sb.Append('</div>')
+        if ($Results) {
+            [void]$sb.Append('<h2>' + (J '実施した修復' '실시한 복구') + '</h2><table>')
+            foreach ($k in $Results.Keys) {
+                $ok = ($Results[$k] -eq 0)
+                [void]$sb.Append('<tr class="' + $(if ($ok) { 'OK' } else { 'Warn' }) + '"><td class="i">' + $(if ($ok) { '✔' } else { '!' }) + '</td><td>' + (ConvertTo-HtmlText (Get-FixName $k)) + '</td><td>' + $(if ($ok) { (J '完了' '완료') } else { (J 'うまくいかなかった' '실패') }) + '</td></tr>')
+            }
+            if ($BootLine) { [void]$sb.Append('<tr class="Info"><td class="i">i</td><td colspan="2">' + (ConvertTo-HtmlText $BootLine) + '</td></tr>') }
+            [void]$sb.Append('</table>')
+        }
+        if ($Dx.Human.Count) {
+            [void]$sb.Append('<h2>' + (J '確認・ご相談が必要なこと' '확인・상담이 필요한 사항') + '</h2><ul class="human">')
+            foreach ($h in $Dx.Human) { [void]$sb.Append('<li>' + (ConvertTo-HtmlText $h) + '</li>') }
+            [void]$sb.Append('</ul>')
+        }
+        $open = $false
+        foreach ($f in $Dx.Findings) {
+            if ($f -match '^\[Sec\] (.*)$') {
+                if ($open) { [void]$sb.Append('</table>') }
+                [void]$sb.Append('<h2>' + (ConvertTo-HtmlText $Matches[1]) + '</h2><table>'); $open = $true
+            } elseif ($f -match '^\[(Error|Warn|OK|Info)\] (.*)$') {
+                if (-not $open) { [void]$sb.Append('<table>'); $open = $true }
+                [void]$sb.Append('<tr class="' + $Matches[1] + '"><td class="i">' + $icon[$Matches[1]] + '</td><td>' + (ConvertTo-HtmlText $Matches[2]) + '</td></tr>')
+            } elseif ($f.Trim()) {
+                if (-not $open) { [void]$sb.Append('<table>'); $open = $true }
+                [void]$sb.Append('<tr class="sub"><td></td><td>' + (ConvertTo-HtmlText $f.Trim()) + '</td></tr>')
+            }
+        }
+        if ($open) { [void]$sb.Append('</table>') }
+        [void]$sb.Append('<div class="foot">PC Recovery Tool v' + $script:RecVersion + '</div></body></html>')
+        $html = $sb.ToString()
+        $hp = Join-Path $script:SessionDir ('診断レポート_{0}.html' -f $stamp)
+        [System.IO.File]::WriteAllText($hp, $html, (New-Object System.Text.UTF8Encoding($true)))
+        Write-Act ((J '診断レポートを保存しました：' '진단 보고서를 저장했습니다：') + $hp) 'Info'
+        if ($ToTarget) {
+            # 直した PC にも残す（次に Windows が起動したら、お客様に見せられる）
+            $td = Join-Path $T.Letter 'ProgramData\PCInfoTool\RecoveryReports'
+            New-Item -ItemType Directory -Path $td -Force | Out-Null
+            $tp2 = Join-Path $td ('PC修理レポート_{0}.html' -f (Get-Date -Format 'yyyyMMdd_HHmm'))
+            [System.IO.File]::WriteAllText($tp2, $html, (New-Object System.Text.UTF8Encoding($true)))
+            Write-Act ((J 'PC の中にも保存しました：' 'PC 안에도 저장했습니다：') + $tp2) 'Info'
+        }
+    } catch { Write-Act ('レポートの保存に失敗：' + $_.Exception.Message) 'Warn' }
+}
+
+# ----- 選ぶだけの画面（大きいボタンを縦に並べる） -----
+function Show-Choice([string]$Title, [array]$Items) {
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = $Title; $d.StartPosition = 'CenterParent'; $d.Font = $script:UiFont
+    $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.FormBorderStyle = 'FixedDialog'; $d.BackColor = [System.Drawing.Color]::White
+    $script:ChoiceResult = $null
+    $y = 14
+    foreach ($it in $Items) {
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = '  ' + $it.T + "`r`n  " + $it.D
+        $b.TextAlign = 'MiddleLeft'; $b.FlatStyle = 'Flat'; $b.Tag = $it.K
+        $b.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(190, 200, 210)
+        $b.BackColor = $(if ($it.C) { $it.C } else { [System.Drawing.Color]::FromArgb(246, 248, 250) })
+        $b.SetBounds(14, $y, 600, 62)
+        $b.Add_Click({ param($s, $e) $script:ChoiceResult = [string]$s.Tag; $s.FindForm().Close() })
+        $d.Controls.Add($b); $y += 70
+    }
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(518, ($y + 4), 96, 34); $cn.DialogResult = 'Cancel'
+    $d.Controls.Add($cn); $d.CancelButton = $cn
+    $d.ClientSize = New-Object System.Drawing.Size(628, ($y + 50))
+    Set-FitToScreen $d
+    [void]$d.ShowDialog($script:MainForm)
+    $d.Dispose()
+    return $script:ChoiceResult
+}
+
+# ----- データ救出：ごみ箱から取り出す -----
+function Get-RecycleItems($T) {
+    $items = @()
+    foreach ($sd in @(Get-ChildItem -LiteralPath (Join-Path $T.Letter '$Recycle.Bin') -Directory -Force -ErrorAction SilentlyContinue)) {
+        foreach ($i in @(Get-ChildItem -LiteralPath $sd.FullName -Filter '$I*' -File -Force -ErrorAction SilentlyContinue)) {
+            try {
+                $r = Join-Path $sd.FullName ('$R' + $i.Name.Substring(2))
+                if (-not (Test-Path -LiteralPath $r)) { continue }
+                $b = [System.IO.File]::ReadAllBytes($i.FullName)
+                if ($b.Length -lt 28) { continue }
+                $ver = [System.BitConverter]::ToInt64($b, 0)
+                if ($ver -eq 2) { $len = [System.BitConverter]::ToInt32($b, 24); if ($len -lt 2) { continue }; $name = [System.Text.Encoding]::Unicode.GetString($b, 28, [Math]::Min(($len - 1) * 2, $b.Length - 28)) }
+                else { $name = [System.Text.Encoding]::Unicode.GetString($b, 24, [Math]::Min(520, $b.Length - 24)).Split([char]0)[0] }
+                $when = $i.LastWriteTime
+                try { $when = [DateTime]::FromFileTime([System.BitConverter]::ToInt64($b, 16)) } catch {}
+                $items += @{ Name = $name.TrimEnd([char]0); Size = [System.BitConverter]::ToInt64($b, 8); When = $when; Path = $r; IsDir = (Test-Path -LiteralPath $r -PathType Container) }
+            } catch {}
+        }
+    }
+    return @($items | Sort-Object { $_.When } -Descending)
+}
+function Format-Size([double]$B) { if ($B -ge 1GB) { '{0:N1} GB' -f ($B / 1GB) } elseif ($B -ge 1MB) { '{0:N1} MB' -f ($B / 1MB) } else { '{0:N0} KB' -f [Math]::Ceiling($B / 1KB) } }
+
+function Invoke-RecycleRestore($T) {
+    $items = Get-RecycleItems $T
+    if (-not $items.Count) { Show-Msg (J 'ごみ箱は空です（取り出せるファイルがありません）' '휴지통이 비어 있습니다') 'done_title' | Out-Null; return 0 }
+    $dests = Get-BackupDestinations $T.Letter
+    if ($dests.Count -eq 0) { Show-Msg (L 'k_no_dest') 'err_title' 'Warning' | Out-Null; return 1 }
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = J ('ごみ箱から戻す（{0} 件）' -f $items.Count) ('휴지통에서 되돌리기（{0}건）' -f $items.Count)
+    $d.ClientSize = New-Object System.Drawing.Size(860, 520); $d.StartPosition = 'CenterParent'; $d.Font = $script:UiFont
+    $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.FormBorderStyle = 'FixedDialog'
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = 'Details'; $lv.CheckBoxes = $true; $lv.FullRowSelect = $true; $lv.SetBounds(12, 12, 836, 400)
+    [void]$lv.Columns.Add((J '元の場所' '원래 위치'), 520); [void]$lv.Columns.Add((J '消した日時' '삭제 일시'), 160); [void]$lv.Columns.Add((J 'サイズ' '크기'), 120)
+    $lv.BeginUpdate()
+    foreach ($it in $items) {
+        $li = New-Object System.Windows.Forms.ListViewItem($(if ($it.IsDir) { $it.Name + '\' } else { $it.Name }))
+        [void]$li.SubItems.Add($it.When.ToString('yyyy/MM/dd HH:mm')); [void]$li.SubItems.Add((Format-Size $it.Size)); $li.Tag = $it
+        [void]$lv.Items.Add($li)
+    }
+    $lv.EndUpdate()
+    $ba = New-Object System.Windows.Forms.Button; $ba.Text = J '全部選ぶ' '전체 선택'; $ba.SetBounds(12, 420, 110, 32)
+    $ba.Add_Click({ foreach ($x in $lv.Items) { $x.Checked = $true } })
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'k_dest'; $l2.SetBounds(140, 426, 80, 24)
+    $cd = New-Object System.Windows.Forms.ComboBox; $cd.DropDownStyle = 'DropDownList'; $cd.SetBounds(220, 422, 400, 26)
+    foreach ($x in $dests) { [void]$cd.Items.Add(('{0}  {1}  （{2}）' -f $x.Letter, $x.Label, ((L 'k_free') -f $x.FreeGB))) }
+    $cd.SelectedIndex = 0
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = J '選んだものを取り出す' '선택한 항목 꺼내기'; $ok.SetBounds(600, 472, 150, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(756, 472, 92, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($lv, $ba, $l2, $cd, $ok, $cn)); $d.CancelButton = $cn
+    Set-FitToScreen $d
+    $res = $d.ShowDialog($script:MainForm)
+    $sel = @($lv.CheckedItems | ForEach-Object { $_.Tag }); $dest = $dests[$cd.SelectedIndex]
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $sel.Count) { return 0 }
+    $pcName = if ($T.Name) { $T.Name } else { 'PC' }
+    $root = Join-Path $dest.Letter ('Recovered\{0}_{1}\RecycleBin' -f $pcName, (Get-Date -Format 'yyyyMMdd_HHmm'))
+    if (Test-VentoyDrive $dest.Letter) { Set-VentoyIgnore (Join-Path $dest.Letter 'Recovered') }
+    $script:BkLog = Join-Path $script:SessionDir 'recycle_restore.log'; $script:BkWorst = 0
+    $n = 0
+    foreach ($it in $sel) {
+        $rel = ($it.Name -replace '^[A-Za-z]:\\', '' -replace '^\\+', '')
+        $to = Join-Path $root $rel
+        try {
+            if ($it.IsDir) { [void](Invoke-BackupCopy $it.Path $to -Tree) }
+            else {
+                New-Item -ItemType Directory -Path (Split-Path $to -Parent) -Force | Out-Null
+                if (Test-Path -LiteralPath $to) { $to = Join-Path (Split-Path $to -Parent) ('{0}_{1}{2}' -f [IO.Path]::GetFileNameWithoutExtension($to), (Get-Random -Maximum 9999), [IO.Path]::GetExtension($to)) }
+                Copy-Item -LiteralPath $it.Path -Destination $to -Force -ErrorAction Stop
+            }
+            $n++
+        } catch { Write-Act ((J '取り出せませんでした：' '꺼내지 못했습니다：') + $it.Name) 'Warn' }
+    }
+    Write-Act (J ('{0} 件をごみ箱から取り出しました：{1}' -f $n, $root) ('{0}건을 휴지통에서 꺼냈습니다：{1}' -f $n, $root)) 'OK'
+    Add-ActionRecord 'recycle' ("$n 件 → $root")
+    return 0
+}
+
+# ----- データ救出：写真・書類などを、場所を問わず探してコピー -----
+function Invoke-FileHunt($T) {
+    $dests = Get-BackupDestinations $T.Letter
+    if ($dests.Count -eq 0) { Show-Msg (L 'k_no_dest') 'err_title' 'Warning' | Out-Null; return 1 }
+    $types = [ordered]@{
+        Photos    = @{ T = (J '写真（jpg・png・heic・RAW など。小さなアイコンは除く）' '사진（jpg・png・heic・RAW 등. 작은 아이콘 제외）'); P = '*.jpg *.jpeg *.png *.heic *.heif *.gif *.bmp *.tif *.tiff *.webp *.cr2 *.cr3 *.nef *.arw *.orf *.rw2 *.dng'; Min = 30000; On = $true }
+        Videos    = @{ T = (J '動画（mp4・mov・avi など）' '동영상（mp4・mov・avi 등）'); P = '*.mp4 *.mov *.avi *.wmv *.mts *.m2ts *.mkv *.3gp *.mpg *.mpeg'; Min = 200000; On = $false }
+        Documents = @{ T = (J '書類（Word・Excel・PowerPoint・PDF・一太郎・テキスト）' '문서（Word・Excel・PowerPoint・PDF・한글・텍스트）'); P = '*.doc *.docx *.docm *.xls *.xlsx *.xlsm *.ppt *.pptx *.pdf *.txt *.rtf *.csv *.odt *.ods *.odp *.jtd *.jtdc *.hwp *.hwpx *.one'; Min = 0; On = $true }
+        Mail      = @{ T = (J 'メール（pst・eml・msg）' '메일（pst・eml・msg）'); P = '*.pst *.eml *.msg *.mbox *.dbx'; Min = 0; On = $true }
+    }
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = J '写真・書類を探して救出する' '사진・문서를 찾아서 구출'
+    $d.ClientSize = New-Object System.Drawing.Size(640, 400); $d.StartPosition = 'CenterParent'; $d.Font = $script:UiFont
+    $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.FormBorderStyle = 'FixedDialog'
+    $info = New-Object System.Windows.Forms.Label
+    $info.Text = J ('{0} の中を、Windows やソフトのフォルダーを除いて全部探し、見つかったものを元のフォルダー構成のままコピーします。デスクトップ以外（C:\データ など）に保存していたお客様向け。' -f $T.Letter) ('{0} 안을 Windows・프로그램 폴더를 제외하고 모두 찾아, 찾은 파일을 원래 폴더 구조 그대로 복사합니다.' -f $T.Letter)
+    $info.SetBounds(14, 10, 612, 60); $d.Controls.Add($info)
+    $y = 76; $cbs = @{}
+    foreach ($k in $types.Keys) {
+        $cb = New-Object System.Windows.Forms.CheckBox; $cb.Text = $types[$k].T; $cb.Checked = $types[$k].On; $cb.SetBounds(24, $y, 600, 26)
+        $d.Controls.Add($cb); $cbs[$k] = $cb; $y += 30
+    }
+    $lx = New-Object System.Windows.Forms.Label; $lx.Text = J 'そのほか（例：*.fwd *.kdx）：' '그 외（예：*.abc）：'; $lx.SetBounds(24, ($y + 4), 230, 24)
+    $tx = New-Object System.Windows.Forms.TextBox; $tx.SetBounds(256, $y, 368, 26); $y += 40
+    $l2 = New-Object System.Windows.Forms.Label; $l2.Text = L 'k_dest'; $l2.SetBounds(24, ($y + 4), 90, 24)
+    $cd = New-Object System.Windows.Forms.ComboBox; $cd.DropDownStyle = 'DropDownList'; $cd.SetBounds(120, $y, 504, 26)
+    foreach ($x in $dests) { [void]$cd.Items.Add(('{0}  {1}  （{2}）' -f $x.Letter, $x.Label, ((L 'k_free') -f $x.FreeGB))) }
+    $cd.SelectedIndex = 0
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = J '探してコピーする' '찾아서 복사'; $ok.SetBounds(384, 350, 140, 36); $ok.DialogResult = 'OK'
+    $cn = New-Object System.Windows.Forms.Button; $cn.Text = L 'cancel'; $cn.SetBounds(530, 350, 96, 36); $cn.DialogResult = 'Cancel'
+    $d.Controls.AddRange(@($lx, $tx, $l2, $cd, $ok, $cn)); $d.AcceptButton = $ok; $d.CancelButton = $cn
+    Set-FitToScreen $d
+    $res = $d.ShowDialog($script:MainForm)
+    $pick = @($types.Keys | Where-Object { $cbs[$_].Checked }); $extra = $tx.Text.Trim(); $dest = $dests[$cd.SelectedIndex]
+    $d.Dispose()
+    if ($res -ne [System.Windows.Forms.DialogResult]::OK) { return 0 }
+    $jobs = @(); foreach ($k in $pick) { $jobs += @{ N = $k; P = $types[$k].P; Min = $types[$k].Min } }
+    $ex = @($extra -split '[\s,、]+' | Where-Object { $_ -match '^\*\.[\w~$-]+$' })
+    if ($ex.Count) { $jobs += @{ N = 'Other'; P = ($ex -join ' '); Min = 0 } }
+    if (-not $jobs.Count) { return 0 }
+    $L = $T.Letter   # 下の除外リストで何度も使うので短い名前にしている
+    $root = Join-Path $dest.Letter ('Recovered\{0}_{1}\FileHunt' -f $(if ($T.Name) { $T.Name } else { 'PC' }), (Get-Date -Format 'yyyyMMdd_HHmm'))
+    if (Test-VentoyDrive $dest.Letter) { Set-VentoyIgnore (Join-Path $dest.Letter 'Recovered') }
+    # Windows・ソフト・一時ファイルの置き場は探さない（Windows.old の中のユーザーのファイルは探す）
+    $xd = @("$L\Windows", "$L\Program Files", "$L\Program Files (x86)", "$L\ProgramData", "$L\Recovery", "$L\PCRecScratch", "$L\`$WINDOWS.~BT", "$L\`$WINDOWS.~WS", "$L\`$Recycle.Bin", "$L\System Volume Information", "$L\Windows.old\Windows", "$L\Windows.old\Program Files", "$L\Windows.old\Program Files (x86)", "$L\Windows.old\ProgramData") |
+        ForEach-Object { '"{0}"' -f $_ }
+    $xdn = @('AppData', 'node_modules', '.git', 'OneDriveTemp', '$RECYCLE.BIN') | ForEach-Object { '"{0}"' -f $_ }
+    $log = Join-Path $script:SessionDir 'filehunt.log'
+    foreach ($j in $jobs) {
+        Write-Act (J ('{0} を探しています…' -f $j.N) ('{0} 찾는 중…' -f $j.N)) 'Info'
+        $min = if ($j.Min) { "/MIN:$($j.Min)" } else { '' }
+        [void](Invoke-Tool 'robocopy.exe' ('"{0}\." "{1}" {2} /S /XJ /R:0 /W:0 /MT:8 /NP /NFL /NDL /COPY:DAT /DCOPY:T {3} /XD {4} {5} /LOG+:"{6}"' -f $L, (Join-Path $root $j.N), $j.P, $min, ($xd -join ' '), ($xdn -join ' '), $log))
+    }
+    $cnt = @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue).Count
+    Write-Act (J ('{0} 個のファイルをコピーしました：{1}' -f $cnt, $root) ('{0}개 파일을 복사했습니다：{1}' -f $cnt, $root)) 'OK'
+    Add-ActionRecord 'hunt' ("$cnt 個（$($pick -join '・')）→ $root")
+    return 0
+}
+
+# ----- データ救出：完全に消えたファイルを探す（PhotoRec を入れているとき） -----
+function Find-PhotoRec {
+    $roots = @((Join-Path $script:Here 'Tools'))
+    if ($script:DataDrive) { $roots += (Join-Path $script:DataDrive 'Tools') }
+    foreach ($r in $roots) {
+        if (-not (Test-Path -LiteralPath $r)) { continue }
+        $f = @(Get-ChildItem -LiteralPath $r -Recurse -Filter 'photorec_win.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+        if ($f.Count) { return $f[0].FullName }
+    }
+    return $null
+}
+function Invoke-PhotoRec {
+    $exe = Find-PhotoRec
+    if (-not $exe) {
+        Show-Msg (J "PhotoRec（無料の復元ソフト）が入っていません。`n`n入れ方：TestDisk & PhotoRec の Windows 版（64bit）の ZIP を公式サイトから落として展開し、フォルダーごと`n・回復 USB を作る前に RecoveryUSB\Tools に置く（ISO の中に入る）か`n・USB のデータ用（PCRECOVERY、Ventoy なら PCRecovery フォルダー）の Tools に置く`nと、このボタンから起動できます。" "PhotoRec（무료 복구 프로그램）이 없습니다.`n`nTestDisk & PhotoRec Windows판（64bit）ZIP을 공식 사이트에서 받아 압축을 풀고, 폴더째`n・복구 USB를 만들기 전에 RecoveryUSB\Tools에 두거나`n・USB 데이터용（PCRECOVERY, Ventoy라면 PCRecovery 폴더）의 Tools에 두면`n이 버튼으로 실행할 수 있습니다.") 'err_title' 'Information' | Out-Null
+        return 1
+    }
+    Show-Msg (J "PhotoRec を別の黒い画面で起動します（キーボードで操作）。`n`n1. 探すディスクを選ぶ → Proceed`n2. パーティションを選ぶ → Search（「Free」だと空き領域だけ＝消したファイル）`n3. ファイルシステムは「Other」（NTFS・FAT・exFAT）`n4. 保存先を選ぶ：必ず別のディスク（USB・外付け）にする。同じディスクに保存すると、消えたファイルを上書きしてしまう`n5. 終わるまで待つ（数時間かかることがある）。ファイル名は元に戻らない（recup_dir.1 などに入る）" "PhotoRec을 별도의 검은 화면에서 실행합니다（키보드로 조작）.`n`n1. 찾을 디스크 선택 → Proceed`n2. 파티션 선택 → Search（「Free」는 빈 영역만＝삭제한 파일）`n3. 파일 시스템은「Other」`n4. 저장 위치는 반드시 다른 디스크（USB・외장）. 같은 디스크에 저장하면 덮어쓰게 됨`n5. 끝날 때까지 대기（몇 시간 걸릴 수 있음）. 파일 이름은 복원되지 않음") 'done_title' | Out-Null
+    try {
+        Start-Process -FilePath 'cmd.exe' -ArgumentList ('/k "{0}"' -f $exe) -WorkingDirectory (Split-Path $exe -Parent)
+        Add-ActionRecord 'photorec' 'PhotoRec を起動'
+        return 0
+    } catch { Write-Act ('起動できませんでした：' + $_.Exception.Message) 'Error'; return 1 }
+}
+
+
+# ----- 「データの退避・救出」「代替機のイメージ」の選択画面 -----
+function Invoke-DataMenu($T) {
+    $pr = if (Find-PhotoRec) { J '入っています' '설치됨' } else { J '使うには PhotoRec を入れておく（押すと入れ方が出る）' '사용하려면 PhotoRec 필요（누르면 방법 표시）' }
+    $k = Show-Choice (L 'lbl_data') @(
+        @{ K = 'backup';   T = (J 'データを退避する（ふつうのバックアップ）' '데이터 백업（일반）'); D = (J 'デスクトップ・書類・ブラウザー・メール・ソフト一覧などを USB・外付けへ' '바탕 화면・문서・브라우저・메일・프로그램 목록 등을 USB・외장으로'); C = [System.Drawing.Color]::FromArgb(232, 245, 233) }
+        @{ K = 'rescue';   T = (J '壊れかけのディスクから救出する' '고장 나는 디스크에서 구출'); D = (J '読めないファイルは飛ばして、読めるものを急いでコピー（SMART 異常・カチカチ音のとき）' '읽을 수 없는 파일은 건너뛰고 읽을 수 있는 것을 빠르게 복사') }
+        @{ K = 'recycle';  T = (J 'ごみ箱から戻す' '휴지통에서 되돌리기'); D = (J 'ごみ箱に入っているファイルを、元の名前のまま USB・外付けへ取り出す' '휴지통의 파일을 원래 이름 그대로 USB・외장으로 꺼냄') }
+        @{ K = 'hunt';     T = (J '写真・書類を探して救出する' '사진・문서를 찾아서 구출'); D = (J 'ユーザーフォルダー以外（C:\データ など）に置いていたファイルも、種類で探してコピー' '사용자 폴더 외（C:\데이터 등）의 파일도 종류로 찾아서 복사') }
+        @{ K = 'photorec'; T = (J '消えたファイルを復元する（PhotoRec）' '사라진 파일 복원（PhotoRec）'); D = $pr }
+    )
+    switch ($k) {
+        'backup'   { Start-Action 'backup' { Invoke-Backup $T } }
+        'rescue'   { Start-Action 'rescue' { Invoke-Backup $T -Rescue } }
+        'recycle'  { Start-Action 'recycle' { Invoke-RecycleRestore $T } }
+        'hunt'     { Start-Action 'hunt' { Invoke-FileHunt $T } }
+        'photorec' { Start-Action 'photorec' { Invoke-PhotoRec } }
+    }
+}
+function Invoke-LoanerMenu($T) {
+    $k = Show-Choice (L 'lbl_loaner') @(
+        @{ K = 'imgsave';    T = (L 'lbl_imgsave');    D = (L 'tip_imgsave') }
+        @{ K = 'imgrestore'; T = (L 'lbl_imgrestore'); D = (L 'tip_imgrestore') }
+    )
+    switch ($k) {
+        'imgsave'    { Start-Action 'imgsave' { Invoke-ImageCapture $T } }
+        'imgrestore' { Start-Action 'imgrestore' { Invoke-ImageRestore $T } }
+    }
+}
+
 # 画面に並べるメニュー（見出し sec と、ボタン k）
 $script:Menu = @(
     @{ sec = 'first' },
-    @{ k = 'auto' }, @{ k = 'scan' },
-    @{ sec = 'boot' },
-    @{ k = 'boot' }, @{ k = 'diag' }, @{ k = 'regfix' }, @{ k = 'revert' }, @{ k = 'removepkg' },
-    @{ sec = 'disk' },
-    @{ k = 'chkdsk' }, @{ k = 'sfc' }, @{ k = 'freespace' }, @{ k = 'smart' }, @{ k = 'memtest' },
-    @{ sec = 'drv' },
-    @{ k = 'driver' }, @{ k = 'logs' },
-    @{ sec = 'acct' },
-    @{ k = 'backup' }, @{ k = 'pwreset' }, @{ k = 'adminon' },
-    @{ sec = 'mode' },
-    @{ k = 'safe' }, @{ k = 'winre' },
-    @{ sec = 'loaner' },
-    @{ k = 'imgsave' }, @{ k = 'imgrestore' }
+    @{ k = 'auto'; big = $true }, @{ k = 'scan'; big = $true }, @{ k = 'data'; big = $true }, @{ k = 'loaner'; big = $true },
+    @{ toggle = $true },
+    @{ sec = 'boot'; adv = $true },
+    @{ k = 'boot'; adv = $true }, @{ k = 'diag'; adv = $true }, @{ k = 'wufix'; adv = $true }, @{ k = 'removepkg'; adv = $true }, @{ k = 'regfix'; adv = $true }, @{ k = 'safe'; adv = $true }, @{ k = 'winre'; adv = $true },
+    @{ sec = 'disk'; adv = $true },
+    @{ k = 'chkdsk'; adv = $true }, @{ k = 'sfc'; adv = $true }, @{ k = 'freespace'; adv = $true }, @{ k = 'smart'; adv = $true }, @{ k = 'memtest'; adv = $true }, @{ k = 'driver'; adv = $true },
+    @{ sec = 'acct'; adv = $true },
+    @{ k = 'pwreset'; adv = $true }, @{ k = 'adminon'; adv = $true }, @{ k = 'logs'; adv = $true }
 )
 
 function New-MainForm {
@@ -3366,7 +3833,24 @@ function New-MainForm {
     $tip = New-Object System.Windows.Forms.ToolTip
     $tip.AutoPopDelay = 20000; $tip.InitialDelay = 400
     $script:ActionButtons = @()
+    $script:AdvControls = @(); $script:AdvShown = $false
     foreach ($m in $script:Menu) {
+        if ($m.toggle) {
+            $tg = New-Object System.Windows.Forms.Button
+            $tg.Text = L 'adv_show'; $tg.FlatStyle = 'Flat'; $tg.Size = New-Object System.Drawing.Size(340, 30)
+            $tg.FlatAppearance.BorderSize = 0; $tg.ForeColor = [System.Drawing.Color]::FromArgb(33, 94, 120); $tg.BackColor = [System.Drawing.Color]::FromArgb(236, 240, 243)
+            $tg.Margin = New-Object System.Windows.Forms.Padding(4, 14, 2, 2)
+            $tg.Add_Click({
+                param($sender, $e)
+                $show = -not $script:AdvShown; $script:AdvShown = $show
+                $sender.Parent.SuspendLayout()
+                foreach ($c in $script:AdvControls) { $c.Visible = $show }
+                $sender.Parent.ResumeLayout()
+                $sender.Text = L $(if ($show) { 'adv_hide' } else { 'adv_show' })
+            })
+            $flow.Controls.Add($tg)
+            continue
+        }
         if ($m.sec) {
             $hl = New-Object System.Windows.Forms.Label
             $hl.Text = L ('sec_' + $m.sec)
@@ -3374,31 +3858,36 @@ function New-MainForm {
             $hl.AutoSize = $false; $hl.Size = New-Object System.Drawing.Size(338, 22)
             $hl.TextAlign = 'BottomLeft'
             $hl.Margin = New-Object System.Windows.Forms.Padding(4, 8, 2, 0)
+            if ($m.adv) { $hl.Visible = $false; $script:AdvControls += $hl }
             $flow.Controls.Add($hl)
             continue
         }
         $k = $m.k
         $b = New-Object System.Windows.Forms.Button
-        $b.Text = '  ' + (L ('lbl_' + $k))
+        $b.Text = $(if ($m.big) { '  ' + (L ('lbl_' + $k)) + "`r`n  " + (L ('sub_' + $k)) } else { '  ' + (L ('lbl_' + $k)) })
         $b.Tag = $k
         $b.AutoSize = $false
-        $b.Size = New-Object System.Drawing.Size(340, $(if ($k -eq 'auto') { 46 } else { 32 }))
+        $b.Size = New-Object System.Drawing.Size(340, $(if ($m.big) { 62 } else { 32 }))
         $b.TextAlign = 'MiddleLeft'
         $b.FlatStyle = 'Flat'
         $b.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(205, 210, 215)
         $b.Margin = New-Object System.Windows.Forms.Padding(4, 2, 2, 1)
         $b.BackColor = [System.Drawing.Color]::White
+        if ($m.big) { $b.Margin = New-Object System.Windows.Forms.Padding(4, 4, 2, 3) }
         if ($k -eq 'auto') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(67, 160, 71); $b.ForeColor = [System.Drawing.Color]::White; $b.Font = $fontBold
         } elseif ($k -eq 'scan') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 233)
-        } elseif ($k -eq 'imgsave' -or $k -eq 'imgrestore') {
+        } elseif ($k -eq 'data') {
+            $b.BackColor = [System.Drawing.Color]::FromArgb(255, 248, 225)
+        } elseif ($k -eq 'loaner') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(232, 240, 250)
         } elseif ($k -eq 'pwreset' -or $k -eq 'adminon') {
             $b.BackColor = [System.Drawing.Color]::FromArgb(255, 238, 228)
         }
         $tip.SetToolTip($b, (L ('tip_' + $k)))
         $b.Add_Click({ param($sender, $e) Invoke-MenuAction ([string]$sender.Tag) })
+        if ($m.adv) { $b.Visible = $false; $script:AdvControls += $b }
         $flow.Controls.Add($b)
         $script:ActionButtons += $b
     }
@@ -3443,6 +3932,7 @@ function New-MainForm {
         Write-Act ('{0} v{1}' -f (L 'title'), $script:RecVersion) 'Info'
         if ($script:IsVentoy) { Write-Act ((L 'data_ventoy') -f $script:DataDrive) 'Info' }
         elseif ($script:DataDrive) { Write-Act ((L 'data_part') -f $script:DataDrive) 'Info' } else { Write-Act (L 'data_none') 'Warn' }
+        Clear-PcrHives
         Find-Targets
         Update-TargetList
         Write-Act (L 'ready') 'Info'
@@ -3461,6 +3951,9 @@ function Invoke-MenuAction([string]$k) {
         'auto'      { Start-Action 'auto' { Invoke-AutoRepair $T } }   # v2.2.0：調べる → 計画を見せる → 直す → 確かめる
         'scan'      { Start-Action 'scan' { Invoke-Scan $T } }
         'memtest'   { Start-Action 'memtest' { Invoke-MemTest $T } }
+        'data'      { Invoke-DataMenu $T }      # v2.3.0：退避・救出はまとめて 1 つのボタンから選ぶ
+        'loaner'    { Invoke-LoanerMenu $T }
+        'wufix'     { if (Confirm-Yes (L 'tip_wufix')) { Start-Action 'wufix' { $wdx = New-Dx; Invoke-WuFix $T $wdx } } }
         'boot'      { if (Confirm-Yes (L 'c4')) { Start-Action 'boot' { Invoke-RebuildBoot $T } } }
         'diag'      { if (Confirm-Yes (L 'd_confirm')) { Start-Action 'bootloop' { Invoke-StopRepairLoop $T } } }
         'regfix'    { Start-Action 'regfix' { Invoke-RegistryRepair $T } }

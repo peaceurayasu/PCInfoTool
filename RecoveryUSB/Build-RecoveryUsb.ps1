@@ -196,6 +196,12 @@ try {
     Copy-Item $menuSrc -Destination $rec -Force
     [System.IO.File]::WriteAllText((Join-Path $rec 'lang.txt'), $Lang)
     if (Test-Path $bootsect) { Copy-Item $bootsect -Destination (Join-Path $rec 'bin') -Force }
+    # v2.3.0：Tools フォルダー（PhotoRec など、自分で入れた道具）があれば一緒に入れる
+    $toolsSrc = Join-Path $script:Here 'Tools'
+    if (Test-Path $toolsSrc) {
+        Copy-Item $toolsSrc -Destination $rec -Recurse -Force
+        Info "Tools フォルダーを入れました（$toolsSrc）"
+    }
 
     # 起動したらメニューを開く（閉じても、menu と打てばもう一度開ける）
     $kbd = if ($Lang -eq 'ko') { '0412:00000412' } else { '0411:00000411' }

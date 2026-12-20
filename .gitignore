@@ -8,3 +8,4 @@ build.local.json
 # Windows の ISO・できあがりの回復 ISO（数 GB あるので入れない）
 *.iso
 *.wim
+RecoveryUSB/Tools/
