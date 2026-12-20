@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.31.0
+# v1.32.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -209,9 +209,13 @@ param(
 #   【v1.31.0】負荷テストに GPU を追加：Edge（WebGL、専用プロファイル）を画面いっぱいに開いて重い描画をくり返し、
 #     決まった絵を描いて照合する。ドライバーのリセット（WebGL の context lost・Display 4101）、描画の違い、応答停止を見る。
 #     NVIDIA は nvidia-smi で温度・クロックも見る。結果はツールの中の 127.0.0.1 だけの受け口で受け取る（外へは送らない）。
+#   【v1.32.0】結果を見やすくした。速さは「◎速い／○普通／△やや遅い／×遅い」、温度は「正常／やや高い／高い」で色つき。
+#     負荷テスト：判定の列、温度と CPU の速さのゲージ、直近2分のグラフ、結果の帯（緑＝問題なし／赤＝気になる点あり）。
+#     ディスクは種類（HDD・SATA SSD・NVMe）ごとの目安と比べる。ネットワーク診断：応答時間・つながりの速さに判定、
+#     回線の速さ（下り・上り。Cloudflare の速度測定）を測って、遅いときの次の手を出す。
 # =====================================================
 
-$script:AppVersion = "1.31.0"
+$script:AppVersion = "1.32.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -6109,6 +6113,41 @@ function Invoke-WeeklyNetScan {
     if ($Status) { & $Status ("ネットワークの定期スキャン：" + $(if ($r) { $r } else { '終わりました' })) "Info" }
 }
 
+# v1.32.0：回線の速さ（下り・上り）。Cloudflare の速度測定（speed.cloudflare.com）を使う。
+#   下りは最大 50MB・上りは最大 20MB、それぞれ 8 秒で打ち切る。別のランスペースで動かす（画面を止めない）
+$script:NetSpeedScript = {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $res = @{}
+    # 下り：最初の返事が来てから数える（往復の待ち時間は含めない）
+    try {
+        $req = [Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__down?bytes=50000000')
+        $req.Timeout = 15000; $req.ReadWriteTimeout = 15000; $req.UserAgent = 'PCInfoTool'
+        $resp = $req.GetResponse(); $st = $resp.GetResponseStream()
+        $buf = New-Object byte[] 1048576
+        $total = 0; $sw = [Diagnostics.Stopwatch]::StartNew()
+        while ($sw.Elapsed.TotalSeconds -lt 8) { $n = $st.Read($buf, 0, $buf.Length); if ($n -le 0) { break }; $total += $n }
+        $sec = $sw.Elapsed.TotalSeconds
+        $resp.Close()
+        $res.DownMbps = [math]::Round($total * 8 / 1e6 / [math]::Max($sec, 0.001), 1); $res.DownMB = [math]::Round($total / 1MB, 1)
+    } catch { $res.DownErr = $_.Exception.Message }
+    # 上り：送り終わって返事が来るまで
+    try {
+        $req = [Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__up')
+        $req.Method = 'POST'; $req.ContentType = 'application/octet-stream'; $req.UserAgent = 'PCInfoTool'
+        $req.Timeout = 20000; $req.ReadWriteTimeout = 20000
+        $req.AllowWriteStreamBuffering = $false; $req.SendChunked = $true
+        $buf = New-Object byte[] 1048576; (New-Object Random).NextBytes($buf)
+        $total = 0; $sw = [Diagnostics.Stopwatch]::StartNew()
+        $rs = $req.GetRequestStream()
+        while ($sw.Elapsed.TotalSeconds -lt 8 -and $total -lt 20MB) { $rs.Write($buf, 0, $buf.Length); $total += $buf.Length }
+        $rs.Close()
+        $resp = $req.GetResponse(); $resp.Close()
+        $sec = $sw.Elapsed.TotalSeconds
+        $res.UpMbps = [math]::Round($total * 8 / 1e6 / [math]::Max($sec, 0.001), 1); $res.UpMB = [math]::Round($total / 1MB, 1)
+    } catch { $res.UpErr = $_.Exception.Message }
+    [pscustomobject]$res
+}
+
 function Show-NetworkToolForm {
     param([switch]$Auto)   # v1.18.0：-Auto … 画面を出さずに機器スキャンだけして台帳へ送り、閉じる（週1回の自動スキャン）
     $nets = @(Get-LocalNetworks)
@@ -6243,7 +6282,14 @@ function Show-NetworkToolForm {
     $lblVerdict.Location = New-Object System.Drawing.Point(144, 10)
     $lblVerdict.Size = New-Object System.Drawing.Size(716, 44)
     $pgTest.Controls.Add($lblVerdict)
-    $lvTest = New-ListView 12 60 852 214 @(@('項目', 230), @('結果', 230), @('詳細', 370))
+    $chkSpeed = New-Object System.Windows.Forms.CheckBox
+    $chkSpeed.Text = "回線速度も測る"
+    $chkSpeed.Location = New-Object System.Drawing.Point(14, 42); $chkSpeed.Size = New-Object System.Drawing.Size(128, 18)
+    $chkSpeed.Checked = $true
+    $tipSpeed = New-Object System.Windows.Forms.ToolTip
+    $tipSpeed.SetToolTip($chkSpeed, (UiText "Cloudflare の速度測定サーバーと、下り最大 50MB・上り最大 20MB をやりとりします（約20秒）"))
+    $pgTest.Controls.Add($chkSpeed)
+    $lvTest = New-ListView 12 62 852 212 @(@('項目', 200), @('結果', 190), @('速さ', 110), @('詳細', 330))
     $pgTest.Controls.Add($lvTest)
 
     $lblPing = New-Object System.Windows.Forms.Label
@@ -6646,14 +6692,24 @@ function Show-NetworkToolForm {
     if ($nets.Count -gt 0) { $cmbNet.SelectedIndex = 0 } else { Update-NetInfo; $btnTest.Enabled = $true; $btnScan.Enabled = $false }
 
     # ===== ネットワークテストの中身 =====
+    $fontSpeed = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
     function Set-TestRow($Item, [string]$State, [string]$Result, [string]$Detail) {
+        $Item.UseItemStyleForSubItems = $false
         $Item.SubItems[1].Text = UiText $Result
-        $Item.SubItems[2].Text = UiText $Detail
-        $Item.ForeColor = switch ($State) { 'ok' { $clrOk } 'warn' { $clrWarnC } 'ng' { $clrNg } default { [System.Drawing.Color]::Black } }
+        $Item.SubItems[3].Text = UiText $Detail
+        $c = switch ($State) { 'ok' { $clrOk } 'warn' { $clrWarnC } 'ng' { $clrNg } default { [System.Drawing.Color]::Black } }
+        foreach ($k in @(0, 1, 3)) { $Item.SubItems[$k].ForeColor = $c }
+    }
+    # v1.32.0：「速さ」の列（◎速い・○普通・△やや遅い・×遅い）
+    function Set-TestSpeed($Item, [string]$Key) {
+        $Item.UseItemStyleForSubItems = $false
+        $Item.SubItems[2].Text = Get-RatingText $Key
+        $Item.SubItems[2].Font = $fontSpeed
+        $Item.SubItems[2].ForeColor = Get-RatingColor $Key
     }
     function Add-TestRow([string]$Key, [string]$Label) {
         $it = New-Object System.Windows.Forms.ListViewItem((UiText $Label))
-        [void]$it.SubItems.Add((UiText "確認中…")); [void]$it.SubItems.Add("")
+        [void]$it.SubItems.Add((UiText "確認中…")); [void]$it.SubItems.Add(""); [void]$it.SubItems.Add("")
         [void]$lvTest.Items.Add($it)
         $NS.Tests[$Key] = @{ Item = $it; State = '' }
         return $it
@@ -6679,6 +6735,13 @@ function Show-NetworkToolForm {
                     $NS.Tests[$a.Key].Avg = $avg
                 }
                 Set-TestRow $a.Item $st $res $det
+                if ($a.Times.Count) {
+                    # 応答の速さの目安（ms）：ルーター 5/20/50、DNS 10/40/100、インターネット 20/50/100
+                    $th = switch -Wildcard ($a.Key) { 'gw' { @(5, 20, 50) } 'dns' { @(10, 40, 100) } default { @(20, 50, 100) } }
+                    $sk = Get-SpeedRating $avg $th -LowerIsBetter
+                    $NS.Tests[$a.Key].Speed = $sk
+                    Set-TestSpeed $a.Item $sk
+                }
                 $NS.Tests[$a.Key].State = $st
             }
             $job.Agg = $agg
@@ -6708,6 +6771,63 @@ function Show-NetworkToolForm {
         }
         $lblVerdict.Text = $msg
         $lblVerdict.ForeColor = switch ($st) { 'ok' { $clrOk } 'warn' { $clrWarnC } default { $clrNg } }
+        $NS.VerdictState = $st
+        # v1.32.0：インターネットに出られたら、続けて回線の速さを測る
+        if ($chkSpeed.Checked -and $web -eq 'ok' -and -not $NS.Auto) { Start-NetSpeed; return }
+        $btnTest.Enabled = $true
+        $NS.Busy = ''
+    }
+
+    function Start-NetSpeed {
+        $itD = Add-TestRow 'down' "回線の速さ（下り）"
+        $itU = Add-TestRow 'up' "回線の速さ（上り）"
+        $itD.SubItems[1].Text = UiText "測っています…（約20秒）"; $itU.SubItems[1].Text = UiText "下りのあとで測ります"
+        $lblVerdict.Text = $lblVerdict.Text + (UiText "　／ 回線の速さを測っています…")
+        try { $NS.SpeedJob = Start-TimedJob -Script $script:NetSpeedScript } catch { $NS.SpeedJob = $null }
+        if (-not $NS.SpeedJob) { Complete-NetSpeed $null; return }
+        $NS.SpeedTimer = New-Object System.Windows.Forms.Timer
+        $NS.SpeedTimer.Interval = 300
+        $NS.SpeedTimer.Add_Tick({
+            $jb = $NS.SpeedJob
+            if (-not $jb) { $NS.SpeedTimer.Stop(); return }
+            $el = ((Get-Date) - $jb.Started).TotalSeconds
+            if (-not $jb.Handle.IsCompleted -and $el -lt 45) { return }
+            $NS.SpeedTimer.Stop()
+            $r = Receive-TimedJob -Job $jb -Seconds 45 -Default $null -Name "回線の速さ"
+            $NS.SpeedJob = $null
+            Complete-NetSpeed $r
+        })
+        $NS.SpeedTimer.Start()
+    }
+
+    function Complete-NetSpeed($R) {
+        $itD = $NS.Tests['down'].Item; $itU = $NS.Tests['up'].Item
+        $parts = New-Object System.Collections.ArrayList
+        $slow = $false
+        if ($R -and $null -ne $R.DownMbps) {
+            $dk = Get-SpeedRating ([double]$R.DownMbps) @(10, 30, 100)
+            Set-TestRow $itD 'ok' ("{0} Mbps" -f $R.DownMbps) ("{0} MB 受信（目安：動画・会議 10〜30 Mbps、ふつうの業務なら 30 Mbps 以上で快適）" -f $R.DownMB)
+            Set-TestSpeed $itD $dk
+            [void]$parts.Add(("下り {0} Mbps（{1}）" -f $R.DownMbps, (Get-RatingTextJa $dk)))
+            if ($dk -eq 'slow' -or $dk -eq 'slowish') { $slow = $true }
+        } else { Set-TestRow $itD 'warn' "測れませんでした" $(if ($R) { [string]$R.DownErr } else { "時間切れ" }) }
+        if ($R -and $null -ne $R.UpMbps) {
+            $uk = Get-SpeedRating ([double]$R.UpMbps) @(3, 10, 50)
+            Set-TestRow $itU 'ok' ("{0} Mbps" -f $R.UpMbps) ("{0} MB 送信（目安：ビデオ会議は 3 Mbps 以上、クラウドへの保存が多いなら 10 Mbps 以上）" -f $R.UpMB)
+            Set-TestSpeed $itU $uk
+            [void]$parts.Add(("上り {0} Mbps（{1}）" -f $R.UpMbps, (Get-RatingTextJa $uk)))
+            if ($uk -eq 'slow') { $slow = $true }
+        } else { Set-TestRow $itU 'warn' "測れませんでした" $(if ($R) { [string]$R.UpErr } else { "時間切れ" }) }
+        $msg = $lblVerdict.Text.Replace((UiText "　／ 回線の速さを測っています…"), "")
+        if ($parts.Count) {
+            $msg += (UiText ("`n回線の速さ：" + ($parts -join "・")))
+            if ($slow) {
+                $hint = if ($NS.Net -and $NS.Net.Wireless) { "遅めです。Wi-Fi のときは、ルーターの近くや有線でも測ると、Wi-Fi のせいか回線のせいかがわかります" } else { "遅めです。時間帯（夜）を変える・ほかの PC の通信を止めて測り直し、それでも遅ければ回線・プロバイダー・ルーターを確認" }
+                $msg += (UiText ("。" + $hint))
+                if ($NS.VerdictState -eq 'ok') { $lblVerdict.ForeColor = $clrWarnC }
+            }
+        }
+        $lblVerdict.Text = $msg
         $btnTest.Enabled = $true
         $NS.Busy = ''
     }
@@ -6721,6 +6841,14 @@ function Show-NetworkToolForm {
         if ($n) {
             $kind = if ($n.Wireless) { "Wi-Fi" } else { "有線" }
             Set-TestRow $it 'ok' ("{0}（{1}）" -f $kind, $(if ($n.SpeedMbps -gt 0) { "$($n.SpeedMbps)Mbps" } else { "-" })) ("{0}  IP {1}/{2}" -f $n.Name, $n.IP, $n.Prefix)
+            if ($n.SpeedMbps -gt 0) {
+                # つながりの速さ：有線は 1000Mbps が普通。100Mbps 以下はケーブル（CAT5e 以上）・ハブ・ポートを疑う
+                $lk = if ($n.Wireless) { Get-SpeedRating $n.SpeedMbps @(50, 150, 400) } else { Get-SpeedRating $n.SpeedMbps @(100, 1000, 2500) }
+                if (-not $n.Wireless -and $n.SpeedMbps -ge 1000 -and $n.SpeedMbps -lt 2500) { $lk = 'normal' }
+                Set-TestSpeed $it $lk
+                $NS.Tests['nic'].Speed = $lk
+                if (-not $n.Wireless -and $n.SpeedMbps -le 100) { $it.SubItems[3].Text = UiText ("{0}  IP {1}/{2}　※100Mbps 以下でつながっています。ケーブル（CAT5e 以上）・ハブ・ポートを確認" -f $n.Name, $n.IP, $n.Prefix) }
+            }
             if ($n.IP -like '169.254.*') { Set-TestRow $it 'ng' "NG（IPアドレスが取れていません）" "DHCP から IP が配られていません" }
         } else { Set-TestRow $it 'ng' "NG（見つかりません）" "LANケーブル・Wi-Fi の接続を確認してください" }
         Start-PingSeries 'gw' "ルーター（ゲートウェイ）" $(if ($n) { $n.Gateway } else { "" })
@@ -6736,14 +6864,22 @@ function Show-NetworkToolForm {
                 param($j)
                 $r = Get-TaskResult $j
                 $v4 = @($r | Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork })
-                if ($v4.Count) { Set-TestRow $j.Item 'ok' "OK" ("www.google.com → " + $v4[0].ToString()); $NS.Tests['resolve'].State = 'ok' }
+                if ($v4.Count) {
+                    $ms = [int]((Get-Date) - $j.Started).TotalMilliseconds
+                    Set-TestRow $j.Item 'ok' ("OK（{0}ms）" -f $ms) ("www.google.com → " + $v4[0].ToString()); $NS.Tests['resolve'].State = 'ok'
+                    Set-TestSpeed $j.Item (Get-SpeedRating $ms @(50, 150, 500) -LowerIsBetter)
+                }
                 else { Set-TestRow $j.Item 'ng' "NG（名前を引けません）" "DNSサーバーに問い合わせられない・答えがない"; $NS.Tests['resolve'].State = 'ng' }
             }
         }
         $itW = Add-TestRow 'web' "Web（https://www.google.com）"
         $wj = New-HttpJob "https://www.google.com/generate_204" 10000 {
             param($j)
-            if ($null -ne (Get-TaskResult $j)) { Set-TestRow $j.Item 'ok' "OK" "https で外に出られます"; $NS.Tests['web'].State = 'ok' }
+            if ($null -ne (Get-TaskResult $j)) {
+                $ms = [int]((Get-Date) - $j.Started).TotalMilliseconds
+                Set-TestRow $j.Item 'ok' ("OK（{0}ms）" -f $ms) "https で外に出られます"; $NS.Tests['web'].State = 'ok'
+                Set-TestSpeed $j.Item (Get-SpeedRating $ms @(300, 800, 2000) -LowerIsBetter)
+            }
             else {
                 $why = if ($j.TimedOut) { "時間切れ" } elseif ($j.Task -and $j.Task.Exception) { $j.Task.Exception.GetBaseException().Message } else { "" }
                 Set-TestRow $j.Item 'ng' "NG" $why; $NS.Tests['web'].State = 'ng'
@@ -7387,7 +7523,7 @@ function Show-NetworkToolForm {
         $lines = @(("ネットワークテスト（{0}  {1}）" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy/MM/dd HH:mm')))
         $lines += $lblNetInfo.Text
         $lines += "判定：" + $lblVerdict.Text
-        foreach ($it in $lvTest.Items) { $lines += ("{0}：{1}　{2}" -f $it.SubItems[0].Text, $it.SubItems[1].Text, $it.SubItems[2].Text) }
+        foreach ($it in $lvTest.Items) { $lines += ("{0}：{1}　{2}　{3}" -f $it.SubItems[0].Text, $it.SubItems[1].Text, $it.SubItems[2].Text, $it.SubItems[3].Text) }
         if ($txtPingOut.Text) { $lines += ""; $lines += $txtPingOut.Text.TrimEnd() }
         try { [System.Windows.Forms.Clipboard]::SetText(($lines -join "`r`n")) } catch {}
     })
@@ -7457,6 +7593,7 @@ function Show-NetworkToolForm {
             if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
         }
         Stop-OutRec
+        if ($NS.SpeedTimer) { try { $NS.SpeedTimer.Stop() } catch {} }
         $WF.Timer.Stop()
         if ($WF.Bmp) { try { $picWifi.Image = $null; $WF.Bmp.Dispose() } catch {} }
         if ($OR.Bmp) { try { $picOut.Image = $null; $OR.Bmp.Dispose() } catch {} }
@@ -7900,6 +8037,62 @@ function Test-BenchInterrupted {
     return $msg
 }
 
+# v1.32.0：「速い・遅い」「温度」の目安。負荷テストとネットワーク診断で同じ言い方・同じ色にする
+#   Th は境目3つ。高いほど良いもの（MB/s・Mbps）は [遅い|やや遅い|普通] の上限、
+#   低いほど良いもの（ms）は -LowerIsBetter で [速い|普通|やや遅い] の上限
+function Get-SpeedRating([double]$Value, [double[]]$Th, [switch]$LowerIsBetter) {
+    if ($LowerIsBetter) {
+        if ($Value -le $Th[0]) { return 'fast' }; if ($Value -le $Th[1]) { return 'normal' }; if ($Value -le $Th[2]) { return 'slowish' }; return 'slow'
+    }
+    if ($Value -lt $Th[0]) { return 'slow' }; if ($Value -lt $Th[1]) { return 'slowish' }; if ($Value -lt $Th[2]) { return 'normal' }; return 'fast'
+}
+function Get-RatingText([string]$Key) {
+    switch ($Key) {
+        'fast'    { return (BL "◎ 速い" "◎ 빠름") }
+        'normal'  { return (BL "○ 普通" "○ 보통") }
+        'slowish' { return (BL "△ やや遅い" "△ 약간 느림") }
+        'slow'    { return (BL "× 遅い" "× 느림") }
+        'ok'      { return (BL "✔ 正常" "✔ 정상") }
+        'warn'    { return (BL "⚠ 注意" "⚠ 주의") }
+        'ng'      { return (BL "✖ 異常" "✖ 이상") }
+    }
+    return ''
+}
+# ログ・PC管理へ送る文（日本語のまま）
+function Get-RatingTextJa([string]$Key) {
+    switch ($Key) { 'fast' { return '速い' } 'normal' { return '普通' } 'slowish' { return 'やや遅い' } 'slow' { return '遅い' } }
+    return ''
+}
+function Get-RatingColor([string]$Key) {
+    switch ($Key) {
+        'fast'    { return [System.Drawing.Color]::FromArgb(27, 94, 32) }
+        'normal'  { return [System.Drawing.Color]::FromArgb(46, 125, 50) }
+        'ok'      { return [System.Drawing.Color]::FromArgb(46, 125, 50) }
+        'slowish' { return [System.Drawing.Color]::FromArgb(200, 110, 0) }
+        'warn'    { return [System.Drawing.Color]::FromArgb(200, 110, 0) }
+        'slow'    { return [System.Drawing.Color]::Firebrick }
+        'ng'      { return [System.Drawing.Color]::Firebrick }
+    }
+    return [System.Drawing.Color]::Black
+}
+# 温度の目安：CPU は 70℃ からやや高い・85℃ から高い。GPU は 75℃ / 85℃
+function Get-TempRating([double]$T, [int]$Warn = 70, [int]$Hot = 85) {
+    if ($T -ge $Hot) { return @{ Key = 'ng'; Text = (BL "✖ 高い" "✖ 높음"); Ja = '高い' } }
+    if ($T -ge $Warn) { return @{ Key = 'warn'; Text = (BL "⚠ やや高い" "⚠ 약간 높음"); Ja = 'やや高い' } }
+    return @{ Key = 'ok'; Text = (BL "✔ 正常" "✔ 정상"); Ja = '正常' }
+}
+# ディスクの読み込みの速さを、種類ごとの目安と比べる
+function Get-DiskSpeedInfo([string]$Kind, [double]$ReadMBs) {
+    switch ($Kind) {
+        'HDD'  { $th = @(40, 80, 150);    $name = 'HDD';      $ref = '100〜200' }
+        'SSD'  { $th = @(150, 350, 500);  $name = 'SATA SSD'; $ref = '450〜550' }
+        'NVMe' { $th = @(400, 1000, 2500); $name = 'NVMe SSD'; $ref = '1500〜7000' }
+        default { $th = @(80, 200, 500);  $name = '';         $ref = 'HDD 100〜200・SATA SSD 450〜550・NVMe 1500〜' }
+    }
+    $key = Get-SpeedRating $ReadMBs $th
+    return @{ Key = $key; Name = $name; Ref = $ref }
+}
+
 function Show-BenchmarkForm {
     if (-not (Initialize-BenchEngine)) {
         $script:UiMsg.Show($script:MainForm, (BL "負荷テストの部品を用意できませんでした：" "부하 테스트 구성 요소를 준비하지 못했습니다：") + [string]$script:BenchInitError, (BL "負荷テスト" "부하 테스트"), 'OK', 'Error') | Out-Null
@@ -7951,7 +8144,7 @@ function Show-BenchmarkForm {
     # ----- 画面 -----
     $f = New-Object System.Windows.Forms.Form
     $f.Text = BL "負荷テスト（ハードウェアの切り分け）" "부하 테스트（하드웨어 문제 구분）"
-    $f.ClientSize = New-Object System.Drawing.Size(660, 600)
+    $f.ClientSize = New-Object System.Drawing.Size(980, 640)
     $f.StartPosition = "CenterScreen"
     $f.FormBorderStyle = "FixedDialog"
     $f.MaximizeBox = $false
@@ -7963,13 +8156,13 @@ function Show-BenchmarkForm {
     $lblIntro.Text = BL ("PC に高い負荷をかけて、落ちる・計算違い・熱による速度低下・ハードウェアエラーが出ないかを見ます。`n" + "CPU：" + $B.CpuName + "（" + $B.Cores + " スレッド）　ほかのアプリは閉じてから始めてください。") `
                         ("PC에 높은 부하를 걸어 꺼짐・계산 오류・열로 인한 속도 저하・하드웨어 오류가 나오는지 봅니다.`n" + "CPU：" + $B.CpuName + "（" + $B.Cores + " 스레드）　다른 앱은 닫고 시작하세요.")
     $lblIntro.Location = New-Object System.Drawing.Point(12, 10)
-    $lblIntro.Size = New-Object System.Drawing.Size(636, 44)
+    $lblIntro.Size = New-Object System.Drawing.Size(956, 40)
     $f.Controls.Add($lblIntro)
 
     $grp = New-Object System.Windows.Forms.GroupBox
     $grp.Text = BL "テストする内容" "테스트 항목"
-    $grp.Location = New-Object System.Drawing.Point(10, 58)
-    $grp.Size = New-Object System.Drawing.Size(640, 100)
+    $grp.Location = New-Object System.Drawing.Point(10, 52)
+    $grp.Size = New-Object System.Drawing.Size(960, 100)
     $f.Controls.Add($grp)
     $chkCpu = New-Object System.Windows.Forms.CheckBox
     $chkCpu.Text = BL "CPU（全コアで計算して答え合わせ）" "CPU（모든 코어로 계산하고 결과 대조）"
@@ -8001,80 +8194,122 @@ function Show-BenchmarkForm {
     $grp.Controls.Add($cmbDrive)
     $lblDur = New-Object System.Windows.Forms.Label
     $lblDur.Text = BL "負荷をかける時間" "부하 시간"
-    $lblDur.Location = New-Object System.Drawing.Point(476, 22); $lblDur.Size = New-Object System.Drawing.Size(150, 20)
+    $lblDur.Location = New-Object System.Drawing.Point(640, 22); $lblDur.Size = New-Object System.Drawing.Size(150, 20)
     $grp.Controls.Add($lblDur)
     $cmbDur = New-Object System.Windows.Forms.ComboBox
     $cmbDur.DropDownStyle = 'DropDownList'
-    $cmbDur.Location = New-Object System.Drawing.Point(476, 44); $cmbDur.Size = New-Object System.Drawing.Size(150, 24)
+    $cmbDur.Location = New-Object System.Drawing.Point(640, 44); $cmbDur.Size = New-Object System.Drawing.Size(150, 24)
     $durMin = @(1, 5, 10, 30, 60)
     foreach ($m in $durMin) { [void]$cmbDur.Items.Add(("{0} {1}" -f $m, (BL "分" "분"))) }
     $cmbDur.SelectedIndex = 2
     $grp.Controls.Add($cmbDur)
     $chkGpu = New-Object System.Windows.Forms.CheckBox
-    $chkGpu.Text = BL "GPU（Edge で描画）" "GPU（Edge로 그리기）"
-    $chkGpu.Location = New-Object System.Drawing.Point(476, 70); $chkGpu.Size = New-Object System.Drawing.Size(160, 22)
+    $chkGpu.Text = BL "GPU（Edge を全画面で開いて描画）" "GPU（Edge를 전체 화면으로 열어 그리기）"
+    $chkGpu.Location = New-Object System.Drawing.Point(370, 22); $chkGpu.Size = New-Object System.Drawing.Size(250, 22)
     $chkGpu.Checked = $false   # 画面いっぱいに Edge が開くので、選んだときだけ
     if (-not $G.Edge) { $chkGpu.Enabled = $false; $chkGpu.Text = BL "GPU（Edge が無い）" "GPU（Edge 없음）" }
     $grp.Controls.Add($chkGpu)
 
     $btnStart = New-Object System.Windows.Forms.Button
     $btnStart.Text = BL "開始" "시작"
-    $btnStart.Location = New-Object System.Drawing.Point(10, 166); $btnStart.Size = New-Object System.Drawing.Size(140, 34)
+    $btnStart.Location = New-Object System.Drawing.Point(10, 160); $btnStart.Size = New-Object System.Drawing.Size(140, 34)
+    $btnStart.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnStart.ForeColor = [System.Drawing.Color]::White; $btnStart.FlatStyle = 'Flat' 
     $btnStart.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
     $f.Controls.Add($btnStart)
     $btnStop = New-Object System.Windows.Forms.Button
     $btnStop.Text = BL "止める" "중지"
-    $btnStop.Location = New-Object System.Drawing.Point(158, 166); $btnStop.Size = New-Object System.Drawing.Size(100, 34); $btnStop.Enabled = $false
+    $btnStop.Location = New-Object System.Drawing.Point(158, 160); $btnStop.Size = New-Object System.Drawing.Size(100, 34); $btnStop.Enabled = $false
     $f.Controls.Add($btnStop)
     $lblPower = New-Object System.Windows.Forms.Label
     $lblPower.ForeColor = $clrWarnC
-    $lblPower.Location = New-Object System.Drawing.Point(268, 168); $lblPower.Size = New-Object System.Drawing.Size(384, 32)
+    $lblPower.Location = New-Object System.Drawing.Point(268, 162); $lblPower.Size = New-Object System.Drawing.Size(700, 32)
     if ($onBattery) { $lblPower.Text = BL "バッテリーで動いています。電源をつないでから始めてください（電源の切り分けにならないため）" "배터리로 작동 중입니다. 전원을 연결한 뒤 시작하세요" }
     $f.Controls.Add($lblPower)
 
     $bar = New-Object System.Windows.Forms.ProgressBar
-    $bar.Location = New-Object System.Drawing.Point(10, 208); $bar.Size = New-Object System.Drawing.Size(640, 16); $bar.Maximum = 1000
+    $bar.Location = New-Object System.Drawing.Point(10, 200); $bar.Size = New-Object System.Drawing.Size(960, 18); $bar.Maximum = 1000
     $f.Controls.Add($bar)
     $lblPhase = New-Object System.Windows.Forms.Label
-    $lblPhase.Location = New-Object System.Drawing.Point(10, 228); $lblPhase.Size = New-Object System.Drawing.Size(640, 20)
+    $lblPhase.Location = New-Object System.Drawing.Point(10, 222); $lblPhase.Size = New-Object System.Drawing.Size(960, 22)
     $lblPhase.ForeColor = $clrNote
+    $lblPhase.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
     $lblPhase.Text = BL "「開始」を押すと始まります。途中で「止める」を押せばすぐ止まります" "「시작」을 누르면 시작합니다. 도중에「중지」를 누르면 바로 멈춥니다"
     $f.Controls.Add($lblPhase)
 
     $lv = New-Object System.Windows.Forms.ListView
     $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HeaderStyle = 'Nonclickable'
-    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(640, 212)
-    [void]$lv.Columns.Add((BL "項目" "항목"), 190)
-    [void]$lv.Columns.Add((BL "値" "값"), 430)
+    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(600, 214)
+    $lv.GridLines = $true
+    [void]$lv.Columns.Add((BL "項目" "항목"), 160)
+    [void]$lv.Columns.Add((BL "値" "값"), 330)
+    [void]$lv.Columns.Add((BL "判定" "판정"), 100)
     $rowNames = @(
         (BL "経過時間" "경과 시간"), (BL "CPU 使用率" "CPU 사용률"), (BL "CPU の速さ" "CPU 속도"), (BL "温度（参考）" "온도（참고）"),
         (BL "CPU の答え合わせ" "CPU 결과 대조"), (BL "メモリの照合" "메모리 대조"), (BL "ディスク" "디스크"), (BL "ハードウェアエラー（WHEA）" "하드웨어 오류（WHEA）"),
         (BL "GPU の描画と照合" "GPU 그리기와 대조"), (BL "GPU 温度・使用率（NVIDIA）" "GPU 온도・사용률（NVIDIA）")
     )
-    foreach ($n in $rowNames) { $it = New-Object System.Windows.Forms.ListViewItem($n); [void]$it.SubItems.Add('-'); [void]$lv.Items.Add($it) }
+    foreach ($n in $rowNames) { $it = New-Object System.Windows.Forms.ListViewItem($n); [void]$it.SubItems.Add('-'); [void]$it.SubItems.Add(''); [void]$lv.Items.Add($it) }
     $f.Controls.Add($lv)
-    function Set-Row([int]$I, [string]$Text, $Color) {
+    $fontJudge = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
+    # $Judge に判定のキー（fast・normal・slowish・slow・ok・warn・ng）か、表示する文字を渡すと「判定」の列も変える
+    function Set-Row([int]$I, [string]$Text, $Color, $Judge = $null, $JudgeColor = $null) {
         $lv.Items[$I].UseItemStyleForSubItems = $false
         $lv.Items[$I].SubItems[1].Text = $Text
         $lv.Items[$I].SubItems[1].ForeColor = if ($Color) { $Color } else { [System.Drawing.Color]::Black }
+        if ($null -ne $Judge) {
+            $jt = Get-RatingText ([string]$Judge)
+            if (-not $jt) { $jt = [string]$Judge }
+            $lv.Items[$I].SubItems[2].Text = $jt
+            $lv.Items[$I].SubItems[2].Font = $fontJudge
+            $lv.Items[$I].SubItems[2].ForeColor = if ($JudgeColor) { $JudgeColor } else { Get-RatingColor ([string]$Judge) }
+        }
     }
     if (-not $B.TempOk) { Set-Row 3 (BL "このPCでは取れません（OCCT や HWiNFO などで確認）" "이 PC에서는 가져올 수 없습니다") $clrNote }
+
+    # 結果の帯（大きく色で：緑＝問題なし、赤＝気になる点あり）
+    $lblBanner = New-Object System.Windows.Forms.Label
+    $lblBanner.Location = New-Object System.Drawing.Point(10, 470); $lblBanner.Size = New-Object System.Drawing.Size(600, 32)
+    $lblBanner.Font = New-Object System.Drawing.Font("Yu Gothic UI", 12, [System.Drawing.FontStyle]::Bold)
+    $lblBanner.TextAlign = 'MiddleLeft'; $lblBanner.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 0)
+    $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(240, 243, 246); $lblBanner.ForeColor = $clrNote
+    $lblBanner.Text = BL "結果はここに出ます" "결과는 여기에 표시됩니다"
+    $f.Controls.Add($lblBanner)
+    function Set-Banner([string]$Text, [string]$Kind) {
+        $lblBanner.Text = $Text
+        switch ($Kind) {
+            'ok'   { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 233); $lblBanner.ForeColor = [System.Drawing.Color]::FromArgb(27, 94, 32) }
+            'ng'   { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(253, 236, 234); $lblBanner.ForeColor = [System.Drawing.Color]::Firebrick }
+            'run'  { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(227, 239, 252); $lblBanner.ForeColor = [System.Drawing.Color]::FromArgb(21, 87, 160) }
+            default { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(240, 243, 246); $lblBanner.ForeColor = $clrNote }
+        }
+    }
+
+    # 右：温度・CPU の速さのゲージと、直近2分のグラフ
+    $picGauge = New-Object System.Windows.Forms.PictureBox
+    $picGauge.Location = New-Object System.Drawing.Point(620, 250); $picGauge.Size = New-Object System.Drawing.Size(350, 150)
+    $picGauge.BorderStyle = 'FixedSingle'; $picGauge.BackColor = [System.Drawing.Color]::White
+    $f.Controls.Add($picGauge)
+    $picGraph = New-Object System.Windows.Forms.PictureBox
+    $picGraph.Location = New-Object System.Drawing.Point(620, 406); $picGraph.Size = New-Object System.Drawing.Size(350, 190)
+    $picGraph.BorderStyle = 'FixedSingle'; $picGraph.BackColor = [System.Drawing.Color]::White
+    $f.Controls.Add($picGraph)
+    $H = @{ Usage = New-Object System.Collections.ArrayList; Perf = New-Object System.Collections.ArrayList; Temp = New-Object System.Collections.ArrayList; GpuTemp = New-Object System.Collections.ArrayList; Max = 120 }
 
     $txtResult = New-Object System.Windows.Forms.TextBox
     $txtResult.Multiline = $true; $txtResult.ReadOnly = $true; $txtResult.ScrollBars = 'Vertical'
     $txtResult.BackColor = [System.Drawing.Color]::White
-    $txtResult.Location = New-Object System.Drawing.Point(10, 468); $txtResult.Size = New-Object System.Drawing.Size(640, 88)
+    $txtResult.Location = New-Object System.Drawing.Point(10, 506); $txtResult.Size = New-Object System.Drawing.Size(600, 90)
     $txtResult.Text = BL "メモ：GPU は Edge を画面いっぱいに開いて描画します（テスト中はそのままにしてください）。メモリ全体を細かく調べるときは「メモリ診断」（Windows 標準）も使ってください。" "메모: GPU는 Edge를 화면 가득 열어 그립니다（테스트 중에는 그대로 두세요）. 메모리 전체를 자세히 검사하려면「메모리 진단」（Windows 표준）도 사용하세요."
     $f.Controls.Add($txtResult)
 
     $btnLogs = New-Object System.Windows.Forms.Button
     $btnLogs.Text = BL "ログフォルダー" "로그 폴더"
-    $btnLogs.Location = New-Object System.Drawing.Point(10, 562); $btnLogs.Size = New-Object System.Drawing.Size(130, 30)
+    $btnLogs.Location = New-Object System.Drawing.Point(10, 602); $btnLogs.Size = New-Object System.Drawing.Size(130, 30)
     $btnLogs.Add_Click({ try { Start-Process -FilePath "explorer.exe" -ArgumentList "`"$($script:LogDir)`"" } catch {} })
     $f.Controls.Add($btnLogs)
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = BL "閉じる" "닫기"
-    $btnClose.Location = New-Object System.Drawing.Point(540, 562); $btnClose.Size = New-Object System.Drawing.Size(110, 30)
+    $btnClose.Location = New-Object System.Drawing.Point(860, 602); $btnClose.Size = New-Object System.Drawing.Size(110, 30)
     $btnClose.Add_Click({ $f.Close() })
     $f.Controls.Add($btnClose)
 
@@ -8086,6 +8321,126 @@ function Show-BenchmarkForm {
     $gpuTimer.Add_Tick({ try { Invoke-GpuServerPoll } catch {} })
 
     function Format-Elapsed([double]$Sec) { $t = [TimeSpan]::FromSeconds([math]::Max(0, $Sec)); return ('{0:00}:{1:00}:{2:00}' -f [int][math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds) }
+
+    # ----- ゲージ（横棒）：目盛りの範囲・注意と危険の境目・いまの値 -----
+    function Draw-OneGauge($Gr, [int]$Y, [string]$Label, $Value, [double]$Min, [double]$Max, [double]$WarnAt, [double]$BadAt, [bool]$HighIsBad, [string]$ValueText, [string]$JudgeText, $JudgeColor) {
+        $fL = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
+        $fS = New-Object System.Drawing.Font("Yu Gothic UI", 8)
+        $Gr.DrawString($Label, $fL, [System.Drawing.Brushes]::Black, 8, $Y)
+        $x0 = 10; $w = 328; $by = $Y + 20; $bh = 14
+        # 背景の帯（緑・黄・赤のうすい色）
+        $toX = { param($v) $x0 + [int]([math]::Max(0, [math]::Min(1, ($v - $Min) / ($Max - $Min))) * $w) }
+        $cG = [System.Drawing.Color]::FromArgb(220, 237, 221); $cY = [System.Drawing.Color]::FromArgb(255, 241, 214); $cR = [System.Drawing.Color]::FromArgb(250, 222, 219)
+        $xw = & $toX $WarnAt; $xb = & $toX $BadAt
+        if ($HighIsBad) { $segs = @(@($x0, $xw, $cG), @($xw, $xb, $cY), @($xb, ($x0 + $w), $cR)) }
+        else { $segs = @(@($x0, $xb, $cR), @($xb, $xw, $cY), @($xw, ($x0 + $w), $cG)) }
+        foreach ($sg in $segs) { $br = New-Object System.Drawing.SolidBrush($sg[2]); $Gr.FillRectangle($br, $sg[0], $by, [math]::Max(0, $sg[1] - $sg[0]), $bh); $br.Dispose() }
+        if ($null -ne $Value) {
+            $xv = & $toX ([double]$Value)
+            $br = New-Object System.Drawing.SolidBrush($JudgeColor)
+            $Gr.FillRectangle($br, $x0, $by + 3, [math]::Max(2, $xv - $x0), $bh - 6)
+            $Gr.FillPolygon($br, [System.Drawing.Point[]]@((New-Object System.Drawing.Point($xv, ($by - 1))), (New-Object System.Drawing.Point(($xv - 5), ($by - 7))), (New-Object System.Drawing.Point(($xv + 5), ($by - 7)))))
+            $br.Dispose()
+        }
+        $Gr.DrawRectangle([System.Drawing.Pens]::Silver, $x0, $by, $w, $bh)
+        # 右上に値と判定
+        $txt = $ValueText + "  " + $JudgeText
+        $sz = $Gr.MeasureString($txt, $fL)
+        $br2 = New-Object System.Drawing.SolidBrush($(if ($null -ne $Value) { $JudgeColor } else { [System.Drawing.Color]::Gray }))
+        $Gr.DrawString($txt, $fL, $br2, (342 - $sz.Width), $Y)
+        $br2.Dispose()
+        # 境目の数字
+        $Gr.DrawString(([string][int]$WarnAt), $fS, [System.Drawing.Brushes]::Gray, ($xw - 8), ($by + $bh))
+        $Gr.DrawString(([string][int]$BadAt), $fS, [System.Drawing.Brushes]::Gray, ($xb - 8), ($by + $bh))
+        $fL.Dispose(); $fS.Dispose()
+    }
+
+    function Update-Visuals {
+        # --- ゲージ ---
+        $bmp = New-Object System.Drawing.Bitmap(350, 150)
+        $gr = [System.Drawing.Graphics]::FromImage($bmp)
+        $gr.SmoothingMode = 'AntiAlias'; $gr.TextRenderingHint = 'ClearTypeGridFit'; $gr.Clear([System.Drawing.Color]::White)
+        if ($B.TempOk -and $null -ne $B.Temp) {
+            $tr = Get-TempRating $B.Temp
+            Draw-OneGauge $gr 4 (BL "CPU 温度（参考）" "CPU 온도（참고）") $B.Temp 30 100 70 85 $true ("{0} ℃" -f $B.Temp) $tr.Text (Get-RatingColor $tr.Key)
+        } else {
+            Draw-OneGauge $gr 4 (BL "CPU 温度" "CPU 온도") $null 30 100 70 85 $true '' (BL "このPCでは取れません" "가져올 수 없음") $null
+        }
+        if ($null -ne $G.SmiTemp) {
+            $gt = Get-TempRating $G.SmiTemp 75 85
+            Draw-OneGauge $gr 52 (BL "GPU 温度（NVIDIA）" "GPU 온도（NVIDIA）") $G.SmiTemp 30 100 75 85 $true ("{0} ℃" -f $G.SmiTemp) $gt.Text (Get-RatingColor $gt.Key)
+        } else {
+            Draw-OneGauge $gr 52 (BL "GPU 温度" "GPU 온도") $null 30 100 75 85 $true '' $(if ($G.Smi) { BL "GPU テスト中に表示" "GPU 테스트 중 표시" } else { BL "NVIDIA 以外は取れません" "NVIDIA 외 불가" }) $null
+        }
+        if ($null -ne $B.Perf -and $B.Perf -gt 0) {
+            $pk = Get-CpuSpeedKey $B.Perf
+            Draw-OneGauge $gr 100 (BL "CPU の速さ（定格に対して）" "CPU 속도（정격 대비）") ([math]::Min(130, $B.Perf)) 0 130 80 60 $false ("{0} %" -f $B.Perf) (Get-CpuSpeedText $pk) (Get-RatingColor $pk)
+        } else {
+            Draw-OneGauge $gr 100 (BL "CPU の速さ" "CPU 속도") $null 0 130 80 60 $false '' '-' $null
+        }
+        $gr.Dispose()
+        $old = $picGauge.Image; $picGauge.Image = $bmp; if ($old) { $old.Dispose() }
+
+        # --- グラフ（直近2分） ---
+        $bmp2 = New-Object System.Drawing.Bitmap(350, 190)
+        $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+        $g2.SmoothingMode = 'AntiAlias'; $g2.TextRenderingHint = 'ClearTypeGridFit'; $g2.Clear([System.Drawing.Color]::White)
+        $fS = New-Object System.Drawing.Font("Yu Gothic UI", 8)
+        $gx = 30; $gy = 32; $gw = 312; $gh = 134
+        $penGrid = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(230, 232, 235))
+        foreach ($v in @(0, 25, 50, 75, 100, 120)) {
+            $yy = $gy + $gh - [int]($v / 120 * $gh)
+            $g2.DrawLine($penGrid, $gx, $yy, $gx + $gw, $yy)
+            $g2.DrawString([string]$v, $fS, [System.Drawing.Brushes]::Gray, 2, $yy - 7)
+        }
+        $series = @(
+            @($H.Usage, [System.Drawing.Color]::FromArgb(150, 158, 166), (BL "CPU 使用率 %" "CPU 사용률 %")),
+            @($H.Perf, [System.Drawing.Color]::FromArgb(30, 110, 200), (BL "CPU の速さ %" "CPU 속도 %")),
+            @($H.Temp, [System.Drawing.Color]::Firebrick, (BL "CPU 温度 ℃" "CPU 온도 ℃")),
+            @($H.GpuTemp, [System.Drawing.Color]::FromArgb(230, 120, 0), (BL "GPU 温度 ℃" "GPU 온도 ℃"))
+        )
+        $lx = 4; $li = 0
+        foreach ($sr in $series) {
+            $data = $sr[0]
+            $pen = New-Object System.Drawing.Pen($sr[1], 2)
+            $pts = New-Object System.Collections.ArrayList
+            for ($i = 0; $i -lt $data.Count; $i++) {
+                if ($null -eq $data[$i]) { if ($pts.Count -ge 2) { $g2.DrawLines($pen, [System.Drawing.Point[]]$pts.ToArray()) }; $pts.Clear(); continue }
+                $xx = $gx + [int]($gw * ($i + ($H.Max - $data.Count)) / ($H.Max - 1))
+                $yy = $gy + $gh - [int]([math]::Min(120, [math]::Max(0, [double]$data[$i])) / 120 * $gh)
+                [void]$pts.Add((New-Object System.Drawing.Point($xx, $yy)))
+            }
+            if ($pts.Count -ge 2) { $g2.DrawLines($pen, [System.Drawing.Point[]]$pts.ToArray()) }
+            $pen.Dispose()
+            # 凡例
+            $br = New-Object System.Drawing.SolidBrush($sr[1])
+            # 凡例は2つずつ2段に並べる（横に4つだと入りきらない）
+            if ($li -eq 2) { $lx = 4 }
+            $ly = if ($li -ge 2) { 13 } else { 1 }
+            $g2.FillRectangle($br, $lx, $ly + 6, 10, 4)
+            $g2.DrawString($sr[2], $fS, [System.Drawing.Brushes]::Black, $lx + 12, $ly)
+            $lx += [int]$g2.MeasureString($sr[2], $fS).Width + 22
+            $li++
+            $br.Dispose()
+        }
+        $g2.DrawString((BL "← 2分前" "← 2분 전"), $fS, [System.Drawing.Brushes]::Gray, $gx, $gy + $gh + 4)
+        $g2.DrawString((BL "いま →" "현재 →"), $fS, [System.Drawing.Brushes]::Gray, $gx + $gw - 40, $gy + $gh + 4)
+        $penGrid.Dispose(); $fS.Dispose(); $g2.Dispose()
+        $old2 = $picGraph.Image; $picGraph.Image = $bmp2; if ($old2) { $old2.Dispose() }
+    }
+
+    function Add-History {
+        foreach ($pair in @(@($H.Usage, $B.Usage), @($H.Perf, $B.Perf), @($H.Temp, $(if ($B.TempOk) { $B.Temp } else { $null })), @($H.GpuTemp, $(if ($G.On) { $G.SmiTemp } else { $null })))) {
+            [void]$pair[0].Add($pair[1])
+            while ($pair[0].Count -gt $H.Max) { $pair[0].RemoveAt(0) }
+        }
+    }
+
+    # 負荷中の CPU の速さ（定格に対する %）の目安
+    function Get-CpuSpeedKey([double]$P) { if ($P -ge 95) { 'fast' } elseif ($P -ge 80) { 'normal' } elseif ($P -ge 60) { 'slowish' } else { 'slow' } }
+    function Get-CpuSpeedText([string]$K) {
+        switch ($K) { 'fast' { BL "◎ 全力" "◎ 최대" } 'normal' { BL "○ ほぼ全力" "○ 거의 최대" } 'slowish' { BL "△ やや低い" "△ 약간 낮음" } default { BL "× 低い" "× 낮음" } }
+    }
 
     function Read-CpuSample {
         $B.Usage = $null; $B.Perf = $null
@@ -8105,12 +8460,22 @@ function Show-BenchmarkForm {
         $now = Get-Date
         Set-Row 0 (Format-Elapsed ($now - $B.Start).TotalSeconds) $null
         Read-CpuSample
-        if ($null -ne $B.Usage) { Set-Row 1 ("{0} %" -f $B.Usage) $null }
+        if ($null -ne $B.Usage) {
+            if ($B.State -eq 'stress' -and ($chkCpu.Checked -or $chkMem.Checked)) {
+                $uk = if ($B.Usage -ge 90) { 'ok' } else { 'warn' }
+                Set-Row 1 ("{0} %" -f $B.Usage) $null $(if ($uk -eq 'ok') { BL "✔ 負荷中" "✔ 부하 중" } else { BL "⚠ 上がらない" "⚠ 오르지 않음" }) (Get-RatingColor $uk)
+            } else { Set-Row 1 ("{0} %" -f $B.Usage) $null '' }
+        }
         if ($null -ne $B.Perf -and $B.Perf -gt 0) {
             $mhz = if ($B.BaseMHz -gt 0) { " ≒ {0:N0} MHz" -f ($B.BaseMHz * $B.Perf / 100) } else { '' }
             $col = $null
             if ($B.State -eq 'stress' -and $B.PerfMax -gt 0 -and $B.Perf -lt $B.PerfMax * 0.75) { $col = $clrWarnC }
-            Set-Row 2 (("{0} %{1}（" -f $B.Perf, $mhz) + (BL "定格に対して" "정격 대비") + "）") $col
+            if ($B.State -eq 'stress' -and $chkCpu.Checked) {
+                $pk = Get-CpuSpeedKey $B.Perf
+                Set-Row 2 (("{0} %{1}（" -f $B.Perf, $mhz) + (BL "定格に対して" "정격 대비") + "）") $col (Get-CpuSpeedText $pk) (Get-RatingColor $pk)
+            } else {
+                Set-Row 2 (("{0} %{1}（" -f $B.Perf, $mhz) + (BL "定格に対して" "정격 대비") + "）") $col ''
+            }
             # 負荷がかかってから20秒後から記録（立ち上がりは除く）
             if ($B.State -eq 'stress' -and $B.StressStart -and ($now - $B.StressStart).TotalSeconds -ge 20 -and $chkCpu.Checked) {
                 [void]$B.PerfSamples.Add([double]$B.Perf)
@@ -8122,11 +8487,13 @@ function Show-BenchmarkForm {
             if ($null -ne $t) {
                 $B.Temp = $t
                 if ($null -eq $B.TempMax -or $t -gt $B.TempMax) { $B.TempMax = $t }
-                $col = if ($t -ge 90) { $clrNg } elseif ($t -ge 80) { $clrWarnC } else { $null }
-                Set-Row 3 (("{0} ℃（" -f $t) + (BL "最高" "최고") + (" {0} ℃）" -f $B.TempMax)) $col
+                $tr = Get-TempRating $t
+                Set-Row 3 (("{0} ℃（" -f $t) + (BL "最高" "최고") + (" {0} ℃）" -f $B.TempMax)) $null $tr.Text (Get-RatingColor $tr.Key)
             }
         }
         if ($B.Tick % 30 -eq 0) { Update-Whea }
+        Add-History
+        try { Update-Visuals } catch {}
     }
 
     function Update-Whea {
@@ -8135,7 +8502,7 @@ function Show-BenchmarkForm {
         # v1.31.0：ディスプレイ ドライバーの応答停止と回復（TDR、Display 4101）も数える
         try { $B.Tdr = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Display'; Id = 4101; StartTime = $B.Start } -ErrorAction Stop).Count } catch { }
         if ($B.Tdr -gt 0) { $col = $clrNg }
-        Set-Row 7 ((("{0} " -f $B.Whea) + (BL "件" "건")) + $(if ($B.Tdr -gt 0) { (BL "・ドライバー応答停止 " "・드라이버 응답 중지 ") + $B.Tdr } else { '' })) $col
+        Set-Row 7 ((("{0} " -f $B.Whea) + (BL "件" "건")) + $(if ($B.Tdr -gt 0) { (BL "・ドライバー応答停止 " "・드라이버 응답 중지 ") + $B.Tdr } else { '' })) $col $(if ($B.Whea -gt 0 -or $B.Tdr -gt 0) { 'ng' } else { BL "✔ なし" "✔ 없음" }) (Get-RatingColor $(if ($B.Whea -gt 0 -or $B.Tdr -gt 0) { 'ng' } else { 'ok' }))
     }
 
     # ----- GPU テスト：受け口・Edge の起動と後片付け・結果の受け取り -----
@@ -8247,11 +8614,11 @@ function Show-BenchmarkForm {
         $now = Get-Date
         if ($G.Frames -ne $G.LastFrames) { $G.LastFrames = $G.Frames; $G.LastFrameChange = $now }
         if ($G.Fps -gt 0) { $G.FpsSum += $G.Fps; $G.FpsN++; $G.ScoreSum += ($G.Fps * [math]::Max(1, $G.Passes)) }
-        if ($G.Err -eq 'nogl') { Set-Row 8 (BL "WebGL が使えません（グラフィックドライバーを確認）" "WebGL을 사용할 수 없습니다（그래픽 드라이버 확인）") $clrNg }
-        elseif ($G.Lost -gt 0) { Set-Row 8 (BL "GPU のドライバーがリセットされました" "GPU 드라이버가 재설정되었습니다") $clrNg }
+        if ($G.Err -eq 'nogl') { Set-Row 8 (BL "WebGL が使えません（グラフィックドライバーを確認）" "WebGL을 사용할 수 없습니다（그래픽 드라이버 확인）") $clrNg 'ng' }
+        elseif ($G.Lost -gt 0) { Set-Row 8 (BL "GPU のドライバーがリセットされました" "GPU 드라이버가 재설정되었습니다") $clrNg 'ng' }
         elseif ($G.Seen) {
-            $col = if ($G.Errors -gt 0) { $clrNg } else { $clrOk }
-            Set-Row 8 (("{0} fps × {1}・" -f $G.Fps, $G.Passes) + (BL "照合 " "대조 ") + $G.Verifies + (BL " 回・違い " "회・오류 ") + $G.Errors + "　" + $G.Renderer) $col
+            $col = if ($G.Errors -gt 0) { $clrNg } else { $null }
+            Set-Row 8 (("{0} fps × {1}・" -f $G.Fps, $G.Passes) + (BL "照合 " "대조 ") + $G.Verifies + (BL " 回・違い " "회・오류 ") + $G.Errors + "　" + $G.Renderer) $col $(if ($G.Errors -gt 0) { 'ng' } else { 'ok' })
         } elseif (($now - $B.StressStart).TotalSeconds -gt 20) {
             Set-Row 8 (BL "Edge から返事がありません" "Edge에서 응답이 없습니다") $clrWarnC
         }
@@ -8263,8 +8630,8 @@ function Show-BenchmarkForm {
                 $G.SmiTemp = $sm.Temp; $G.SmiUtil = $sm.Util; $G.SmiName = $sm.Name
                 if ($null -eq $G.SmiTempMax -or $sm.Temp -gt $G.SmiTempMax) { $G.SmiTempMax = $sm.Temp }
                 if ($sm.Clock -gt $G.SmiClockMax) { $G.SmiClockMax = $sm.Clock }
-                $col = if ($sm.Temp -ge 90) { $clrNg } elseif ($sm.Temp -ge 83) { $clrWarnC } else { $null }
-                Set-Row 9 (("{0} ℃（" -f $sm.Temp) + (BL "最高" "최고") + (" {0} ℃）・{1} %・{2} MHz" -f $G.SmiTempMax, $sm.Util, $sm.Clock)) $col
+                $gt = Get-TempRating $sm.Temp 75 85
+                Set-Row 9 (("{0} ℃（" -f $sm.Temp) + (BL "最高" "최고") + (" {0} ℃）・{1} %・{2} MHz" -f $G.SmiTempMax, $sm.Util, $sm.Clock)) $null $gt.Text (Get-RatingColor $gt.Key)
             }
         }
     }
@@ -8361,7 +8728,8 @@ function Show-BenchmarkForm {
             } elseif ($B.DiskDoneOk) {
                 $w = [EngrowStress]::DiskWriteMBs; $r = [EngrowStress]::DiskReadMBs; $io = [EngrowStress]::DiskRandIops; $de = [EngrowStress]::DiskErrors
                 $kind = if ($B.DiskKind) { $B.DiskKind } else { '種類不明' }
-                [void]$detail.Add(("ディスク（{0}・{1}）：書き込み {2:N0} MB/s・読み込み {3:N0} MB/s・4KB ランダム読み {4:N0} IOPS・照合違い {5} 件" -f $B.DiskLetter, $kind, $w, $r, $io, $de))
+                $dsi = Get-DiskSpeedInfo $B.DiskKind $r
+                [void]$detail.Add(("ディスク（{0}・{1}）：読み込み {3:N0} MB/s → {6}として{7}（目安 {8} MB/s）・書き込み {2:N0} MB/s・4KB ランダム読み {4:N0} IOPS・照合違い {5} 件" -f $B.DiskLetter, $kind, $w, $r, $io, $de, $(if ($dsi.Name) { $dsi.Name + ' ' } else { '' }), (Get-RatingTextJa $dsi.Key), $dsi.Ref))
                 $slow = $false
                 if ($de -gt 0) { [void]$issues.Add("ディスク（$($B.DiskLetter)）の照合違い $de 件 → ディスク故障・ケーブル・コントローラーを疑う（大事なデータは先にバックアップ）") }
                 switch ($B.DiskKind) {
@@ -8394,7 +8762,10 @@ function Show-BenchmarkForm {
         foreach ($x in $detail) { [void]$lines.Add("・" + (UiText $x)) }
         [void]$lines.Add((BL "（ディスクの目安：HDD 100〜200 MB/s、SATA SSD 450〜550 MB/s、NVMe 1500 MB/s 以上）" "（디스크 기준：HDD 100〜200 MB/s、SATA SSD 450〜550 MB/s、NVMe 1500 MB/s 이상）"))
         $txtResult.Text = ($lines -join "`r`n")
-        $txtResult.ForeColor = if ($issues.Count -gt 0) { $clrNg } else { $clrOk }
+        $txtResult.ForeColor = [System.Drawing.Color]::Black
+        if ($issues.Count -gt 0) { Set-Banner ((BL "✖ 気になる点が {0} 件あります" "✖ 확인할 점이 {0}건 있습니다") -f $issues.Count + $(if ($B.Stopped) { BL "（途中で止めた）" "（도중에 중지）" } else { '' })) 'ng' }
+        else { Set-Banner ((BL "✔ 問題は見つかりませんでした" "✔ 문제를 찾지 못했습니다") + $(if ($B.Stopped) { BL "（途中で止めたので参考）" "（도중에 중지하여 참고용）" } else { '' })) 'ok' }
+        try { Update-Visuals } catch {}
 
         try {
             $logPath = Join-Path $script:LogDir ("bench_{0}.log" -f $B.Start.ToString('yyyyMMdd_HHmmss'))
@@ -8416,7 +8787,7 @@ function Show-BenchmarkForm {
                 $tot = [math]::Max(1, [EngrowStress]::DiskTotal)
                 $pct = [double][EngrowStress]::DiskDone / $tot
                 switch ($ph) {
-                    1 { $lblPhase.Text = (BL "ディスク：書き込み中 " "디스크：쓰는 중 ") + ("{0:N0} %" -f ($pct * 100)); Set-Row 6 (BL "書き込み中…" "쓰는 중…") $null }
+                    1 { $lblPhase.Text = (BL "ディスク：書き込み中 " "디스크：쓰는 중 ") + ("{0:N0} %" -f ($pct * 100)); Set-Row 6 (BL "書き込み中…" "쓰는 중…") $null; Set-Banner (BL "ディスクを測っています…" "디스크를 측정하는 중…") 'run' }
                     2 { $lblPhase.Text = (BL "ディスク：読み込みと照合 " "디스크：읽기와 대조 ") + ("{0:N0} %" -f ($pct * 100)); Set-Row 6 (("{0} {1:N0} MB/s・" -f (BL "書き込み" "쓰기"), [EngrowStress]::DiskWriteMBs) + (BL "読み込み中…" "읽는 중…")) $null }
                     3 { $lblPhase.Text = BL "ディスク：4KB ランダム読み込み（8秒）" "디스크：4KB 랜덤 읽기（8초）" }
                 }
@@ -8425,7 +8796,9 @@ function Show-BenchmarkForm {
                     if ($ph -eq 4 -and -not $B.Stopped) {
                         $B.DiskDoneOk = $true
                         $de = [EngrowStress]::DiskErrors
-                        Set-Row 6 (("{0} {1:N0} / {2} {3:N0} MB/s・4K {4:N0} IOPS・" -f (BL "書き" "쓰기"), [EngrowStress]::DiskWriteMBs, (BL "読み" "읽기"), [EngrowStress]::DiskReadMBs, [EngrowStress]::DiskRandIops) + (BL "照合違い " "대조 오류 ") + $de) $(if ($de -gt 0) { $clrNg } else { $clrOk })
+                        $dsi = Get-DiskSpeedInfo $B.DiskKind ([EngrowStress]::DiskReadMBs)
+                        $dKind = if ($dsi.Name) { $dsi.Name } else { BL "種類不明" "종류 불명" }
+                        Set-Row 6 (("{0}：{1} {2:N0} / {3} {4:N0} MB/s・4K {5:N0} IOPS・" -f $dKind, (BL "書き" "쓰기"), [EngrowStress]::DiskWriteMBs, (BL "読み" "읽기"), [EngrowStress]::DiskReadMBs, [EngrowStress]::DiskRandIops) + (BL "照合違い " "대조 오류 ") + $de) $(if ($de -gt 0) { $clrNg } else { $null }) $(if ($de -gt 0) { 'ng' } else { $dsi.Key })
                     } elseif ($ph -eq 5) {
                         Set-Row 6 ((BL "失敗：" "실패：") + [EngrowStress]::DiskMessage) $clrNg
                     }
@@ -8437,13 +8810,14 @@ function Show-BenchmarkForm {
                 $bar.Value = [int]([math]::Min(1, $el / $B.StressSec) * $bar.Maximum)
                 $left = Format-Elapsed ($B.StressSec - $el)
                 $lblPhase.Text = (BL "負荷をかけています…　残り " "부하를 거는 중…　남은 시간 ") + $left
+                Set-Banner ((BL "テスト中　残り " "테스트 중　남은 시간 ") + $left + "　/ " + (Format-Elapsed $B.StressSec)) 'run' 
                 if ($chkCpu.Checked) {
                     $ce = [EngrowStress]::CpuErrors
-                    Set-Row 4 (("{0:N0} {1}・" -f [EngrowStress]::CpuOps, (BL "回" "회")) + (BL "答え違い " "결과 오류 ") + $ce) $(if ($ce -gt 0) { $clrNg } else { $clrOk })
+                    Set-Row 4 (("{0:N0} {1}・" -f [EngrowStress]::CpuOps, (BL "回" "회")) + (BL "答え違い " "결과 오류 ") + $ce) $(if ($ce -gt 0) { $clrNg } else { $null }) $(if ($ce -gt 0) { 'ng' } else { 'ok' })
                 }
                 if ($chkMem.Checked) {
                     $me = [EngrowStress]::MemErrors
-                    Set-Row 5 (("{0:N1} GB・{1} {2}・" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, (BL "周" "회")) + (BL "違い " "오류 ") + $me) $(if ($me -gt 0) { $clrNg } else { $clrOk })
+                    Set-Row 5 (("{0:N1} GB・{1} {2}・" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, (BL "周" "회")) + (BL "違い " "오류 ") + $me) $(if ($me -gt 0) { $clrNg } else { $null }) $(if ($me -gt 0) { 'ng' } elseif ([EngrowStress]::MemPasses -lt 1) { BL "確認中…" "확인 중…" } else { 'ok' }) $(if ($me -gt 0 -or [EngrowStress]::MemPasses -ge 1) { $null } else { $clrNote })
                 }
                 Update-GpuMonitor
                 if ($el -ge $B.StressSec) { Complete-Bench }
@@ -8459,7 +8833,9 @@ function Show-BenchmarkForm {
         $B.Start = Get-Date; $B.StressStart = $null; $B.Stopped = $false; $B.Tick = 0; $B.Whea = 0
         $B.PerfSamples.Clear(); $B.PerfMax = 0; $B.TempMax = $null; $B.DiskPath = ''; $B.DiskDoneOk = $false; $B.Tdr = 0
         $B.StressSec = 60 * [int]$durMin[$cmbDur.SelectedIndex]
-        for ($i = 0; $i -lt $lv.Items.Count; $i++) { if ($i -ne 3 -or $B.TempOk) { Set-Row $i '-' $null } }
+        for ($i = 0; $i -lt $lv.Items.Count; $i++) { if ($i -ne 3 -or $B.TempOk) { Set-Row $i '-' $null '' } }
+        foreach ($hl in @($H.Usage, $H.Perf, $H.Temp, $H.GpuTemp)) { $hl.Clear() }
+        Set-Banner (BL "テストを始めています…" "테스트를 시작하는 중…") 'run' 
         if (-not $G.Smi) { Set-Row 9 (BL "NVIDIA 以外は取れません" "NVIDIA 외에는 가져올 수 없습니다") $clrNote }
         $txtResult.Text = ''; $txtResult.ForeColor = [System.Drawing.Color]::Black
         $btnStart.Enabled = $false; $btnStop.Enabled = $true; $btnClose.Enabled = $false
@@ -8510,9 +8886,11 @@ function Show-BenchmarkForm {
         try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
     })
 
+    try { Update-Visuals } catch {}
     $f.ShowDialog() | Out-Null
     $timer.Dispose()
     $gpuTimer.Dispose()
+    foreach ($pb in @($picGauge, $picGraph)) { if ($pb.Image) { try { $pb.Image.Dispose() } catch {} } }
     $f.Dispose()
 }
 
