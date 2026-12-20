@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.29.0
+# v1.30.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -201,9 +201,14 @@ param(
 #     「負荷テスト」を追加（OCCT のようなハードウェアの切り分け）：CPU の計算の答え合わせ・メモリの書き込み照合・
 #     ディスクの速さと照合。CPU の速さの低下（熱）・温度・WHEA を見て、結果を Logs\bench_日時.log と PC管理へ。
 #     テスト中に PC が落ちたら、次の起動で知らせて PC管理へも送る。
+#   【v1.30.0】速くした：ディスク情報・BitLocker・プリンターの取得を収集の最初にまとめて裏で始め、順番待ちをなくした。
+#     S.M.A.R.T. は全ディスクを1回で読む（前は1台ごとにモジュールを読み直していた）。バッテリーの無い PC では
+#     powercfg のレポートを作らない。CPU 名は基本情報で読んだものを使い回す。ディスククリーンアップの待ちを軽くした。
+#     直した：負荷テストを止めてすぐ始め直すと前のディスクの処理と重なることがあった。テスト用ファイルを作れないだけ
+#     （権限など）のときに「ディスク・ケーブルを疑う」と出ていた。
 # =====================================================
 
-$script:AppVersion = "1.29.0"
+$script:AppVersion = "1.30.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -3046,14 +3051,10 @@ if ($Settings -or $script:OverrideKeyHeld) {
 # 別のスレッド（ランスペース）で動かし、上限を過ぎたら待つのをやめて既定値を返す。
 # 待っている間も画面が固まらないよう DoEvents を回す。
 # 上限を過ぎた処理は裏に置いたまま進む（止められないCOM呼び出しもあるため）。
-function Invoke-WithTimeout {
-    param(
-        [scriptblock]$Script,
-        [int]$Seconds = 60,
-        $Default = $null,
-        [object[]]$Arguments = @(),
-        [string]$Name = ""
-    )
+# v1.30.0：「始める」と「受け取る」に分けた。時間のかかる取得（ディスク・BitLocker・プリンター）を
+#   収集の最初にまとめて裏で始めておき（Start-CollectionPrefetch）、その番が来たら受け取る。前は1つずつ順番に待っていた
+function Start-TimedJob {
+    param([scriptblock]$Script, [object[]]$Arguments = @())
     # 実行ポリシーの影響を受けないランスペースで動かす（モジュールの自動読み込みが止められないように）
     # v1.11.1：CreateDefault2 だとコマンドの自動読み込みに失敗する環境があるため、確実に動く CreateDefault に戻す
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
@@ -3066,14 +3067,18 @@ function Invoke-WithTimeout {
     }
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
-    $handle = $null
+    [void]$ps.AddScript($Script.ToString())
+    foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+    return @{ Ps = $ps; Rs = $rs; Handle = $ps.BeginInvoke(); Started = (Get-Date) }
+}
+
+function Receive-TimedJob {
+    param($Job, [int]$Seconds = 60, $Default = $null, [string]$Name = "")
+    $ps = $Job.Ps; $rs = $Job.Rs; $handle = $Job.Handle
     try {
-        [void]$ps.AddScript($Script.ToString())
-        foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
-        $handle = $ps.BeginInvoke()
-        $end = (Get-Date).AddSeconds($Seconds)
+        $end = $Job.Started.AddSeconds($Seconds)   # 上限は始めたときから数える
         while (-not $handle.IsCompleted -and (Get-Date) -lt $end) {
-            Start-Sleep -Milliseconds 150
+            Start-Sleep -Milliseconds 100
             [System.Windows.Forms.Application]::DoEvents()
         }
         if (-not $handle.IsCompleted) {
@@ -3091,6 +3096,50 @@ function Invoke-WithTimeout {
         # 時間切れのものは裏で動いているので片付けない（待つとここで固まるため）
         if ($handle -and $handle.IsCompleted) { try { $ps.Dispose(); $rs.Dispose() } catch {} }
     }
+}
+
+# 先に始めておいた取得（Key ごとに1つ）。受け取ったら消す
+$script:Prefetch = @{}
+$script:PrefetchScripts = @{
+    physicaldisk = { Get-PhysicalDisk -ErrorAction Stop }
+    bitlocker    = { Get-BitLockerVolume -ErrorAction Stop }
+    printers     = {
+        if (Get-Command Get-Printer -ErrorAction SilentlyContinue) { Get-Printer | Select-Object Name, DriverName, PortName }
+        else { Get-CimInstance Win32_Printer -OperationTimeoutSec 30 | Select-Object Name, DriverName, PortName }
+    }
+}
+function Start-CollectionPrefetch {
+    # 前回受け取られずに残ったものを片付ける（まだ動いているものは裏に置いたまま）
+    foreach ($j in @($script:Prefetch.Values)) { if ($j.Handle.IsCompleted) { try { $j.Ps.Dispose(); $j.Rs.Dispose() } catch {} } }
+    $script:Prefetch = @{}
+    foreach ($k in @('physicaldisk', 'bitlocker', 'printers')) {
+        if ($k -eq 'bitlocker' -and -not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) { continue }
+        try { $script:Prefetch[$k] = Start-TimedJob -Script $script:PrefetchScripts[$k] } catch {}
+    }
+}
+
+# WMI・ストレージ・Windows Update の取得は、環境によって何分も戻らないことがある。
+# 別のスレッド（ランスペース）で動かし、上限を過ぎたら待つのをやめて既定値を返す。
+# 待っている間も画面が固まらないよう DoEvents を回す。上限を過ぎた処理は裏に置いたまま進む（止められないCOM呼び出しもあるため）。
+# -Key を渡すと、先に始めておいたもの（Start-CollectionPrefetch）があればそれを受け取る
+function Invoke-WithTimeout {
+    param(
+        [scriptblock]$Script,
+        [int]$Seconds = 60,
+        $Default = $null,
+        [object[]]$Arguments = @(),
+        [string]$Name = "",
+        [string]$Key = ""
+    )
+    $job = $null
+    if ($Key -and $script:Prefetch.ContainsKey($Key)) {
+        $job = $script:Prefetch[$Key]
+        $script:Prefetch.Remove($Key)
+    }
+    if (-not $job) {
+        try { $job = Start-TimedJob -Script $Script -Arguments $Arguments } catch { return $Default }
+    }
+    return (Receive-TimedJob -Job $job -Seconds $Seconds -Default $Default -Name $Name)
 }
 
 # =====================================================
@@ -3159,10 +3208,7 @@ function Get-IPSafe {
 function Get-PrinterSummary {
     try {
         # 印刷スプーラーが不調だと Get-Printer が戻らないことがあるため上限60秒
-        $printers = Invoke-WithTimeout -Seconds 60 -Name "プリンター情報" -Default $null -Script {
-            if (Get-Command Get-Printer -ErrorAction SilentlyContinue) { Get-Printer | Select-Object Name, DriverName, PortName }
-            else { Get-CimInstance Win32_Printer -OperationTimeoutSec 30 | Select-Object Name, DriverName, PortName }
-        }
+        $printers = Invoke-WithTimeout -Seconds 60 -Name "プリンター情報" -Default $null -Key 'printers' -Script $script:PrefetchScripts['printers']
         if (-not $printers) { return "なし" }
         $lines = @()
         foreach ($p in $printers) {
@@ -3179,7 +3225,7 @@ function Get-PrinterSummary {
 $script:PhysicalDiskCache = $null
 function Get-PhysicalDiskCached {
     if ($null -ne $script:PhysicalDiskCache) { return $script:PhysicalDiskCache }
-    $all = Invoke-WithTimeout -Seconds 60 -Name "ディスク情報" -Default "__timeout__" -Script { Get-PhysicalDisk -ErrorAction Stop }
+    $all = Invoke-WithTimeout -Seconds 60 -Name "ディスク情報" -Default "__timeout__" -Key 'physicaldisk' -Script $script:PrefetchScripts['physicaldisk']
     if ($all -is [string] -and $all -eq "__timeout__") { throw "timeout" }
     $script:PhysicalDiskCache = @(@($all) | Where-Object { $_ })
     return $script:PhysicalDiskCache
@@ -3241,13 +3287,39 @@ function Get-SmartStatus {
             if ($onlySys.Count) { $targets = $onlySys }
         }
 
+        # v1.30.0：S.M.A.R.T. は全部のディスクを1回でまとめて読む（前はディスクごとにランスペースを作り、
+        #   そのたびにストレージのモジュールを読み直していた）。時間切れのときだけ、前と同じく1台ずつ読む
+        $counterMap = $null
+        if ($targets.Count -gt 1) {
+            $batch = Invoke-WithTimeout -Seconds (20 + 10 * $targets.Count) -Name "S.M.A.R.T.情報（まとめて）" -Default "__timeout__" -Arguments @(, @($targets | ForEach-Object { $_.Disk })) -Script {
+                param($ds)
+                $i = 0
+                foreach ($x in $ds) {
+                    $c = $null
+                    try { $c = $x | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } catch {}
+                    [PSCustomObject]@{ Idx = $i; Ok = [bool]$c; Wear = $c.Wear; Temperature = $c.Temperature; ReadErrorsTotal = $c.ReadErrorsTotal }
+                    $i++
+                }
+            }
+            if (-not ($batch -is [string] -and $batch -eq "__timeout__")) {
+                $counterMap = @{}
+                foreach ($b in @($batch)) { if ($b -and $b.Ok) { $counterMap[[int]$b.Idx] = $b } }
+            }
+        }
+
+        $targetIdx = -1
         foreach ($nd in $targets) {
+            $targetIdx++
             $d = $nd.Disk
             $health = $d.HealthStatus
             $wear = $null; $temp = $null; $readErrors = $null
 
             try {
-                $counter = Invoke-WithTimeout -Seconds 30 -Name "S.M.A.R.T.情報" -Arguments @($d) -Script { param($disk) $disk | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue }
+                if ($null -ne $counterMap) {
+                    $counter = $counterMap[$targetIdx]
+                } else {
+                    $counter = Invoke-WithTimeout -Seconds 30 -Name "S.M.A.R.T.情報" -Arguments @($d) -Script { param($disk) $disk | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue }
+                }
                 if ($counter) {
                     $wear = $counter.Wear
                     $temp = $counter.Temperature
@@ -3519,7 +3591,7 @@ function Get-BitLockerStatus {
     }
 
     try {
-        $volumes = Invoke-WithTimeout -Seconds 60 -Name "BitLocker" -Default "__timeout__" -Script { Get-BitLockerVolume -ErrorAction Stop }
+        $volumes = Invoke-WithTimeout -Seconds 60 -Name "BitLocker" -Default "__timeout__" -Key 'bitlocker' -Script $script:PrefetchScripts['bitlocker']
         if ($volumes -is [string] -and $volumes -eq "__timeout__") { throw "timeout" }
     } catch {
         & $Status (T "log_bitlocker_fail") "Warn"
@@ -3588,6 +3660,13 @@ function Get-BatteryHealth {
         }
     } catch {}
 
+    # v1.30.0：バッテリーが無い PC（デスクトップ）では、時間のかかる powercfg のレポートを作らない
+    $hasBattery = $null
+    try { $hasBattery = [bool](Get-CimInstance -ClassName Win32_Battery -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1) } catch {}
+    if ($hasBattery -eq $false) {
+        return @{ Text = "バッテリーなし（デスクトップの可能性）"; Level = "Info"; HasBattery = $false }
+    }
+
     # ----- 方式②：powercfg /batteryreport（XML出力を正規表現でパース） -----
     try {
         $xmlPath = Join-Path $env:TEMP ("battery_report_{0}.xml" -f (Get-Random))
@@ -3613,13 +3692,10 @@ function Get-BatteryHealth {
         }
     } catch {}
 
-    # ----- 方式③：Win32_Batteryで存在確認のみ -----
-    try {
-        $hasBattery = [bool](Get-CimInstance -ClassName Win32_Battery -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1)
-        if ($hasBattery) {
-            return @{ Text = "バッテリーは検出されましたが、劣化状況の詳細（設計容量・満充電容量）は取得できませんでした"; Level = "Info"; HasBattery = $true }
-        }
-    } catch {}
+    # ----- 方式③：Win32_Batteryで存在確認のみ（上で確かめた結果を使う） -----
+    if ($hasBattery) {
+        return @{ Text = "バッテリーは検出されましたが、劣化状況の詳細（設計容量・満充電容量）は取得できませんでした"; Level = "Info"; HasBattery = $true }
+    }
 
     return @{ Text = "バッテリーなし（デスクトップの可能性）"; Level = "Info"; HasBattery = $false }
 }
@@ -4142,14 +4218,16 @@ function Invoke-DiskCleanup {
 
         # 起動後に増えた cleanmgr（自分で起動し直した分）も自分のものとして待つ
         $getOurs = {
+            $mine = New-Object System.Collections.ArrayList
             foreach ($p in @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue)) {
                 if (-not $ourPids.ContainsKey($p.Id)) {
                     $st = $null
                     try { $st = $p.StartTime } catch {}
                     if ($st -and $st -ge $startTime.AddSeconds(-2)) { $ourPids[$p.Id] = $true }
                 }
+                if ($ourPids.ContainsKey($p.Id)) { [void]$mine.Add($p) }
             }
-            @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue | Where-Object { $ourPids.ContainsKey($_.Id) })
+            , $mine.ToArray()
         }
         # 動いているかの目安：cleanmgr と、Windows Update の残骸を消すときに働く TiWorker・DismHost の CPU 時間の合計
         $getCpu = {
@@ -4179,8 +4257,7 @@ function Invoke-DiskCleanup {
                 $lastCpu = $cpu
                 if (($now - $lastActive).TotalMinutes -ge $stallMinutes) { $stalled = $true; break }
             }
-            Start-Sleep -Milliseconds 500
-            [System.Windows.Forms.Application]::DoEvents()
+            for ($w = 0; $w -lt 4; $w++) { Start-Sleep -Milliseconds 250; [System.Windows.Forms.Application]::DoEvents() }
         }
         if ($timedOut -or $stalled) {
             foreach ($p in @(& $getOurs)) { try { $p.Kill() } catch {} }
@@ -4878,13 +4955,14 @@ function Invoke-PCInfoCollection {
     $script:PhysicalDiskCache = $null
     $script:PartitionCache = $null
     $script:BgSteps.Clear()
+    Start-CollectionPrefetch    # v1.30.0：時間のかかる取得を先に裏で始めておく
     $serialNumber = Get-SerialNumberSafe
     $manufacturer = Get-ManufacturerSafe
     $computerName = $env:COMPUTERNAME
     try { $pcModel = (Get-CimCached Win32_ComputerSystem).Model } catch { $pcModel = "取得失敗" }
     $ip = Get-IPSafe
     try { $os  = (Get-CimCached Win32_OperatingSystem).Caption } catch { $os = "取得失敗" }
-    try { $cpu = (Get-CimInstance Win32_Processor -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Name) } catch { $cpu = "取得失敗" }
+    try { $cpu = (@(Get-CimCached Win32_Processor) | Select-Object -First 1 -ExpandProperty Name) } catch { $cpu = "取得失敗" }
     try { $memoryGB = [math]::Round(((Get-CimInstance Win32_PhysicalMemory -OperationTimeoutSec 20 -ErrorAction Stop | Measure-Object Capacity -Sum).Sum / 1GB), 1) } catch { $memoryGB = "取得失敗" }
     & $Status ((T "log_basic_ok") + "（$computerName / $manufacturer $pcModel）") "OK"
 
@@ -7463,6 +7541,7 @@ public static class EngrowStress {
     public static void Stop() {
         StopFlag = true;
         foreach (Thread t in workers) { try { t.Join(15000); } catch { } }
+        if (diskThread != null) { try { diskThread.Join(15000); } catch { } }
         workers = new Thread[0];
         GC.Collect();
     }
@@ -7561,13 +7640,15 @@ public static class EngrowStress {
     public static double DiskWriteMBs, DiskReadMBs, DiskRandIops;
     public static string DiskMessage = "";
 
+    static Thread diskThread;
     public static void StartDisk(string path, long size) {
+        if (diskThread != null && diskThread.IsAlive) { StopFlag = true; diskThread.Join(30000); }
         StopFlag = false;
         DiskPhase = 1; DiskDone = 0; DiskTotal = size; DiskErrors = 0;
         DiskWriteMBs = 0; DiskReadMBs = 0; DiskRandIops = 0; DiskMessage = "";
-        Thread t = new Thread(DiskWorker);
-        t.IsBackground = true;
-        t.Start(new object[] { path, size });
+        diskThread = new Thread(DiskWorker);
+        diskThread.IsBackground = true;
+        diskThread.Start(new object[] { path, size });
     }
 
     static void FillBlock(long[] p, long b) {
@@ -7958,7 +8039,10 @@ function Show-BenchmarkForm {
         if ($B.Whea -gt 0) { [void]$issues.Add("テスト中にハードウェアエラー（WHEA）が $($B.Whea) 件記録された → イベントビューアーで部品（CPU・メモリ・PCIe）を確認") }
         if ($chkDisk.Checked -and $B.DiskPath) {
             $ph = [EngrowStress]::DiskPhase
-            if ($ph -eq 5) {
+            if ($ph -eq 5 -and [EngrowStress]::DiskMessage -like 'CreateFile*') {
+                # ファイルを作れない・開けない（権限など）はハードの異常ではない
+                [void]$detail.Add("ディスク（$($B.DiskLetter)）：テスト用のファイルを作れなかったため測っていません（" + [EngrowStress]::DiskMessage + "。権限・ウイルス対策ソフトなど）")
+            } elseif ($ph -eq 5) {
                 [void]$issues.Add("ディスク（$($B.DiskLetter)）の読み書きに失敗：" + [EngrowStress]::DiskMessage + " → ディスク・ケーブルを疑う")
             } elseif ($B.DiskDoneOk) {
                 $w = [EngrowStress]::DiskWriteMBs; $r = [EngrowStress]::DiskReadMBs; $io = [EngrowStress]::DiskRandIops; $de = [EngrowStress]::DiskErrors
@@ -8073,6 +8157,7 @@ function Show-BenchmarkForm {
             $B.DiskLetter = $dv.Letter
             $size = if ($dv.Free -ge 10GB) { 1GB } elseif ($dv.Free -ge 3GB) { 512MB } else { 0 }
             if ($size -gt 0) {
+                if (-not (Test-Path -LiteralPath $script:ConfigDir)) { try { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null } catch {} }
                 $B.DiskKind = Get-DriveMediaKind $dv.Letter
                 $B.DiskPath = if ($dv.Letter -ieq $env:SystemDrive) { Join-Path $script:ConfigDir 'bench_disk.tmp' } else { $dv.Letter + '\PCInfoTool_bench.tmp' }
                 $B.State = 'disk'
