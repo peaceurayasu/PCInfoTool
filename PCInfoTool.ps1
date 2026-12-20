@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.30.0
+# v1.31.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -206,9 +206,12 @@ param(
 #     powercfg のレポートを作らない。CPU 名は基本情報で読んだものを使い回す。ディスククリーンアップの待ちを軽くした。
 #     直した：負荷テストを止めてすぐ始め直すと前のディスクの処理と重なることがあった。テスト用ファイルを作れないだけ
 #     （権限など）のときに「ディスク・ケーブルを疑う」と出ていた。
+#   【v1.31.0】負荷テストに GPU を追加：Edge（WebGL、専用プロファイル）を画面いっぱいに開いて重い描画をくり返し、
+#     決まった絵を描いて照合する。ドライバーのリセット（WebGL の context lost・Display 4101）、描画の違い、応答停止を見る。
+#     NVIDIA は nvidia-smi で温度・クロックも見る。結果はツールの中の 127.0.0.1 だけの受け口で受け取る（外へは送らない）。
 # =====================================================
 
-$script:AppVersion = "1.30.0"
+$script:AppVersion = "1.31.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -7723,6 +7726,141 @@ public static class EngrowStress {
 }
 '@
 
+# v1.31.0：GPU テスト。Edge（WebGL）で重い描画をくり返し、決まった絵を描いて照合する。
+#   ツールの中に 127.0.0.1 だけで待つ小さな受け口（TcpListener）を作り、ページを渡して、毎秒の結果を受け取る。
+#   外への通信はしない。Edge は専用のプロファイルで開くので、お客様の Edge（タブ・ログイン）には触らない
+$script:GpuTestHtml = @'
+<!doctype html>
+<html><head><meta charset="utf-8"><title>PCInfoTool GPU</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#o{position:fixed;left:14px;top:12px;color:#fff;font:15px "Yu Gothic UI","Malgun Gothic",sans-serif;background:rgba(0,0,0,.6);padding:10px 14px;border-radius:8px;white-space:pre-wrap;max-width:calc(100% - 60px);line-height:1.6}
+</style></head>
+<body><canvas id="c"></canvas><div id="o">...</div>
+<script>
+(function () {
+  var KO = __KO__;
+  function L(ja, ko) { return KO ? ko : ja; }
+  var c = document.getElementById('c'), o = document.getElementById('o');
+  var st = { f: 0, fps: 0, e: 0, v: 0, p: 2, lost: 0, err: '' }, R = '';
+  function send(extra) {
+    var q = 'f=' + st.f + '&fps=' + st.fps + '&e=' + st.e + '&v=' + st.v + '&p=' + st.p + '&lost=' + st.lost + '&err=' + st.err + (R ? '&r=' + encodeURIComponent(R) : '') + (extra || '');
+    try { fetch('/s?' + q, { cache: 'no-store' }).catch(function () {}); } catch (x) {}
+  }
+  var gl = null;
+  try { gl = c.getContext('webgl', { antialias: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' }); } catch (x) {}
+  if (!gl) {
+    st.err = 'nogl'; o.textContent = L('WebGL が使えません（GPU テストはできません）', 'WebGL을 사용할 수 없습니다（GPU 테스트 불가）');
+    send(''); setInterval(function () { send(''); }, 1000); return;
+  }
+  var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  var renderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); R = renderer;
+  var vs = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  // 重い計算（反復する複素数の式）。同じ入力なら毎回同じ色になるはず
+  var fs = 'precision highp float;uniform vec2 r;uniform float t;uniform float n;' +
+    'void main(){vec2 uv=(gl_FragCoord.xy*2.-r)/min(r.x,r.y);vec3 col=vec3(0.);vec2 z=uv*1.3;' +
+    'vec2 k=vec2(.355+.05*sin(t*.31),.355+.05*cos(t*.27));' +
+    'for(int i=0;i<256;i++){if(float(i)>=n)break;z=vec2(z.x*z.x-z.y*z.y,2.*z.x*z.y)+k;float d=dot(z,z);' +
+    'col+=vec3(.5+.5*sin(float(i)*.11+t),.5+.5*sin(float(i)*.07+1.7),.5+.5*cos(float(i)*.05+t*.5))/(1.+d*8.);if(d>16.){z=z/d;}}' +
+    'gl_FragColor=vec4(clamp(col/n*6.,0.,1.),1.);}';
+  function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  var prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { st.err = 'shader'; send(''); setInterval(function () { send(''); }, 1000); return; }
+  gl.useProgram(prog);
+  var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  var ap = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+  var uR = gl.getUniformLocation(prog, 'r'), uT = gl.getUniformLocation(prog, 't'), uN = gl.getUniformLocation(prog, 'n');
+  // 照合用の小さな画面（256x256）
+  var VS = 256, tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, VS, VS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  var ref = null, px = new Uint8Array(VS * VS * 4);
+  function verify() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, VS, VS);
+    gl.uniform2f(uR, VS, VS); gl.uniform1f(uT, 1.2345); gl.uniform1f(uN, 256);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, VS, VS, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ref) { ref = new Uint8Array(px); }
+    else {
+      var bad = 0;
+      for (var i = 0; i < px.length; i++) { var d = px[i] - ref[i]; if (d > 8 || d < -8) { bad++; } }
+      if (bad > 0) { st.e++; }
+    }
+    st.v++;
+  }
+  var t0 = performance.now(), fc = 0, lastF = t0, lastV = 0;
+  function frame(now) {
+    if (gl.isContextLost()) { return; }
+    var w = Math.max(1, Math.floor(c.clientWidth * (window.devicePixelRatio || 1))), h = Math.max(1, Math.floor(c.clientHeight * (window.devicePixelRatio || 1)));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(uR, w, h); gl.uniform1f(uT, (now - t0) / 1000); gl.uniform1f(uN, 128);
+    for (var k = 0; k < st.p; k++) { gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    st.f++; fc++;
+    if (now - lastF >= 1000) {
+      st.fps = Math.round(fc * 1000 / (now - lastF)); fc = 0; lastF = now;
+      // 30〜45 fps くらいになるよう、1フレームで描く回数を変えて負荷を上げる
+      if (st.fps > 45 && st.p < 64) { st.p++; } else if (st.fps < 25 && st.p > 1) { st.p--; }
+    }
+    if (now - lastV >= 2000) { lastV = now; verify(); }
+    var sec = Math.floor((now - t0) / 1000);
+    o.textContent = L('PCInfoTool GPU 負荷テスト（閉じずにそのままにしてください）', 'PCInfoTool GPU 부하 테스트（닫지 말고 그대로 두세요）') + '\n' +
+      renderer + '\n' + L('経過 ', '경과 ') + sec + L(' 秒　', '초　') + st.fps + ' fps × ' + st.p + '\n' +
+      L('照合 ', '대조 ') + st.v + L(' 回・違い ', '회・오류 ') + st.e;
+    requestAnimationFrame(frame);
+  }
+  c.addEventListener('webglcontextlost', function (ev) {
+    ev.preventDefault(); st.lost++; send('');
+    o.textContent = L('GPU のドライバーがリセットされました（テスト失敗）', 'GPU 드라이버가 재설정되었습니다（테스트 실패）');
+  }, false);
+  window.addEventListener('beforeunload', function () { try { navigator.sendBeacon('/s?closed=1'); } catch (x) {} });
+  send('');
+  setInterval(function () { send(''); }, 1000);   // 描画が止まっても知らせは続ける（止まったことがわかるように）
+  requestAnimationFrame(frame);
+})();
+</script></body></html>
+
+'@
+
+function Get-EdgePath {
+    foreach ($p in @((Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'), (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'))) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    }
+    return $null
+}
+
+function Get-NvidiaSmiPath {
+    foreach ($p in @((Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'), (Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'))) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    }
+    return $null
+}
+
+# nvidia-smi で温度・クロック・使用率・名前を読む（2秒で打ち切り）。読めなければ $null
+function Read-NvidiaSmi([string]$Exe) {
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Exe
+        $psi.Arguments = '--query-gpu=temperature.gpu,clocks.gr,utilization.gpu,name --format=csv,noheader,nounits'
+        $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.CreateNoWindow = $true
+        $pr = [System.Diagnostics.Process]::Start($psi)
+        $out = $pr.StandardOutput.ReadToEndAsync()
+        if (-not $pr.WaitForExit(2000)) { try { $pr.Kill() } catch {}; return $null }
+        $line = (([string]$out.Result) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 1)
+        $v = @($line -split ',' | ForEach-Object { $_.Trim() })
+        if ($v.Count -lt 4) { return $null }
+        return @{ Temp = [int]$v[0]; Clock = [int]$v[1]; Util = [int]$v[2]; Name = $v[3] }
+    } catch { return $null }
+}
+
 function Initialize-BenchEngine {
     if ('EngrowStress' -as [type]) { return $true }
     try { Add-Type -TypeDefinition $script:BenchSource -Language CSharp -ErrorAction Stop; return $true } catch { $script:BenchInitError = $_.Exception.Message; return $false }
@@ -7780,6 +7918,14 @@ function Show-BenchmarkForm {
         PerfSamples = New-Object System.Collections.ArrayList; PerfMax = 0
         TempOk = $false; Temp = $null; TempMax = $null; Whea = 0; Tick = 0
         DiskPath = ''; DiskLetter = ''; DiskKind = ''; DiskDoneOk = $false; MemBytes = 0; Lines = New-Object System.Collections.ArrayList
+        Tdr = 0
+    }
+    # GPU テストの状態
+    $G = @{
+        On = $false; Listener = $null; Port = 0; Edge = (Get-EdgePath); Smi = (Get-NvidiaSmiPath); Profile = (Join-Path $env:TEMP 'PCInfoTool_gpu_profile')
+        Seen = $null; Frames = 0; Fps = 0; Errors = 0; Verifies = 0; Passes = 0; Lost = 0; Err = ''; Closed = $false; Renderer = ''
+        FpsSum = 0.0; FpsN = 0; ScoreSum = 0.0; LastFrames = 0; LastFrameChange = $null; Stalled = $false
+        SmiTemp = $null; SmiTempMax = $null; SmiClockMax = 0; SmiUtil = $null; SmiName = ''; Html = $null
     }
     try {
         $cpu = Get-CimInstance Win32_Processor -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
@@ -7854,7 +8000,7 @@ function Show-BenchmarkForm {
     if ($cmbDrive.Items.Count -eq 0) { $chkDisk.Checked = $false; $chkDisk.Enabled = $false }
     $grp.Controls.Add($cmbDrive)
     $lblDur = New-Object System.Windows.Forms.Label
-    $lblDur.Text = BL "CPU・メモリの時間" "CPU・메모리 시간"
+    $lblDur.Text = BL "負荷をかける時間" "부하 시간"
     $lblDur.Location = New-Object System.Drawing.Point(476, 22); $lblDur.Size = New-Object System.Drawing.Size(150, 20)
     $grp.Controls.Add($lblDur)
     $cmbDur = New-Object System.Windows.Forms.ComboBox
@@ -7864,6 +8010,12 @@ function Show-BenchmarkForm {
     foreach ($m in $durMin) { [void]$cmbDur.Items.Add(("{0} {1}" -f $m, (BL "分" "분"))) }
     $cmbDur.SelectedIndex = 2
     $grp.Controls.Add($cmbDur)
+    $chkGpu = New-Object System.Windows.Forms.CheckBox
+    $chkGpu.Text = BL "GPU（Edge で描画）" "GPU（Edge로 그리기）"
+    $chkGpu.Location = New-Object System.Drawing.Point(476, 70); $chkGpu.Size = New-Object System.Drawing.Size(160, 22)
+    $chkGpu.Checked = $false   # 画面いっぱいに Edge が開くので、選んだときだけ
+    if (-not $G.Edge) { $chkGpu.Enabled = $false; $chkGpu.Text = BL "GPU（Edge が無い）" "GPU（Edge 없음）" }
+    $grp.Controls.Add($chkGpu)
 
     $btnStart = New-Object System.Windows.Forms.Button
     $btnStart.Text = BL "開始" "시작"
@@ -7891,12 +8043,13 @@ function Show-BenchmarkForm {
 
     $lv = New-Object System.Windows.Forms.ListView
     $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HeaderStyle = 'Nonclickable'
-    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(640, 176)
+    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(640, 212)
     [void]$lv.Columns.Add((BL "項目" "항목"), 190)
     [void]$lv.Columns.Add((BL "値" "값"), 430)
     $rowNames = @(
         (BL "経過時間" "경과 시간"), (BL "CPU 使用率" "CPU 사용률"), (BL "CPU の速さ" "CPU 속도"), (BL "温度（参考）" "온도（참고）"),
-        (BL "CPU の答え合わせ" "CPU 결과 대조"), (BL "メモリの照合" "메모리 대조"), (BL "ディスク" "디스크"), (BL "ハードウェアエラー（WHEA）" "하드웨어 오류（WHEA）")
+        (BL "CPU の答え合わせ" "CPU 결과 대조"), (BL "メモリの照合" "메모리 대조"), (BL "ディスク" "디스크"), (BL "ハードウェアエラー（WHEA）" "하드웨어 오류（WHEA）"),
+        (BL "GPU の描画と照合" "GPU 그리기와 대조"), (BL "GPU 温度・使用率（NVIDIA）" "GPU 온도・사용률（NVIDIA）")
     )
     foreach ($n in $rowNames) { $it = New-Object System.Windows.Forms.ListViewItem($n); [void]$it.SubItems.Add('-'); [void]$lv.Items.Add($it) }
     $f.Controls.Add($lv)
@@ -7910,8 +8063,8 @@ function Show-BenchmarkForm {
     $txtResult = New-Object System.Windows.Forms.TextBox
     $txtResult.Multiline = $true; $txtResult.ReadOnly = $true; $txtResult.ScrollBars = 'Vertical'
     $txtResult.BackColor = [System.Drawing.Color]::White
-    $txtResult.Location = New-Object System.Drawing.Point(10, 432); $txtResult.Size = New-Object System.Drawing.Size(640, 124)
-    $txtResult.Text = BL "メモ：GPU（グラフィック）の負荷テストはありません。CPU・メモリ全体を細かく調べるときは「メモリ診断」（Windows 標準）も使ってください。" "메모: GPU（그래픽）부하 테스트는 없습니다. 메모리 전체를 자세히 검사하려면「메모리 진단」（Windows 표준）도 사용하세요."
+    $txtResult.Location = New-Object System.Drawing.Point(10, 468); $txtResult.Size = New-Object System.Drawing.Size(640, 88)
+    $txtResult.Text = BL "メモ：GPU は Edge を画面いっぱいに開いて描画します（テスト中はそのままにしてください）。メモリ全体を細かく調べるときは「メモリ診断」（Windows 標準）も使ってください。" "메모: GPU는 Edge를 화면 가득 열어 그립니다（테스트 중에는 그대로 두세요）. 메모리 전체를 자세히 검사하려면「메모리 진단」（Windows 표준）도 사용하세요."
     $f.Controls.Add($txtResult)
 
     $btnLogs = New-Object System.Windows.Forms.Button
@@ -7927,6 +8080,10 @@ function Show-BenchmarkForm {
 
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 1000
+    # GPU テストのページからの知らせを受け取る（速めに回す）
+    $gpuTimer = New-Object System.Windows.Forms.Timer
+    $gpuTimer.Interval = 200
+    $gpuTimer.Add_Tick({ try { Invoke-GpuServerPoll } catch {} })
 
     function Format-Elapsed([double]$Sec) { $t = [TimeSpan]::FromSeconds([math]::Max(0, $Sec)); return ('{0:00}:{1:00}:{2:00}' -f [int][math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds) }
 
@@ -7975,7 +8132,141 @@ function Show-BenchmarkForm {
     function Update-Whea {
         try { $B.Whea = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WHEA-Logger'; StartTime = $B.Start } -ErrorAction Stop).Count } catch { }
         $col = if ($B.Whea -gt 0) { $clrNg } else { $clrOk }
-        Set-Row 7 (("{0} " -f $B.Whea) + (BL "件" "건")) $col
+        # v1.31.0：ディスプレイ ドライバーの応答停止と回復（TDR、Display 4101）も数える
+        try { $B.Tdr = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Display'; Id = 4101; StartTime = $B.Start } -ErrorAction Stop).Count } catch { }
+        if ($B.Tdr -gt 0) { $col = $clrNg }
+        Set-Row 7 ((("{0} " -f $B.Whea) + (BL "件" "건")) + $(if ($B.Tdr -gt 0) { (BL "・ドライバー応答停止 " "・드라이버 응답 중지 ") + $B.Tdr } else { '' })) $col
+    }
+
+    # ----- GPU テスト：受け口・Edge の起動と後片付け・結果の受け取り -----
+    function Start-GpuTest {
+        foreach ($k in @('Frames', 'Fps', 'Errors', 'Verifies', 'Passes', 'Lost', 'FpsN', 'LastFrames', 'SmiClockMax')) { $G[$k] = 0 }
+        $G.FpsSum = 0.0; $G.ScoreSum = 0.0; $G.Err = ''; $G.Closed = $false; $G.Renderer = ''; $G.Seen = $null; $G.Stalled = $false
+        $G.LastFrameChange = Get-Date; $G.SmiTemp = $null; $G.SmiTempMax = $null; $G.SmiUtil = $null; $G.SmiName = ''
+        $G.Html = [System.Text.Encoding]::UTF8.GetBytes($script:GpuTestHtml.Replace('__KO__', $(if ($script:CurrentLang -eq 'ko') { '1' } else { '0' })))
+        try {
+            $G.Listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+            $G.Listener.Start()
+            $G.Port = ([System.Net.IPEndPoint]$G.Listener.LocalEndpoint).Port
+        } catch {
+            $G.Err = 'listen'; $G.Listener = $null
+            Set-Row 8 ((BL "受け口を作れませんでした：" "수신 포트를 만들 수 없습니다：") + $_.Exception.Message) $clrNg
+            return
+        }
+        $edgeArgs = @(
+            "--app=http://127.0.0.1:$($G.Port)/", "--user-data-dir=`"$($G.Profile)`"", '--no-first-run', '--no-default-browser-check',
+            '--start-maximized', '--ignore-gpu-blocklist', '--disable-features=CalculateNativeWinOcclusion,Translate',
+            '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'
+        ) -join ' '
+        try { Start-Process -FilePath $G.Edge -ArgumentList $edgeArgs | Out-Null } catch {
+            $G.Err = 'edge'
+            Set-Row 8 ((BL "Edge を開けませんでした：" "Edge를 열 수 없습니다：") + $_.Exception.Message) $clrNg
+        }
+        $G.On = $true
+        $gpuTimer.Start()
+        # Edge が画面いっぱいに開くので、この画面は手前に出したままにする（進み具合と「止める」が見えるように）
+        $f.TopMost = $true
+        Set-Row 8 (BL "Edge を開いています…" "Edge를 여는 중…") $null
+    }
+
+    function Stop-GpuTest {
+        if (-not $G.On -and -not $G.Listener) { return }
+        $G.On = $false
+        $gpuTimer.Stop()
+        try { Invoke-GpuServerPoll } catch {}
+        # このテスト用のプロファイルで開いた Edge だけを閉じる（お客様の Edge は閉じない）
+        try {
+            $mine = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -OperationTimeoutSec 5 -ErrorAction Stop | Where-Object { [string]$_.CommandLine -like "*PCInfoTool_gpu_profile*" })
+            foreach ($pr in $mine) { try { Stop-Process -Id $pr.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+        } catch {}
+        if ($G.Listener) { try { $G.Listener.Stop() } catch {}; $G.Listener = $null }
+        $f.TopMost = $false
+    }
+
+    # ページへの返事（1回ごとに接続を閉じる簡単な HTTP）
+    function Send-GpuHttp($Stream, [int]$Code, [string]$Type, [byte[]]$Body) {
+        $reason = switch ($Code) { 200 { 'OK' } 204 { 'No Content' } default { 'Not Found' } }
+        if (-not $Body) { $Body = New-Object byte[] 0 }
+        $hd = "HTTP/1.1 $Code $reason`r`nContent-Type: $Type`r`nContent-Length: $($Body.Length)`r`nCache-Control: no-store`r`nConnection: close`r`n`r`n"
+        $hb = [System.Text.Encoding]::ASCII.GetBytes($hd)
+        $Stream.Write($hb, 0, $hb.Length)
+        if ($Body.Length -gt 0) { $Stream.Write($Body, 0, $Body.Length) }
+        $Stream.Flush()
+    }
+
+    function Invoke-GpuServerPoll {
+        $l = $G.Listener
+        if (-not $l) { return }
+        $n = 0
+        while ($n -lt 20 -and $l.Pending()) {
+            $n++
+            $cl = $l.AcceptTcpClient()
+            try {
+                $cl.ReceiveTimeout = 500; $cl.SendTimeout = 500
+                $stm = $cl.GetStream()
+                $buf = New-Object byte[] 8192
+                $len = 0; $txt = ''
+                do {
+                    $k = $stm.Read($buf, $len, $buf.Length - $len)
+                    $len += $k
+                    $txt = [System.Text.Encoding]::ASCII.GetString($buf, 0, $len)
+                } while ($k -gt 0 -and $txt.IndexOf("`r`n`r`n") -lt 0 -and $len -lt $buf.Length)
+                $first = ($txt -split "`r`n")[0]
+                $path = (@($first -split ' ') + @('', ''))[1]
+                # -like だと ? が「任意の1文字」になるので、文字そのままで比べる
+                if ($path -eq '/' -or $path.StartsWith('/?')) {
+                    Send-GpuHttp $stm 200 'text/html; charset=utf-8' $G.Html
+                } elseif ($path.StartsWith('/s?')) {
+                    $G.Seen = Get-Date
+                    foreach ($pair in ($path.Substring(3) -split '&')) {
+                        $kv = $pair -split '=', 2
+                        if ($kv.Count -lt 2) { continue }
+                        $val = [Uri]::UnescapeDataString($kv[1])
+                        switch ($kv[0]) {
+                            'f'      { $G.Frames = [int64]$val }
+                            'fps'    { $G.Fps = [int]$val }
+                            'e'      { $G.Errors = [int]$val }
+                            'v'      { $G.Verifies = [int]$val }
+                            'p'      { $G.Passes = [int]$val }
+                            'lost'   { $G.Lost = [int]$val }
+                            'err'    { if ($val) { $G.Err = $val } }
+                            'r'      { if ($val) { $G.Renderer = $val } }
+                            'closed' { $G.Closed = $true }
+                        }
+                    }
+                    Send-GpuHttp $stm 204 'text/plain' $null
+                } else {
+                    Send-GpuHttp $stm 404 'text/plain' $null
+                }
+            } catch {} finally { try { $cl.Close() } catch {} }
+        }
+    }
+
+    function Update-GpuMonitor {
+        if (-not $G.On) { return }
+        $now = Get-Date
+        if ($G.Frames -ne $G.LastFrames) { $G.LastFrames = $G.Frames; $G.LastFrameChange = $now }
+        if ($G.Fps -gt 0) { $G.FpsSum += $G.Fps; $G.FpsN++; $G.ScoreSum += ($G.Fps * [math]::Max(1, $G.Passes)) }
+        if ($G.Err -eq 'nogl') { Set-Row 8 (BL "WebGL が使えません（グラフィックドライバーを確認）" "WebGL을 사용할 수 없습니다（그래픽 드라이버 확인）") $clrNg }
+        elseif ($G.Lost -gt 0) { Set-Row 8 (BL "GPU のドライバーがリセットされました" "GPU 드라이버가 재설정되었습니다") $clrNg }
+        elseif ($G.Seen) {
+            $col = if ($G.Errors -gt 0) { $clrNg } else { $clrOk }
+            Set-Row 8 (("{0} fps × {1}・" -f $G.Fps, $G.Passes) + (BL "照合 " "대조 ") + $G.Verifies + (BL " 回・違い " "회・오류 ") + $G.Errors + "　" + $G.Renderer) $col
+        } elseif (($now - $B.StressStart).TotalSeconds -gt 20) {
+            Set-Row 8 (BL "Edge から返事がありません" "Edge에서 응답이 없습니다") $clrWarnC
+        }
+        # 知らせは来ているのに描画が15秒止まっている（最小化・ハング）
+        $G.Stalled = ($G.Seen -and ($now - $G.LastFrameChange).TotalSeconds -ge 15 -and -not $G.Closed)
+        if ($G.Smi -and ($B.Tick % 5 -eq 0)) {
+            $sm = Read-NvidiaSmi $G.Smi
+            if ($sm) {
+                $G.SmiTemp = $sm.Temp; $G.SmiUtil = $sm.Util; $G.SmiName = $sm.Name
+                if ($null -eq $G.SmiTempMax -or $sm.Temp -gt $G.SmiTempMax) { $G.SmiTempMax = $sm.Temp }
+                if ($sm.Clock -gt $G.SmiClockMax) { $G.SmiClockMax = $sm.Clock }
+                $col = if ($sm.Temp -ge 90) { $clrNg } elseif ($sm.Temp -ge 83) { $clrWarnC } else { $null }
+                Set-Row 9 (("{0} ℃（" -f $sm.Temp) + (BL "最高" "최고") + (" {0} ℃）・{1} %・{2} MHz" -f $G.SmiTempMax, $sm.Util, $sm.Clock)) $col
+            }
+        }
     }
 
     function Start-StressPhase {
@@ -7993,16 +8284,19 @@ function Show-BenchmarkForm {
         }
         $cpuThreads = if ($chkCpu.Checked) { $B.Cores } else { 0 }
         [EngrowStress]::Start($cpuThreads, $memThreads, [int64]$B.MemBytes)
-        $lblPhase.Text = BL "CPU・メモリに負荷をかけています…" "CPU・메모리에 부하를 거는 중…"
+        if ($chkGpu.Checked) { Start-GpuTest }
+        $lblPhase.Text = BL "負荷をかけています…" "부하를 거는 중…"
     }
 
     function Complete-Bench {
         $timer.Stop()
         try { [EngrowStress]::Stop() } catch {}
+        $gpuWasOn = $G.On
+        try { Stop-GpuTest } catch {}
         $B.State = 'done'
         Update-Whea
         $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true
-        $chkCpu.Enabled = $true; $chkMem.Enabled = $true; $chkDisk.Enabled = ($cmbDrive.Items.Count -gt 0); $cmbDrive.Enabled = $true; $cmbDur.Enabled = $true
+        $chkCpu.Enabled = $true; $chkMem.Enabled = $true; $chkDisk.Enabled = ($cmbDrive.Items.Count -gt 0); $cmbDrive.Enabled = $true; $cmbDur.Enabled = $true; $chkGpu.Enabled = [bool]$G.Edge
         $bar.Value = $bar.Maximum
 
         # ----- 判定 -----
@@ -8037,6 +8331,26 @@ function Show-BenchmarkForm {
             if ($B.TempMax -ge 90) { [void]$issues.Add("温度が $($B.TempMax) ℃ まで上がった → 冷却（ファン・ほこり・グリス）を確認") }
         }
         if ($B.Whea -gt 0) { [void]$issues.Add("テスト中にハードウェアエラー（WHEA）が $($B.Whea) 件記録された → イベントビューアーで部品（CPU・メモリ・PCIe）を確認") }
+        if ($B.Tdr -gt 0) { [void]$issues.Add("テスト中にディスプレイ ドライバーの応答停止（TDR）が $($B.Tdr) 件 → GPU・グラフィックドライバー・電源・熱を疑う") }
+        if ($chkGpu.Checked -and $gpuWasOn) {
+            if ($G.Err -eq 'nogl' -or $G.Err -eq 'shader') {
+                [void]$issues.Add("GPU で描画できない（WebGL が使えない）→ グラフィックドライバーが入っていない・壊れている可能性。メーカーのドライバーを入れ直す")
+            } elseif ($G.Err -eq 'listen' -or $G.Err -eq 'edge' -or -not $G.Seen) {
+                [void]$detail.Add("GPU：Edge の画面が開かなかった・返事が無かったため測っていません")
+            } else {
+                $avgFps = if ($G.FpsN -gt 0) { $G.FpsSum / $G.FpsN } else { 0 }
+                $score = if ($G.FpsN -gt 0) { $G.ScoreSum / $G.FpsN } else { 0 }
+                [void]$detail.Add(("GPU（{0}）：平均 {1:N0} fps・描画の重さスコア {2:N0}（同じ機種どうしで比べる目安）・照合 {3} 回・違い {4} 件" -f $G.Renderer, $avgFps, $score, $G.Verifies, $G.Errors))
+                if ($null -ne $G.SmiTempMax) { [void]$detail.Add(("GPU 温度（NVIDIA）：最高 {0} ℃・最高クロック {1} MHz" -f $G.SmiTempMax, $G.SmiClockMax)) }
+                if ($G.Lost -gt 0) { [void]$issues.Add("GPU のドライバーがテスト中にリセットされた → GPU・ドライバー・電源・熱を疑う") }
+                if ($G.Errors -gt 0) { [void]$issues.Add("GPU の描画結果が $($G.Errors) 回違った → GPU（ビデオメモリ）・オーバークロック・熱を疑う") }
+                if ($G.Closed) { [void]$detail.Add("GPU：テストの画面が途中で閉じられた") }
+                elseif ($G.Seen -and ((Get-Date) - $G.Seen).TotalSeconds -gt 15) { [void]$issues.Add("GPU テストの画面が途中で応答しなくなった → GPU・ドライバーのハングの疑い") }
+                elseif ($G.Stalled) { [void]$detail.Add("GPU：最後のほうで描画が止まっていた（最小化した場合は問題なし。そうでなければハングの疑い）") }
+                if ($null -ne $G.SmiTempMax -and $G.SmiTempMax -ge 90) { [void]$issues.Add("GPU の温度が $($G.SmiTempMax) ℃ まで上がった → ファン・ほこり・ケース内の風通しを確認") }
+                if ($G.Lost -eq 0 -and $G.Errors -eq 0 -and -not $G.Stalled) { [void]$okParts.Add('GPU') }
+            }
+        }
         if ($chkDisk.Checked -and $B.DiskPath) {
             $ph = [EngrowStress]::DiskPhase
             if ($ph -eq 5 -and [EngrowStress]::DiskMessage -like 'CreateFile*') {
@@ -8061,7 +8375,7 @@ function Show-BenchmarkForm {
         }
 
         $who = @()
-        if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }
+        if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }; if ($chkGpu.Checked) { $who += 'GPU' }
         $head = "負荷テスト（" + $B.Start.ToString('yyyy/MM/dd HH:mm') + "・" + ($who -join '/') + $(if ($stressSec -gt 0) { "・" + [math]::Round($stressSec / 60, 1) + "分" } else { '' }) + "）"
         if ($B.Stopped) { $head += "※途中で止めた" }
         $summary = if ($issues.Count -gt 0) { $head + "：" + ($issues -join ' ／ ') } else { $head + "：問題なし" }
@@ -8116,13 +8430,13 @@ function Show-BenchmarkForm {
                         Set-Row 6 ((BL "失敗：" "실패：") + [EngrowStress]::DiskMessage) $clrNg
                     }
                     if ($B.Stopped) { Complete-Bench; return }
-                    if ($chkCpu.Checked -or $chkMem.Checked) { Start-StressPhase } else { Complete-Bench }
+                    if ($chkCpu.Checked -or $chkMem.Checked -or $chkGpu.Checked) { Start-StressPhase } else { Complete-Bench }
                 }
             } elseif ($B.State -eq 'stress') {
                 $el = ((Get-Date) - $B.StressStart).TotalSeconds
                 $bar.Value = [int]([math]::Min(1, $el / $B.StressSec) * $bar.Maximum)
                 $left = Format-Elapsed ($B.StressSec - $el)
-                $lblPhase.Text = (BL "CPU・メモリに負荷をかけています…　残り " "CPU・메모리에 부하를 거는 중…　남은 시간 ") + $left
+                $lblPhase.Text = (BL "負荷をかけています…　残り " "부하를 거는 중…　남은 시간 ") + $left
                 if ($chkCpu.Checked) {
                     $ce = [EngrowStress]::CpuErrors
                     Set-Row 4 (("{0:N0} {1}・" -f [EngrowStress]::CpuOps, (BL "回" "회")) + (BL "答え違い " "결과 오류 ") + $ce) $(if ($ce -gt 0) { $clrNg } else { $clrOk })
@@ -8131,6 +8445,7 @@ function Show-BenchmarkForm {
                     $me = [EngrowStress]::MemErrors
                     Set-Row 5 (("{0:N1} GB・{1} {2}・" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, (BL "周" "회")) + (BL "違い " "오류 ") + $me) $(if ($me -gt 0) { $clrNg } else { $clrOk })
                 }
+                Update-GpuMonitor
                 if ($el -ge $B.StressSec) { Complete-Bench }
             }
         } catch {
@@ -8140,15 +8455,16 @@ function Show-BenchmarkForm {
     })
 
     $btnStart.Add_Click({
-        if (-not ($chkCpu.Checked -or $chkMem.Checked -or $chkDisk.Checked)) { return }
+        if (-not ($chkCpu.Checked -or $chkMem.Checked -or $chkDisk.Checked -or $chkGpu.Checked)) { return }
         $B.Start = Get-Date; $B.StressStart = $null; $B.Stopped = $false; $B.Tick = 0; $B.Whea = 0
-        $B.PerfSamples.Clear(); $B.PerfMax = 0; $B.TempMax = $null; $B.DiskPath = ''; $B.DiskDoneOk = $false
+        $B.PerfSamples.Clear(); $B.PerfMax = 0; $B.TempMax = $null; $B.DiskPath = ''; $B.DiskDoneOk = $false; $B.Tdr = 0
         $B.StressSec = 60 * [int]$durMin[$cmbDur.SelectedIndex]
         for ($i = 0; $i -lt $lv.Items.Count; $i++) { if ($i -ne 3 -or $B.TempOk) { Set-Row $i '-' $null } }
+        if (-not $G.Smi) { Set-Row 9 (BL "NVIDIA 以外は取れません" "NVIDIA 외에는 가져올 수 없습니다") $clrNote }
         $txtResult.Text = ''; $txtResult.ForeColor = [System.Drawing.Color]::Black
         $btnStart.Enabled = $false; $btnStop.Enabled = $true; $btnClose.Enabled = $false
-        $chkCpu.Enabled = $false; $chkMem.Enabled = $false; $chkDisk.Enabled = $false; $cmbDrive.Enabled = $false; $cmbDur.Enabled = $false
-        $who = @(); if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }
+        $chkCpu.Enabled = $false; $chkMem.Enabled = $false; $chkDisk.Enabled = $false; $cmbDrive.Enabled = $false; $cmbDur.Enabled = $false; $chkGpu.Enabled = $false
+        $who = @(); if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }; if ($chkGpu.Checked) { $who += 'GPU' }
         # テスト中に PC が落ちたときのための印（次の起動で見る）
         try { (@{ Start = $B.Start.ToString('yyyy-MM-dd HH:mm:ss'); Tests = ($who -join '/') } | ConvertTo-Json) | Out-File -FilePath $script:BenchMarkerPath -Encoding UTF8 -Force } catch {}
         Update-Whea
@@ -8168,7 +8484,7 @@ function Show-BenchmarkForm {
             }
             Set-Row 6 (BL "空きが 3GB 未満のため飛ばしました" "여유 공간이 3GB 미만이라 건너뛰었습니다") $clrWarnC
         }
-        if ($chkCpu.Checked -or $chkMem.Checked) { Start-StressPhase; $timer.Start() } else { Complete-Bench }
+        if ($chkCpu.Checked -or $chkMem.Checked -or $chkGpu.Checked) { Start-StressPhase; $timer.Start() } else { Complete-Bench }
     })
 
     $btnStop.Add_Click({
@@ -8189,12 +8505,14 @@ function Show-BenchmarkForm {
         }
         $timer.Stop()
         try { [EngrowStress]::Stop() } catch {}
+        try { Stop-GpuTest } catch {}
         foreach ($pc in @($B.PcTime, $B.PcPerf)) { if ($pc) { try { $pc.Dispose() } catch {} } }
         try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
     })
 
     $f.ShowDialog() | Out-Null
     $timer.Dispose()
+    $gpuTimer.Dispose()
     $f.Dispose()
 }
 
