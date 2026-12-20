@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.7.0'
+$script:RecVersion = '2.7.1'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -3707,7 +3707,8 @@ function Invoke-FileHunt($T) {
         $min = if ($j.Min) { "/MIN:$($j.Min)" } else { '' }
         [void](Invoke-Tool 'robocopy.exe' ('"{0}\." "{1}" {2} /S /XJ /R:0 /W:0 /MT:8 /NP /NFL /NDL /COPY:DAT /DCOPY:T {3} /XD {4} {5} /LOG+:"{6}"' -f $L, (Join-Path $root $j.N), $j.P, $min, ($xd -join ' '), ($xdn -join ' '), $log))
     }
-    $cnt = @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue).Count
+    $cnt = 0   # 数えるだけなので、PowerShell のオブジェクトを作らない（数万個でも速い）
+    try { foreach ($null in [System.IO.Directory]::EnumerateFiles($root, '*', [System.IO.SearchOption]::AllDirectories)) { $cnt++ } } catch {}
     Write-Act (J ('{0} 個のファイルをコピーしました：{1}' -f $cnt, $root) ('{0}개 파일을 복사했습니다：{1}' -f $cnt, $root)) 'OK'
     Add-ActionRecord 'hunt' ("$cnt 個（$($pick -join '・')）→ $root")
     return 0
@@ -4148,11 +4149,15 @@ function Get-CloneDataParts($T, [int]$SrcDisk) {
         $lt = "$($p.DriveLetter):"
         if ($lt -eq $T.Letter) { continue }
         if ($p.GptType -and $p.GptType -ne '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}') { continue }
+        # MBR の「システムで予約済み」（アクティブ・起動用）、回復区画（種類 0x27）、1GB 未満の小さい区画は移さない（新しいディスクで作り直す）
+        if ($p.IsActive -or $p.IsSystem -or $p.MbrType -eq 39 -or $p.Size -lt 1GB) { continue }
         try {
             $v = $p | Get-Volume -ErrorAction Stop
             if ($v.FileSystemLabel -eq $script:LocalImgLabel) { continue }
             if ("$($v.FileSystem)" -notin @('NTFS', 'exFAT', 'FAT32')) { continue }
-            $out += @{ Letter = $lt; Label = "$($v.FileSystemLabel)"; FS = "$($v.FileSystem)"; SizeGB = [Math]::Round($p.Size / 1GB, 1); UsedGB = [Math]::Round(($v.Size - $v.SizeRemaining) / 1GB, 1); Part = $p }
+            # メーカーの回復区画らしいものは、最初はチェックを外しておく
+            $def = -not ("$($v.FileSystemLabel)" -match '(?i)recovery|restore|reserved|回復|リカバリ|予約' -or [System.IO.Directory]::Exists("$lt\Recovery\WindowsRE"))
+            $out += @{ Default = $def; Letter = $lt; Label = "$($v.FileSystemLabel)"; FS = "$($v.FileSystem)"; SizeGB = [Math]::Round($p.Size / 1GB, 1); UsedGB = [Math]::Round(($v.Size - $v.SizeRemaining) / 1GB, 1); Part = $p }
         } catch {}
     }
     return $out
@@ -4335,7 +4340,7 @@ function Show-CloneOptions($T, [double]$UsedGB, [array]$Ex, [array]$DP) {
     if ($DP.Count) {
         $ld = New-Object System.Windows.Forms.Label; $ld.SetBounds(14, $y, 692, 22); $ld.Text = J '同じディスクのデータ用の区画も移す（ドライブ文字もそのまま）：' '같은 디스크의 데이터 파티션도 옮기기（드라이브 문자 유지）：'; $d.Controls.Add($ld); $y += 24
         $cd = New-Object System.Windows.Forms.CheckedListBox; $cd.CheckOnClick = $true; $cd.SetBounds(14, $y, 692, [Math]::Min(80, 22 * $DP.Count + 6))
-        foreach ($x in $DP) { [void]$cd.Items.Add(('{0}（WinPE の中での文字）{1}　{2}　使用 {3} GB ／ {4} GB' -f $x.Letter, $x.Label, $x.FS, $x.UsedGB, $x.SizeGB), $true) }
+        foreach ($x in $DP) { [void]$cd.Items.Add(('{0}（WinPE の中での文字）{1}　{2}　使用 {3} GB ／ {4} GB' -f $x.Letter, $x.Label, $x.FS, $x.UsedGB, $x.SizeGB), [bool]$x.Default) }
         $d.Controls.Add($cd); $y += $cd.Height + 8
     }
     # 読めないファイル
@@ -4528,6 +4533,7 @@ function Invoke-DiskClone($T) {
             $to = $W + $x.Rel
             [void][System.IO.Directory]::CreateDirectory($to)
             & robocopy.exe $x.Path $to 'desktop.ini' /COPYALL /B /R:0 /W:0 /NJH /NJS /NFL /NDL /NP 2>$null | Out-Null
+            try { (New-Object System.IO.DirectoryInfo($to)).Attributes = (New-Object System.IO.DirectoryInfo($x.Path)).Attributes } catch {}
         }
 
         # 4) データ用の区画
@@ -4718,16 +4724,35 @@ function Read-Rc($c, [int64]$Off, [byte[]]$Buf, [int]$Len) {
     return $false
 }
 
+# 次に読む塊を探す（PowerShell で 1 つずつ見ると、2TB で 200 万回の空回りになるので、.NET の IndexOf で飛ぶ）。
+# 通しの間、読む位置より先の状態は変わらないので、見つけた位置は覚えておいて使い回す（全体で 1 回なめるだけ）
+function Find-RcNext($c, [int64]$i, [int]$Dir, [byte[]]$Want, [hashtable]$Cache) {
+    $best = -1
+    foreach ($w in $Want) {
+        $k = $Cache[$w]
+        $stale = ($null -eq $k) -or ($k -ge 0 -and (($Dir -gt 0 -and $k -lt $i) -or ($Dir -lt 0 -and $k -gt $i)))
+        if ($stale) {
+            $k = if ($Dir -gt 0) { [Array]::IndexOf($c.Map, $w, [int]$i) } else { [Array]::LastIndexOf($c.Map, $w, [int]$i) }
+            $Cache[$w] = $k
+        }
+        if ($k -ge 0 -and $c.Map[$k] -ne $w) { $Cache.Remove($w); $k = if ($Dir -gt 0) { [Array]::IndexOf($c.Map, $w, [int]$i) } else { [Array]::LastIndexOf($c.Map, $w, [int]$i) }; $Cache[$w] = $k }
+        if ($k -ge 0 -and ($best -lt 0 -or ($Dir -gt 0 -and $k -lt $best) -or ($Dir -lt 0 -and $k -gt $best))) { $best = $k }
+    }
+    return [int64]$best
+}
+
 # 通し読み。$Dir：1＝前から／-1＝後ろから。$Skip：読めなかったら飛ばす（状態 4）。飛ばさないときは状態 2。
 # 戻り値：'done'／'stop'（中止）／'finish'（ここで仕上げる）
 function Invoke-RcPass($c, [int]$Dir, [bool]$Skip, [string]$Phase) {
     $c.Phase = $Phase
     $big = New-Object byte[] ($c.Chunk * $c.Group)
     $skipN = 1
+    $want = [byte[]]@(0, 4); $cache = @{}
     $i = if ($Dir -gt 0) { [int64]0 } else { $c.N - 1 }
     while ($i -ge 0 -and $i -lt $c.N) {
         $st = $c.Map[$i]
-        if (($st -ne 0 -and $st -ne 4) -or (Test-RcHeld $c $i)) { $i += $Dir; continue }
+        if ($st -ne 0 -and $st -ne 4) { $i = Find-RcNext $c $i $Dir $want $cache; if ($i -lt 0) { break }; continue }
+        if (Test-RcHeld $c $i) { $i += $Dir; continue }
         # まとめて読む（前からで飛ばすときだけ。続けて「まだ」のものを、最大 Group 個）
         $cnt = 1
         if ($Dir -gt 0 -and $Skip) {
@@ -4783,10 +4808,15 @@ function Invoke-RcScrapeChunk($c, [int64]$i, [byte[]]$Buf) {
 function Invoke-RcScrape($c) {
     $c.Phase = 'scrape'
     $buf = New-Object byte[] $c.Chunk
-    for ($i = [int64]0; $i -lt $c.N; $i++) {
-        if ($c.Map[$i] -ne 2 -or (Test-RcHeld $c $i)) { continue }
-        $r = Invoke-RcScrapeChunk $c $i $buf
-        if ($r -ne 'done') { return $r }
+    $i = [int64]0
+    while ($i -lt $c.N) {
+        $i = [Array]::IndexOf($c.Map, [byte]2, [int]$i)
+        if ($i -lt 0) { break }
+        if (-not (Test-RcHeld $c $i)) {
+            $r = Invoke-RcScrapeChunk $c $i $buf
+            if ($r -ne 'done') { return $r }
+        }
+        $i++
     }
     return 'done'
 }
@@ -4812,8 +4842,11 @@ function Complete-Rescue($c) {
     $buf = New-Object byte[] $c.Chunk
     if ($c.ZeroFill) {
         $z = New-Object byte[] $c.Chunk
-        for ($i = [int64]0; $i -lt $c.N; $i++) {
-            if ($c.Map[$i] -in @(0, 2, 4) -and -not (Test-RcHeld $c $i)) { & $c.Write ($i * $c.Chunk) $z (Get-RcLen $c $i) }
+        $i = [int64]0; $want = [byte[]]@(0, 2, 4); $cache = @{}
+        while ($i -lt $c.N) {
+            if ($c.Map[$i] -notin @(0, 2, 4)) { $i = Find-RcNext $c $i 1 $want $cache; if ($i -lt 0) { break }; continue }
+            if (-not (Test-RcHeld $c $i)) { & $c.Write ($i * $c.Chunk) $z (Get-RcLen $c $i) }
+            $i++
         }
     }
     # 最後の 1 MB → 先頭の 1 MB の順（先頭の区画の表がいちばん最後）
@@ -4928,10 +4961,11 @@ function New-VhdFooter([int64]$Size, [guid]$Id = [guid]::NewGuid(), [datetime]$W
 # ----- 画面：ディスクを選ぶ -----
 function Get-RescueDisks([int[]]$Skip) {
     $out = @()
+    $pds = @(); try { $pds = @(Get-PhysicalDisk -ErrorAction Stop) } catch {}
     foreach ($dk in @(Get-Disk -ErrorAction SilentlyContinue | Sort-Object Number)) {
         if ($Skip -contains $dk.Number -or $dk.Size -lt 1GB) { continue }
         $lets = @(); try { $lets = @(Get-Partition -DiskNumber $dk.Number -ErrorAction Stop | Where-Object { $_.DriveLetter -and "$($_.DriveLetter)" -match '[A-Z]' } | ForEach-Object { "$($_.DriveLetter):" }) } catch {}
-        $hl = ''; try { $hl = "$((Get-PhysicalDisk -ErrorAction Stop | Where-Object { "$($_.DeviceId)" -eq "$($dk.Number)" } | Select-Object -First 1).HealthStatus)" } catch {}
+        $hl = "$(@($pds | Where-Object { "$($_.DeviceId)" -eq "$($dk.Number)" })[0].HealthStatus)"
         $sec = 512; try { if ($dk.LogicalSectorSize) { $sec = [int]$dk.LogicalSectorSize } } catch {}
         $out += @{ Num = [int]$dk.Number; Name = "$($dk.FriendlyName)".Trim(); Serial = "$($dk.SerialNumber)".Trim(); Size = [int64]$dk.Size; GB = [Math]::Round($dk.Size / 1GB, 1); Bus = "$($dk.BusType)"; Letters = $lets; Health = $hl; Sec = $sec; Style = "$($dk.PartitionStyle)" }
     }
@@ -4982,6 +5016,7 @@ function New-RescueProgress($c, [string]$Title) {
     $f.Controls.AddRange(@($bs, $bf, $note))
     $ui = @{ Form = $f; Label = $lb; Pic = $pb; Bmp = $bmp; Req = 'run' }
     $script:RcUi = $ui
+    $f.Add_FormClosing({ param($s, $e) if ($script:RcUi.Req -ne 'closed' -and $e.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing) { $e.Cancel = $true; $script:RcUi.Req = 'stop' } })
     $bs.Add_Click({ $script:RcUi.Req = 'stop' })
     $bf.Add_Click({ if ((Show-Msg (J 'まだ読んでいないところ・読めなかったところをあきらめて、ここで仕上げますか？' '아직 읽지 않은 곳을 포기하고 여기서 마무리할까요?') 'confirm_title' 'Question' 'YesNo') -eq [System.Windows.Forms.DialogResult]::Yes) { $script:RcUi.Req = 'finish' } })
     $c.Dirty = New-Object 'System.Collections.Generic.HashSet[int]'
@@ -5143,7 +5178,7 @@ function Invoke-DdRescue {
         try { if ($out) { $out.Flush(); Save-RescueMap $c $mapPath $info } } catch {}
         foreach ($h in @($in, $out)) { if ($h) { try { $h.Dispose() } catch {} } }
         $script:RcIn = $null; $script:RcOut = $null
-        if ($ui) { $ui.Form.Close(); $ui.Form.Dispose(); $ui.Bmp.Dispose() }
+        if ($ui) { $ui.Req = 'closed'; $ui.Form.Close(); $ui.Form.Dispose(); $ui.Bmp.Dispose() }
     }
     # 読めなかったセクターの一覧（LBA と、場所）
     try {
