@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.33.1
+# v1.33.2
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -223,9 +223,12 @@ param(
 #     プロファイルの取りこぼし（Chrome の複数プロファイル）を修正（Chromium系のパスワードは別PCでは復号できない旨を明記）。
 #     ユーザーフォルダーは変更後の場所（D ドライブ・OneDrive 等）を優先。C ドライブ直下や別ドライブは
 #     バックアップ候補として確認メッセージで知らせる。デバイス点検は Go！で毎回行うので、ボタンは「その他 ▾」へ移した。
+#   【v1.33.2】データ移行に「パスワード移行の補助」を追加。各ブラウザーのパスワード管理ページを開き、
+#     本人確認とエクスポートは技術者が行い、書き出した CSV（平文）を移行フォルダーにまとめる／新PCで取り込む。
+#     ツールは本人確認（Windows の確認画面）を通さない・回避しない。CSV は取り扱い注意で、削除ボタンも用意。
 # =====================================================
 
-$script:AppVersion = "1.33.1"
+$script:AppVersion = "1.33.2"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -6884,6 +6887,200 @@ function Import-MigrationWifi([string]$Src) {
     return "Wi-Fi の設定 $all 件のうち $ok 件を追加しました"
 }
 
+# =====================================================
+# パスワード移行の補助（手動エクスポート）（v1.33.2）
+# =====================================================
+# ブラウザーの保存パスワードは、Windows の本人確認を通さないと書き出せない仕組みになっている。
+# ツールはその関門を通さない（通せない）。人が本人確認を通して書き出す手間を減らすだけ：
+#   ・各ブラウザーのパスワード管理ページをワンクリックで開く（本人確認とエクスポートは技術者が行う）
+#   ・書き出した CSV（平文）を、移行用フォルダーにまとめる／新しいPCで取り込むページを開く
+# CSV は平文なので、取り扱い注意・作業後は必ず消す、を画面でも強く出す。
+$script:BrowserPwdPage = @{
+    Edge    = 'edge://settings/passwords'
+    Chrome  = 'chrome://password-manager/passwords'
+    Brave   = 'brave://settings/passwords'
+    Vivaldi = 'vivaldi://settings'
+    Firefox = 'about:logins'
+}
+function Get-BrowserExe([string]$Name) {
+    $cands = @(); $app = ''
+    switch ($Name) {
+        'Edge'    { $app = 'msedge.exe'; $cands = @("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") }
+        'Chrome'  { $app = 'chrome.exe'; $cands = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") }
+        'Brave'   { $app = 'brave.exe'; $cands = @("$env:ProgramFiles\BraveSoftware\Brave-Browser\Application\brave.exe", "${env:ProgramFiles(x86)}\BraveSoftware\Brave-Browser\Application\brave.exe", "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe") }
+        'Vivaldi' { $app = 'vivaldi.exe'; $cands = @("$env:LOCALAPPDATA\Vivaldi\Application\vivaldi.exe", "$env:ProgramFiles\Vivaldi\Application\vivaldi.exe") }
+        'Firefox' { $app = 'firefox.exe'; $cands = @("$env:ProgramFiles\Mozilla Firefox\firefox.exe", "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe") }
+    }
+    foreach ($c in $cands) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+    foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\')) {
+        try { $r = (Get-ItemProperty -Path ($root + $app) -ErrorAction Stop).'(default)'; if ($r -and (Test-Path -LiteralPath $r)) { return $r } } catch {}
+    }
+    return $null
+}
+# メニューの場所（ディープリンクが効かないブラウザー用の案内）
+$script:BrowserPwdHint = @{
+    Edge    = '［…］→ 設定 → プロファイル → パスワード →［…］→ パスワードのエクスポート'
+    Chrome  = '［⋮］→ パスワードと自動入力 → Google パスワード マネージャー → 設定 → パスワードをエクスポート'
+    Brave   = '［≡］→ 設定 → パスワード → ［…］→ パスワードをエクスポート'
+    Vivaldi = '設定 → プライバシー → パスワード → エクスポート'
+    Firefox = 'about:logins →［…］→ ログイン情報をエクスポート'
+}
+
+function Show-PasswordHelperForm {
+    $installed = @()
+    foreach ($b in @('Edge', 'Chrome', 'Brave', 'Vivaldi', 'Firefox')) { if (Get-BrowserExe $b) { $installed += $b } }
+
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = BL "パスワード移行の補助（手動エクスポート）" "비밀번호 이전 보조（수동 내보내기）"
+    $f.ClientSize = New-Object System.Drawing.Size(640, 600)
+    $f.StartPosition = 'CenterParent'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5); $f.BackColor = [System.Drawing.Color]::White
+
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(608, 62)
+    $intro.Text = BL "ブラウザーの本人確認（Windows の確認画面）は、ご自身で通してください。ツールはパスワード管理ページを開くのと、書き出した CSV の受け渡しだけ手伝います。`r`n※ CSV にはパスワードが平文で入ります。取り込み後は必ず削除してください。" "브라우저의 본인 확인（Windows 확인 화면）은 직접 통과하세요. 도구는 비밀번호 관리 페이지를 열고, 내보낸 CSV를 옮기는 것만 돕습니다.`r`n※ CSV에는 비밀번호가 평문으로 들어갑니다. 가져온 후 반드시 삭제하세요."
+    $intro.ForeColor = [System.Drawing.Color]::FromArgb(180, 83, 9)
+    $f.Controls.Add($intro)
+
+    $rbExp = New-Object System.Windows.Forms.RadioButton
+    $rbExp.Text = BL "① CSV を書き出す（旧PC）" "① CSV 내보내기（이전 PC）"
+    $rbExp.Location = New-Object System.Drawing.Point(16, 80); $rbExp.Size = New-Object System.Drawing.Size(300, 26); $rbExp.Checked = $true
+    $rbExp.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
+    $rbImp = New-Object System.Windows.Forms.RadioButton
+    $rbImp.Text = BL "② CSV を取り込む（新PC）" "② CSV 가져오기（새 PC）"
+    $rbImp.Location = New-Object System.Drawing.Point(330, 80); $rbImp.Size = New-Object System.Drawing.Size(300, 26)
+    $rbImp.Font = $rbExp.Font
+    $f.Controls.AddRange(@($rbExp, $rbImp))
+
+    $lblBrowsers = New-Object System.Windows.Forms.Label
+    $lblBrowsers.Location = New-Object System.Drawing.Point(16, 112); $lblBrowsers.Size = New-Object System.Drawing.Size(608, 20)
+    $lblBrowsers.Text = BL "対象のブラウザー" "대상 브라우저"
+    $f.Controls.Add($lblBrowsers)
+    $clb = New-Object System.Windows.Forms.CheckedListBox
+    $clb.Location = New-Object System.Drawing.Point(16, 134); $clb.Size = New-Object System.Drawing.Size(608, 92)
+    $clb.CheckOnClick = $true; $clb.MultiColumn = $true; $clb.ColumnWidth = 300
+    if ($installed.Count) { foreach ($b in $installed) { $idx = $clb.Items.Add($b); $clb.SetItemChecked($idx, $true) } }
+    else { [void]$clb.Items.Add((BL "（対応ブラウザーが見つかりません）" "（지원 브라우저를 찾을 수 없습니다）")) }
+    $f.Controls.Add($clb)
+
+    $lblPath = New-Object System.Windows.Forms.Label
+    $lblPath.Location = New-Object System.Drawing.Point(16, 236); $lblPath.Size = New-Object System.Drawing.Size(110, 22)
+    $txtPath = New-Object System.Windows.Forms.TextBox
+    $txtPath.Location = New-Object System.Drawing.Point(130, 232); $txtPath.Size = New-Object System.Drawing.Size(400, 26)
+    $txtPath.Text = Join-Path ([Environment]::GetFolderPath('Desktop')) ("PCInfoTool_パスワードCSV_{0}" -f (Get-Date -Format 'yyyyMMdd'))
+    $btnBrowse = New-Object System.Windows.Forms.Button
+    $btnBrowse.Location = New-Object System.Drawing.Point(536, 230); $btnBrowse.Size = New-Object System.Drawing.Size(88, 30); $btnBrowse.Text = BL "参照…" "찾아보기…"
+    $f.Controls.AddRange(@($lblPath, $txtPath, $btnBrowse))
+
+    $lblStep = New-Object System.Windows.Forms.Label
+    $lblStep.Location = New-Object System.Drawing.Point(16, 266); $lblStep.Size = New-Object System.Drawing.Size(608, 40)
+    $lblStep.ForeColor = [System.Drawing.Color]::FromArgb(82, 96, 109)
+    $f.Controls.Add($lblStep)
+
+    $btn1 = New-Object System.Windows.Forms.Button
+    $btn1.Location = New-Object System.Drawing.Point(16, 310); $btn1.Size = New-Object System.Drawing.Size(300, 38)
+    $btn1.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btn1.ForeColor = [System.Drawing.Color]::White; $btn1.FlatStyle = 'Flat'
+    $btn2 = New-Object System.Windows.Forms.Button
+    $btn2.Location = New-Object System.Drawing.Point(324, 310); $btn2.Size = New-Object System.Drawing.Size(300, 38)
+    $f.Controls.AddRange(@($btn1, $btn2))
+
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = 'Vertical'; $tb.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 250)
+    $tb.Location = New-Object System.Drawing.Point(16, 356); $tb.Size = New-Object System.Drawing.Size(608, 148)
+    $f.Controls.Add($tb)
+    $addLog = { param($t) $tb.AppendText((UiText ([string]$t)) + "`r`n") }
+
+    $btnDel = New-Object System.Windows.Forms.Button
+    $btnDel.Location = New-Object System.Drawing.Point(16, 554); $btnDel.Size = New-Object System.Drawing.Size(300, 34)
+    $btnDel.Text = BL "このフォルダーの CSV を削除（作業後に）" "이 폴더의 CSV 삭제（작업 후）"
+    $btnDel.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Location = New-Object System.Drawing.Point(524, 554); $btnClose.Size = New-Object System.Drawing.Size(100, 34); $btnClose.Text = BL "閉じる" "닫기"
+    $btnClose.Add_Click({ $f.Close() })
+    $f.Controls.AddRange(@($btnDel, $btnClose))
+
+    $checked = { @(for ($i = 0; $i -lt $clb.Items.Count; $i++) { if ($clb.GetItemChecked($i)) { [string]$clb.Items[$i] } }) | Where-Object { $installed -contains $_ } }
+
+    $sync = {
+        if ($rbExp.Checked) {
+            $lblPath.Text = BL "保存先" "저장 위치"
+            $btn1.Text = BL "① パスワード画面を開く" "① 비밀번호 화면 열기"
+            $btn2.Text = BL "② 書き出した CSV をまとめる" "② 내보낸 CSV 모으기"
+            $lblStep.Text = BL "開いた画面で「パスワードのエクスポート」→ 本人確認 → CSV を保存（デスクトップ等）→［②］で保存先にまとめます。" "열린 화면에서 '비밀번호 내보내기' → 본인 확인 → CSV 저장 → [②]로 저장 위치에 모읍니다."
+        } else {
+            $lblPath.Text = BL "CSVの場所" "CSV 위치"
+            $btn1.Text = BL "① 取り込み画面を開く" "① 가져오기 화면 열기"
+            $btn2.Text = BL "② CSV のフォルダーを開く" "② CSV 폴더 열기"
+            $lblStep.Text = BL "開いた画面で「パスワードのインポート」→ CSV を選びます。Firefox はプロファイル移行で引き継ぐため CSV 取り込みは不要です。" "열린 화면에서 '비밀번호 가져오기' → CSV 선택. Firefox는 프로필 이전으로 인계되므로 CSV 가져오기는 불필요합니다."
+        }
+    }
+    & $sync
+    $rbExp.Add_CheckedChanged({ & $sync })
+    $btnBrowse.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        try { $fb.SelectedPath = $txtPath.Text } catch {}
+        if ($fb.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { $txtPath.Text = $fb.SelectedPath }
+    })
+
+    $openPages = {
+        $bs = & $checked
+        if (-not $bs.Count) { $script:UiMsg.Show($f, "ブラウザーを選んでください", (BL "パスワード補助" "비밀번호 보조")) | Out-Null; return }
+        foreach ($b in $bs) {
+            $exe = Get-BrowserExe $b
+            if (-not $exe) { & $addLog ("－ {0}：見つかりません" -f $b); continue }
+            try { Start-Process -FilePath $exe -ArgumentList $script:BrowserPwdPage[$b]; & $addLog ("○ {0} を開きました（{1}）" -f $b, $script:BrowserPwdHint[$b]) } catch { & $addLog ("× {0}：開けませんでした（{1}）" -f $b, $_.Exception.Message) }
+            Start-Sleep -Milliseconds 400
+        }
+        & $addLog (BL "画面の指示にしたがって、本人確認を通してください。" "화면 안내에 따라 본인 확인을 통과하세요.")
+    }
+
+    $btn1.Add_Click({
+        if ($rbExp.Checked) {
+            try { New-Item -ItemType Directory -Path $txtPath.Text -Force | Out-Null; Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $txtPath.Text + '"') } catch {}
+        }
+        & $openPages
+    })
+    $btn2.Add_Click({
+        if ($rbExp.Checked) {
+            $dst = $txtPath.Text.Trim()
+            try { New-Item -ItemType Directory -Path $dst -Force | Out-Null } catch { $script:UiMsg.Show($f, "保存先を作れません：" + $_.Exception.Message, (BL "パスワード補助" "비밀번호 보조")) | Out-Null; return }
+            $od = New-Object System.Windows.Forms.OpenFileDialog
+            $od.Title = UiText "書き出した CSV を選んでください（複数可）"
+            $od.Filter = UiText "CSV ファイル (*.csv)|*.csv"
+            $od.Multiselect = $true
+            try { $od.InitialDirectory = [Environment]::GetFolderPath('Desktop') } catch {}
+            if ($od.ShowDialog($f) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $n = 0
+            foreach ($file in $od.FileNames) {
+                try {
+                    $base = [System.IO.Path]::GetFileNameWithoutExtension($file)
+                    $to = Join-Path $dst ("{0}_{1}.csv" -f $base, (Get-Date -Format 'HHmmss'))
+                    Move-Item -LiteralPath $file -Destination $to -Force
+                    $n++; & $addLog ("○ 取り込み：" + (Split-Path $to -Leaf))
+                } catch { & $addLog ("× " + (Split-Path $file -Leaf) + "：" + $_.Exception.Message) }
+            }
+            if ($n) { & $addLog ((BL "CSV {0} 件を保存先にまとめました。USB などに入れたら、必ず元のデスクトップ等から消してください。" "CSV {0}개를 저장 위치에 모았습니다. USB 등에 옮긴 후 반드시 원본을 삭제하세요.") -f $n); Update-Status ("パスワードCSV {0} 件をまとめました（取り扱い注意）" -f $n) "Warn" }
+        } else {
+            $p = $txtPath.Text.Trim()
+            if ($p -and (Test-Path -LiteralPath $p)) { try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $p + '"') } catch {} }
+            else { $script:UiMsg.Show($f, "CSV のフォルダーを選んでください", (BL "パスワード補助" "비밀번호 보조")) | Out-Null }
+        }
+    })
+    $btnDel.Add_Click({
+        $p = $txtPath.Text.Trim()
+        if (-not $p -or -not (Test-Path -LiteralPath $p)) { $script:UiMsg.Show($f, "フォルダーがありません", (BL "パスワード補助" "비밀번호 보조")) | Out-Null; return }
+        $csvs = @(Get-ChildItem -LiteralPath $p -Filter '*.csv' -File -ErrorAction SilentlyContinue)
+        if (-not $csvs.Count) { & $addLog "削除する CSV はありません"; return }
+        $r = $script:UiMsg.Show($f, ("このフォルダーの CSV {0} 件を削除します。よろしいですか？" -f $csvs.Count), (BL "パスワード補助" "비밀번호 보조"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $n = 0; foreach ($c in $csvs) { try { Remove-Item -LiteralPath $c.FullName -Force; $n++ } catch {} }
+        & $addLog ("CSV {0} 件を削除しました" -f $n)
+    })
+    Set-UiLangTree $f
+    [void]$f.ShowDialog($script:MainForm)
+    $f.Dispose()
+}
+
 function Show-DataMigrationForm {
     $isKo = ($script:CurrentLang -eq 'ko')
     $f = New-Object System.Windows.Forms.Form
@@ -6962,11 +7159,15 @@ function Show-DataMigrationForm {
     $btnOpen = New-Object System.Windows.Forms.Button
     $btnOpen.Location = New-Object System.Drawing.Point(298, 594); $btnOpen.Size = New-Object System.Drawing.Size(150, 36)
     $btnOpen.Text = BL "フォルダーを開く" "폴더 열기"; $btnOpen.Enabled = $false
+    $btnPwd = New-Object System.Windows.Forms.Button
+    $btnPwd.Location = New-Object System.Drawing.Point(454, 594); $btnPwd.Size = New-Object System.Drawing.Size(200, 36)
+    $btnPwd.Text = BL "パスワード移行の補助" "비밀번호 이전 보조"
+    $btnPwd.Add_Click({ try { Show-PasswordHelperForm } catch { $script:UiMsg.Show($f, "パスワード補助でエラー：" + $_.Exception.Message, (BL "パスワード補助" "비밀번호 보조")) | Out-Null } })
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Location = New-Object System.Drawing.Point(664, 594); $btnClose.Size = New-Object System.Drawing.Size(100, 36)
     $btnClose.Text = BL "閉じる" "닫기"
     $btnClose.Add_Click({ $f.Close() })
-    $f.Controls.AddRange(@($btnStart, $btnStop, $btnOpen, $btnClose))
+    $f.Controls.AddRange(@($btnStart, $btnStop, $btnOpen, $btnPwd, $btnClose))
 
     $M = @{ Running = $false; Steps = @(); Index = -1; Proc = $null; Log = ''; LogPos = 0L; LogRest = ''; Done = 0L; Total = 0L; Files = 0; Errors = 0
             StepDone = 0L; Results = New-Object System.Collections.ArrayList; Cancel = $false; Root = ''; Mode = 'export'; Manifest = $null; Started = $null; ProfilePath = '' }
@@ -7087,7 +7288,7 @@ function Show-DataMigrationForm {
         & $addLog ("=== {0}（{1} 件OK / {2} 件問題あり・{3}・{4} 分） ===" -f $(if ($How -eq 'done') { '完了' } else { '中止' }), $okN, $ngN, (& $fmtGB $M.Done), $mins)
         $kind = if ($M.Mode -eq 'export') { 'データ移行（書き出し）' } else { 'データ移行（戻す）' }
         Update-Status ("{0}：{1} 件OK / {2} 件問題あり（{3}）" -f $kind, $okN, $ngN, $M.Root) $(if ($ngN -eq 0 -and $How -eq 'done') { 'OK' } else { 'Warn' })
-        $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true; $btnBrowse.Enabled = $true
+        $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true; $btnBrowse.Enabled = $true; $btnPwd.Enabled = $true
         $rbExport.Enabled = $true; $rbImport.Enabled = $true; $clb.Enabled = $true; $cmbUser.Enabled = $true; $txtPath.Enabled = $true
         $btnOpen.Enabled = [bool]$M.Root
     }
@@ -7309,7 +7510,7 @@ function Show-DataMigrationForm {
         $M.Steps = @($steps)
         $M.Running = $true; $M.Started = Get-Date
         $pb.Value = 0
-        $btnStop.Enabled = $true; $btnBrowse.Enabled = $false; $btnOpen.Enabled = $false
+        $btnStop.Enabled = $true; $btnBrowse.Enabled = $false; $btnOpen.Enabled = $false; $btnPwd.Enabled = $false
         $rbExport.Enabled = $false; $rbImport.Enabled = $false; $clb.Enabled = $false; $cmbUser.Enabled = $false; $txtPath.Enabled = $false
         & $addLog ("=== {0}：{1} ===" -f $(if ($M.Mode -eq 'export') { '書き出し' } else { '戻す' }), $M.Root)
         $tm.Start()
