@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.33.0
+# v1.33.1
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -218,9 +218,14 @@ param(
 #     （Go！でも確認してレポート・PC管理に載せる）を追加。問題のない既知のイベントエラー（DCOM 10016 など）は数えないようにした。
 #     ウイルス対策は「守られているか（有効・定義が新しいか）」で判定し、Windows Server でも Defender の状態を読む。
 #     ボタンが増えたので、メモリ診断・SMB有効化・Windows Update 確認は「その他 ▾」にまとめた。
+#   【v1.33.1】データ移行の改良：基本ユーザーデータは隠し・システムファイル／フォルダーを対象外に。
+#     ブラウザーはお気に入りに加えて保存パスワードも写し、Edge・Chrome に加え Brave・Vivaldi・Firefox に対応、
+#     プロファイルの取りこぼし（Chrome の複数プロファイル）を修正（Chromium系のパスワードは別PCでは復号できない旨を明記）。
+#     ユーザーフォルダーは変更後の場所（D ドライブ・OneDrive 等）を優先。C ドライブ直下や別ドライブは
+#     バックアップ候補として確認メッセージで知らせる。デバイス点検は Go！で毎回行うので、ボタンは「その他 ▾」へ移した。
 # =====================================================
 
-$script:AppVersion = "1.33.0"
+$script:AppVersion = "1.33.1"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -6558,7 +6563,7 @@ $script:MigItems = @(
     @{ K = 'videos';    Sub = 'Videos';     L = 'ビデオ';        LK = '동영상'; Def = $true;  Known = $true },
     @{ K = 'music';     Sub = 'Music';      L = 'ミュージック';  LK = '음악'; Def = $true;  Known = $true },
     @{ K = 'downloads'; Sub = 'Downloads';  L = 'ダウンロード';  LK = '다운로드'; Def = $true;  Known = $true },
-    @{ K = 'browser';   Sub = 'Browser';    L = 'ブラウザーのお気に入り（Edge・Chrome・IE）'; LK = '브라우저 즐겨찾기（Edge・Chrome・IE）'; Def = $true; Known = $false },
+    @{ K = 'browser';   Sub = 'Browser';    L = 'ブラウザーのお気に入り・パスワード（Edge・Chrome・Firefox・Brave ほか）'; LK = '브라우저 즐겨찾기・비밀번호（Edge・Chrome・Firefox・Brave 등）'; Def = $true; Known = $false },
     @{ K = 'outlook';   Sub = 'Outlook';    L = 'Outlook の署名・PST ファイル'; LK = 'Outlook 서명・PST 파일'; Def = $true; Known = $false },
     @{ K = 'sticky';    Sub = 'StickyNotes'; L = '付箋（Sticky Notes）'; LK = '스티커 메모（Sticky Notes）'; Def = $true; Known = $false },
     @{ K = 'wifi';      Sub = 'WiFi';       L = 'Wi-Fi の設定'; LK = 'Wi-Fi 설정'; Def = $true; Known = $false },
@@ -6582,20 +6587,54 @@ function Get-MigrationProfiles {
     return @($list)
 }
 
-# ユーザーのフォルダーの場所。起動したユーザーなら、移動してあるフォルダー（OneDrive・D ドライブ等）も正しく読む
+# ユーザーのフォルダーの場所。v1.33.1：移動してあるフォルダー（D ドライブ・OneDrive 等）を最優先で読む（User Shell Folders）。
+#   デスクトップ・ドキュメント等が別の場所に変更されていれば、そちらを写す
 function Get-MigrationFolders([string]$ProfilePath) {
     $map = @{}
     foreach ($n in @('Desktop', 'Documents', 'Pictures', 'Videos', 'Music', 'Downloads', 'Favorites')) { $map[$n] = Join-Path $ProfilePath $n }
     $isCur = $env:USERPROFILE -and ($ProfilePath.TrimEnd('\') -ieq $env:USERPROFILE.TrimEnd('\'))
     if ($isCur) {
-        $sf = @{ Desktop = 'Desktop'; Documents = 'MyDocuments'; Pictures = 'MyPictures'; Videos = 'MyVideos'; Music = 'MyMusic'; Favorites = 'Favorites' }
-        foreach ($k in $sf.Keys) { try { $v = [Environment]::GetFolderPath($sf[$k]); if ($v) { $map[$k] = $v } } catch {} }
-        try {
-            $dl = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop).'{374DE290-123F-4565-9164-39C4925E467B}'
-            if ($dl) { $map['Downloads'] = [Environment]::ExpandEnvironmentVariables($dl) }
-        } catch {}
+        # レジストリの User Shell Folders を優先（変更後の場所が入っている）
+        $usfName = @{ Desktop = 'Desktop'; Documents = 'Personal'; Pictures = 'My Pictures'; Videos = 'My Video'; Music = 'My Music'; Favorites = 'Favorites'; Downloads = '{374DE290-123F-4565-9164-39C4925E467B}' }
+        $sfName  = @{ Desktop = 'Desktop'; Documents = 'MyDocuments'; Pictures = 'MyPictures'; Videos = 'MyVideos'; Music = 'MyMusic'; Favorites = 'Favorites' }
+        $usf = $null
+        try { $usf = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction Stop } catch {}
+        foreach ($k in @($usfName.Keys)) {
+            $v = $null
+            if ($usf -and $usf.PSObject.Properties[$usfName[$k]]) {
+                try { $raw = [string]$usf.($usfName[$k]); if ($raw) { $v = [Environment]::ExpandEnvironmentVariables($raw) } } catch {}
+            }
+            if (-not $v -and $sfName.ContainsKey($k)) { try { $g = [Environment]::GetFolderPath($sfName[$k]); if ($g) { $v = $g } } catch {} }
+            if ($v) { $map[$k] = $v }
+        }
     }
     return $map
+}
+
+# v1.33.1：バックアップの候補になりそうな場所（C ドライブ直下のユーザーフォルダー、C 以外の固定ドライブ）
+function Get-MigrationExtraCandidates([string]$ExcludeDrive = '') {
+    $list = New-Object System.Collections.ArrayList
+    try {
+        foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+            if ($d.DriveType -ne [System.IO.DriveType]::Fixed -or -not $d.IsReady) { continue }
+            $letter = $d.Name.Substring(0, 1).ToUpper()
+            if ($letter -eq 'C' -or ($ExcludeDrive -and $letter -eq $ExcludeDrive)) { continue }
+            $has = @(Get-ChildItem -LiteralPath $d.RootDirectory.FullName -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(\$RECYCLE\.BIN|System Volume Information|found\.\d+|\$WinREAgent)$' }).Count
+            if ($has -gt 0) {
+                $vl = if ($d.VolumeLabel) { "：" + $d.VolumeLabel } else { '' }
+                [void]$list.Add(@{ Label = ("{0} ドライブ全体{1}" -f $letter, $vl); Src = $d.RootDirectory.FullName; Sub = ("Drive_{0}" -f $letter); IsDrive = $true })
+            }
+        }
+    } catch {}
+    $cstd = @('Windows', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users', 'PerfLogs', 'Recovery', 'Intel', 'AMD', 'NVIDIA', 'OneDriveTemp', 'MSOCache', 'Config.Msi', 'Documents and Settings', '$Recycle.Bin', '$WinREAgent', '$SysReset', 'System Volume Information')
+    try {
+        foreach ($d in @(Get-ChildItem -LiteralPath 'C:\' -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($cstd -contains $d.Name) { continue }
+            if ((($d.Attributes -band [System.IO.FileAttributes]::Hidden) -ne 0) -or (($d.Attributes -band [System.IO.FileAttributes]::System) -ne 0)) { continue }
+            [void]$list.Add(@{ Label = ("C:\{0}（C ドライブ直下）" -f $d.Name); Src = $d.FullName; Sub = ("C_" + ($d.Name -replace '[^\w\-]', '_')); IsDrive = $false })
+        }
+    } catch {}
+    return @($list)
 }
 
 function Invoke-ConsoleText([string]$Exe, [string]$Arguments, [int]$TimeoutMs = 20000) {
@@ -6672,20 +6711,70 @@ function Export-MigrationNotes([string]$ProfilePath, [string]$Dst) {
 }
 
 # ----- 書き出し：ブラウザーのお気に入り -----
+# ブラウザー：お気に入り（ブックマーク）と、保存したログイン情報。お客様自身の移行のため、
+#   各ブラウザーが持っているファイルをそのまま写す（中身は解析しない。読むのはブラウザー自身）。
+#   v1.33.1：プロファイルの見つけ方を直した（Default/Profile * に限らず、Preferences のあるフォルダーは全部）。
+#     Edge・Chrome に加えて Brave・Vivaldi・Firefox にも対応。
+#   ※Chromium系（Edge・Chrome・Brave・Vivaldi）の保存パスワードは Windows のアカウントにひも付いて
+#     暗号化されているため、別のPC／別のユーザーでは復号できない。確実に引き継ぐにはブラウザーに
+#     サインイン（同期）する。Firefox はプロファイルごと写せば引き継げる。
+$script:ChromiumBrowsers = @(
+    @{ Name = 'Edge';    Rel = 'AppData\Local\Microsoft\Edge\User Data' },
+    @{ Name = 'Chrome';  Rel = 'AppData\Local\Google\Chrome\User Data' },
+    @{ Name = 'Brave';   Rel = 'AppData\Local\BraveSoftware\Brave-Browser\User Data' },
+    @{ Name = 'Vivaldi'; Rel = 'AppData\Local\Vivaldi\User Data' }
+)
+# プロファイルごとに写すファイル（お気に入り＝Bookmarks、ログイン情報＝Login Data、入力補助＝Web Data ほか）
+$script:ChromiumProfileFiles = @('Bookmarks', 'Bookmarks.bak', 'Favicons', 'Login Data', 'Login Data For Account', 'Web Data', 'Preferences', 'Secure Preferences')
+$script:FirefoxProfileFiles  = @('places.sqlite', 'favicons.sqlite', 'logins.json', 'key4.db', 'key3.db', 'cert9.db', 'signons.sqlite')
+
 function Export-MigrationBrowser([string]$ProfilePath, [string]$Dst, [string]$FavPath) {
-    $n = 0
-    foreach ($b in @(@('Edge', 'Microsoft\Edge\User Data'), @('Chrome', 'Google\Chrome\User Data'))) {
-        $ud = Join-Path $ProfilePath ('AppData\Local\' + $b[1])
+    $log = New-Object System.Collections.ArrayList
+    $profs = 0; $pwdFound = $false
+    foreach ($b in $script:ChromiumBrowsers) {
+        $ud = Join-Path $ProfilePath $b.Rel
         if (-not (Test-Path -LiteralPath $ud)) { continue }
-        foreach ($pd in @(Get-ChildItem -LiteralPath $ud -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
-            $bm = Join-Path $pd.FullName 'Bookmarks'
-            if (-not (Test-Path -LiteralPath $bm)) { continue }
-            $t = Join-Path $Dst ($b[0] + '\' + $pd.Name)
-            New-Item -ItemType Directory -Path $t -Force | Out-Null
-            Copy-Item -LiteralPath $bm -Destination $t -Force
-            $n++
+        $bprofs = @(Get-ChildItem -LiteralPath $ud -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Preferences') })
+        if (-not $bprofs.Count) { continue }
+        # 暗号化キーの入った Local State（パスワードの復元に必要）
+        $ls = Join-Path $ud 'Local State'
+        if (Test-Path -LiteralPath $ls) {
+            $t0 = Join-Path $Dst $b.Name
+            New-Item -ItemType Directory -Path $t0 -Force | Out-Null
+            Copy-Item -LiteralPath $ls -Destination $t0 -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($pd in $bprofs) {
+            $t = Join-Path $Dst ($b.Name + '\' + $pd.Name)
+            $got = 0
+            foreach ($fn in $script:ChromiumProfileFiles) {
+                $sp = Join-Path $pd.FullName $fn
+                if (Test-Path -LiteralPath $sp) {
+                    if ($got -eq 0) { New-Item -ItemType Directory -Path $t -Force | Out-Null }
+                    try { Copy-Item -LiteralPath $sp -Destination $t -Force -ErrorAction Stop; $got++; if ($fn -like 'Login Data*') { $pwdFound = $true } } catch {}
+                }
+            }
+            if ($got) { $profs++; [void]$log.Add("$($b.Name)／$($pd.Name)") }
         }
     }
+    # Firefox（パスワードはプロファイルごと写せば引き継げる）
+    $ffRoot = Join-Path $ProfilePath 'AppData\Roaming\Mozilla\Firefox'
+    if (Test-Path -LiteralPath (Join-Path $ffRoot 'Profiles')) {
+        $ini = Join-Path $ffRoot 'profiles.ini'
+        if (Test-Path -LiteralPath $ini) { $t0 = Join-Path $Dst 'Firefox'; New-Item -ItemType Directory -Path $t0 -Force | Out-Null; Copy-Item -LiteralPath $ini -Destination $t0 -Force -ErrorAction SilentlyContinue }
+        foreach ($pd in @(Get-ChildItem -LiteralPath (Join-Path $ffRoot 'Profiles') -Directory -ErrorAction SilentlyContinue)) {
+            $t = Join-Path $Dst ('Firefox\' + $pd.Name)
+            $got = 0
+            foreach ($fn in $script:FirefoxProfileFiles) {
+                $sp = Join-Path $pd.FullName $fn
+                if (Test-Path -LiteralPath $sp) {
+                    if ($got -eq 0) { New-Item -ItemType Directory -Path $t -Force | Out-Null }
+                    try { Copy-Item -LiteralPath $sp -Destination $t -Force -ErrorAction Stop; $got++; if ($fn -eq 'logins.json') { $pwdFound = $true } } catch {}
+                }
+            }
+            if ($got) { $profs++; [void]$log.Add("Firefox／$($pd.Name)") }
+        }
+    }
+    # IE / エクスプローラーのお気に入り
     $fv = 0
     if ($FavPath -and (Test-Path -LiteralPath $FavPath)) {
         $files = @(Get-ChildItem -LiteralPath $FavPath -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })
@@ -6696,25 +6785,56 @@ function Export-MigrationBrowser([string]$ProfilePath, [string]$Dst, [string]$Fa
             $fv = $files.Count
         }
     }
-    if ($n -eq 0 -and $fv -eq 0) { return "お気に入りは見つかりませんでした" }
-    return ("ブックマーク {0} 個（Edge/Chrome のプロファイル）・IE のお気に入り {1} 件" -f $n, $fv)
+    if ($profs -eq 0 -and $fv -eq 0) { return "ブラウザーのお気に入り・パスワードは見つかりませんでした（対応：Edge・Chrome・Brave・Vivaldi・Firefox）" }
+    $msg = "プロファイル {0} 件（{1}）・IE のお気に入り {2} 件" -f $profs, (($log | Select-Object -First 8) -join '、'), $fv
+    if ($pwdFound) { $msg += "｜保存パスワードも写しました。Chromium系は別PCでは復号できないので、新しいPCではブラウザーにサインイン（同期）で引き継いでください（Firefox はこのまま戻せます）" }
+    return $msg
 }
 
-# ----- 戻す：ブラウザーのお気に入り（今あるものは .migbak_日時 で残す） -----
+# ----- 戻す：ブラウザー（今あるものは .migbak_日時 で残す） -----
 function Import-MigrationBrowser([string]$Src, [string]$ProfilePath, [string]$FavPath) {
-    $n = 0; $stamp = Get-Date -Format 'yyyyMMddHHmm'
-    foreach ($b in @(@('Edge', 'Microsoft\Edge\User Data'), @('Chrome', 'Google\Chrome\User Data'))) {
-        $sd = Join-Path $Src $b[0]
+    $stamp = Get-Date -Format 'yyyyMMddHHmm'; $profs = 0
+    foreach ($b in $script:ChromiumBrowsers) {
+        $sd = Join-Path $Src $b.Name
         if (-not (Test-Path -LiteralPath $sd)) { continue }
+        $ud = Join-Path $ProfilePath $b.Rel
+        $srcLs = Join-Path $sd 'Local State'
+        if (Test-Path -LiteralPath $srcLs) {
+            New-Item -ItemType Directory -Path $ud -Force | Out-Null
+            $curLs = Join-Path $ud 'Local State'
+            if (Test-Path -LiteralPath $curLs) { Copy-Item -LiteralPath $curLs -Destination ($curLs + '.migbak_' + $stamp) -Force -ErrorAction SilentlyContinue }
+            Copy-Item -LiteralPath $srcLs -Destination $curLs -Force -ErrorAction SilentlyContinue
+        }
         foreach ($pd in @(Get-ChildItem -LiteralPath $sd -Directory -ErrorAction SilentlyContinue)) {
-            $bm = Join-Path $pd.FullName 'Bookmarks'
-            if (-not (Test-Path -LiteralPath $bm)) { continue }
-            $t = Join-Path $ProfilePath ('AppData\Local\' + $b[1] + '\' + $pd.Name)
+            $t = Join-Path $ud $pd.Name
             New-Item -ItemType Directory -Path $t -Force | Out-Null
-            $cur = Join-Path $t 'Bookmarks'
-            if (Test-Path -LiteralPath $cur) { Copy-Item -LiteralPath $cur -Destination ($cur + '.migbak_' + $stamp) -Force }
-            Copy-Item -LiteralPath $bm -Destination $cur -Force
-            $n++
+            $got = 0
+            foreach ($file in @(Get-ChildItem -LiteralPath $pd.FullName -File -ErrorAction SilentlyContinue)) {
+                $cur = Join-Path $t $file.Name
+                if (Test-Path -LiteralPath $cur) { Copy-Item -LiteralPath $cur -Destination ($cur + '.migbak_' + $stamp) -Force -ErrorAction SilentlyContinue }
+                Copy-Item -LiteralPath $file.FullName -Destination $cur -Force -ErrorAction SilentlyContinue; $got++
+            }
+            if ($got) { $profs++ }
+        }
+    }
+    # Firefox
+    $sff = Join-Path $Src 'Firefox'
+    if (Test-Path -LiteralPath $sff) {
+        $ffRoot = Join-Path $ProfilePath 'AppData\Roaming\Mozilla\Firefox'
+        $srcIni = Join-Path $sff 'profiles.ini'
+        if ((Test-Path -LiteralPath $srcIni) -and -not (Test-Path -LiteralPath (Join-Path $ffRoot 'profiles.ini'))) {
+            New-Item -ItemType Directory -Path $ffRoot -Force | Out-Null
+            Copy-Item -LiteralPath $srcIni -Destination $ffRoot -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($pd in @(Get-ChildItem -LiteralPath $sff -Directory -ErrorAction SilentlyContinue)) {
+            $t = Join-Path $ffRoot ('Profiles\' + $pd.Name)
+            New-Item -ItemType Directory -Path $t -Force | Out-Null
+            foreach ($file in @(Get-ChildItem -LiteralPath $pd.FullName -File -ErrorAction SilentlyContinue)) {
+                $cur = Join-Path $t $file.Name
+                if (Test-Path -LiteralPath $cur) { Copy-Item -LiteralPath $cur -Destination ($cur + '.migbak_' + $stamp) -Force -ErrorAction SilentlyContinue }
+                Copy-Item -LiteralPath $file.FullName -Destination $cur -Force -ErrorAction SilentlyContinue
+            }
+            $profs++
         }
     }
     $fv = 0
@@ -6724,7 +6844,9 @@ function Import-MigrationBrowser([string]$Src, [string]$ProfilePath, [string]$Fa
         Copy-Item -Path (Join-Path $sf '*') -Destination $FavPath -Recurse -Force -ErrorAction SilentlyContinue
         $fv = @(Get-ChildItem -LiteralPath $sf -Recurse -File -ErrorAction SilentlyContinue).Count
     }
-    return ("ブックマーク {0} 個・IE のお気に入り {1} 件を戻しました（ブラウザーを開くと反映されます）" -f $n, $fv)
+    $msg = "ブラウザーのプロファイル {0} 件・IE のお気に入り {1} 件を戻しました（ブラウザーを開くと反映）" -f $profs, $fv
+    $msg += "｜Chromium系の保存パスワードは元PCのアカウント以外では使えません。新しいPCではブラウザーにサインインして引き継いでください"
+    return $msg
 }
 
 $script:StickyRel = 'AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState'
@@ -6849,6 +6971,8 @@ function Show-DataMigrationForm {
     $M = @{ Running = $false; Steps = @(); Index = -1; Proc = $null; Log = ''; LogPos = 0L; LogRest = ''; Done = 0L; Total = 0L; Files = 0; Errors = 0
             StepDone = 0L; Results = New-Object System.Collections.ArrayList; Cancel = $false; Root = ''; Mode = 'export'; Manifest = $null; Started = $null; ProfilePath = '' }
     $addLog = { param($t) $tbLog.AppendText((UiText ([string]$t)) + "`r`n") }
+    $script:MigCandMsgShown = $false
+    $script:MigExtra = @{}
 
     $fillItems = {
         $clb.Items.Clear()
@@ -6863,6 +6987,20 @@ function Show-DataMigrationForm {
                 $clb.SetItemChecked($idx, [bool]$it.Def)
                 $script:MigShown += $it.K
             }
+            # v1.33.1：C 直下・別ドライブのバックアップ候補を出す（既定はチェックなし）
+            $script:MigExtra = @{}
+            $cands = @(Get-MigrationExtraCandidates '')
+            foreach ($c in $cands) {
+                $idx = $clb.Items.Add(($(if ($isKo) { '[확인] ' } else { '【要確認】 ' }) + $c.Label))
+                $clb.SetItemChecked($idx, $false)
+                $script:MigShown += 'extra'
+                $script:MigExtra[$idx] = $c
+            }
+            if ($cands.Count -and -not $script:MigCandMsgShown) {
+                $script:MigCandMsgShown = $true
+                $names = (@($cands) | ForEach-Object { '・' + $_.Label }) -join "`n"
+                $script:UiMsg.Show($f, ((BL "バックアップの候補になりそうな場所が見つかりました。必要なら下の一覧でチェックを入れてください：" "백업 후보가 될 수 있는 위치를 찾았습니다. 필요하면 아래 목록에서 체크하세요：") + "`n`n" + $names), (BL "データ移行" "데이터 이전"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
         } else {
             $lblPath.Text = BL "移行データ" "이전 데이터"
             $lblItems.Text = BL "戻すもの（移行データのフォルダーを選ぶと表示されます）" "가져올 항목（이전 데이터 폴더를 선택하면 표시됩니다）"
@@ -6875,6 +7013,10 @@ function Show-DataMigrationForm {
                     $idx = $clb.Items.Add($(if ($isKo) { $it.LK } else { $it.L }))
                     $clb.SetItemChecked($idx, $true)
                     $script:MigShown += $it.K
+                }
+                if (Test-Path -LiteralPath (Join-Path $src 'その他')) {
+                    $idx = $clb.Items.Add($(if ($isKo) { '기타 데이터（C 직하・다른 드라이브）' } else { 'その他のデータ（C直下・別ドライブ）' }))
+                    $clb.SetItemChecked($idx, $true); $script:MigShown += 'other'
                 }
                 $mf = Join-Path $src 'manifest.json'
                 if (Test-Path -LiteralPath $mf) {
@@ -6982,7 +7124,15 @@ function Show-DataMigrationForm {
                 $M.StepDone = 0L; $M.Errors = 0
                 $files = if ($st.Files) { $st.Files } else { '' }
                 $extra = if ($M.Mode -eq 'import') { '/XO' } else { '' }
-                $a = '"{0}" "{1}" {2} /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ /XA:O /XX {3} /NP /NDL /NJH /BYTES /XF desktop.ini Thumbs.db ~$* *.tmp /UNILOG+:"{4}"' -f $st.Src.TrimEnd('\'), $st.Dst.TrimEnd('\'), $files, $extra, $M.Log
+                # v1.33.1：基本ユーザーデータは隠し・システム属性を対象外（/XA でファイル、/XD で隠しフォルダー）。ドライブ全体はシステム領域を外す
+                $xa = if ($st.ExcludeHidden) { '/XA:OSH' } else { '/XA:O' }
+                $xdDirs = New-Object System.Collections.ArrayList
+                if ($st.DriveRoot) { foreach ($nm in @('$RECYCLE.BIN', 'System Volume Information', 'found.000', '$WinREAgent', '$SysReset', 'Recovery')) { [void]$xdDirs.Add((Join-Path $st.Src $nm)) } }
+                if ($st.ExcludeHidden) {
+                    try { foreach ($hd in @(Get-ChildItem -LiteralPath $st.Src -Directory -Force -ErrorAction SilentlyContinue | Where-Object { (($_.Attributes -band [System.IO.FileAttributes]::Hidden) -ne 0) -or (($_.Attributes -band [System.IO.FileAttributes]::System) -ne 0) })) { [void]$xdDirs.Add($hd.FullName) } } catch {}
+                }
+                $xd = if ($xdDirs.Count) { '/XD ' + ((@($xdDirs) | ForEach-Object { '"' + $_.TrimEnd('\') + '"' }) -join ' ') } else { '' }
+                $a = '"{0}" "{1}" {2} /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ {3} /XX {4} {5} /NP /NDL /NJH /BYTES /XF desktop.ini Thumbs.db ~$* *.tmp /UNILOG+:"{6}"' -f $st.Src.TrimEnd('\'), $st.Dst.TrimEnd('\'), $files, $xa, $extra, $xd, $M.Log
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = Join-Path $env:SystemRoot 'System32\robocopy.exe'
                 $psi.Arguments = $a
@@ -7024,9 +7174,13 @@ function Show-DataMigrationForm {
         if (-not $prof) { return }
         $path = $txtPath.Text.Trim()
         if (-not $path) { $script:UiMsg.Show($f, $(if ($rbExport.Checked) { "保存先を選んでください" } else { "移行データのフォルダーを選んでください" }), (BL "データ移行" "데이터 이전")) | Out-Null; return }
-        $sel = @()
-        for ($i = 0; $i -lt $clb.Items.Count; $i++) { if ($clb.GetItemChecked($i)) { $sel += $script:MigShown[$i] } }
-        if (-not $sel.Count) { $script:UiMsg.Show($f, "項目を1つ以上選んでください", (BL "データ移行" "데이터 이전")) | Out-Null; return }
+        $sel = @(); $selExtra = New-Object System.Collections.ArrayList
+        for ($i = 0; $i -lt $clb.Items.Count; $i++) {
+            if (-not $clb.GetItemChecked($i)) { continue }
+            $k = $script:MigShown[$i]
+            if ($k -eq 'extra') { if ($script:MigExtra.ContainsKey($i)) { [void]$selExtra.Add($script:MigExtra[$i]) } } else { $sel += $k }
+        }
+        if (-not $sel.Count -and -not $selExtra.Count) { $script:UiMsg.Show($f, "項目を1つ以上選んでください", (BL "データ移行" "데이터 이전")) | Out-Null; return }
         $folders = Get-MigrationFolders $prof
         $steps = New-Object System.Collections.ArrayList
         $item = { param($k) $script:MigItems | Where-Object { $_.K -eq $k } | Select-Object -First 1 }
@@ -7036,6 +7190,7 @@ function Show-DataMigrationForm {
         if ($rbExport.Checked) {
             if (-not (Test-Path -LiteralPath $path)) { $script:UiMsg.Show($f, "保存先が見つかりません：$path", (BL "データ移行" "데이터 이전")) | Out-Null; return }
             if ($sel -contains 'outlook') { if (-not (& $askClose @('OUTLOOK') 'Outlook')) { return } }
+            if ($sel -contains 'browser') { if (-not (& $askClose @('msedge', 'chrome', 'firefox', 'brave', 'vivaldi') 'ブラウザー（Edge・Chrome・Firefox など）')) { return } }
             $M.Mode = 'export'
             $M.Root = Join-Path $path ("PCInfoTool_移行_{0}_{1}" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmm'))
             try { New-Item -ItemType Directory -Path $M.Root -Force | Out-Null } catch { $script:UiMsg.Show($f, "保存先にフォルダーを作れません：" + $_.Exception.Message, (BL "データ移行" "데이터 이전")) | Out-Null; return }
@@ -7049,7 +7204,7 @@ function Show-DataMigrationForm {
                     if ($sel -contains 'onedrive' -and @($oneDirs | Where-Object { $src.StartsWith($_.FullName, [System.StringComparison]::OrdinalIgnoreCase) }).Count) {
                         & $addLog ("－ {0}：OneDrive の中にあるので、OneDrive といっしょに写します" -f $it.L); continue
                     }
-                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'robo'; Src = $src; Dst = (Join-Path $M.Root $it.Sub) })
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'robo'; Src = $src; Dst = (Join-Path $M.Root $it.Sub); ExcludeHidden = $true })
                 } elseif ($k -eq 'onedrive') {
                     foreach ($od in $oneDirs) { [void]$steps.Add(@{ Key = $k; Label = "OneDrive（$($od.Name)）"; Kind = 'robo'; Src = $od.FullName; Dst = (Join-Path $M.Root ('OneDrive\' + $od.Name)) }) }
                     if (-not $oneDirs.Count) { & $addLog "－ OneDrive：フォルダーがありません" }
@@ -7072,19 +7227,29 @@ function Show-DataMigrationForm {
                 }
             }
             if ($oneDirs.Count -and $sel -notcontains 'onedrive') { & $addLog "※ このユーザーは OneDrive を使っています。中身は新しいPCで同じアカウントにサインインすれば戻ります（確実に残したいときは OneDrive にもチェック）" }
+            # v1.33.1：C 直下・別ドライブの候補（基本データと同じく隠し/システムは対象外。ドライブ全体はシステム領域を外す）
+            foreach ($c in $selExtra) {
+                [void]$steps.Add(@{ Key = 'extra'; Label = $c.Label; Kind = 'robo'; Src = $c.Src; Dst = (Join-Path $M.Root ('その他\' + $c.Sub)); ExcludeHidden = $true; DriveRoot = [bool]$c.IsDrive })
+            }
         } else {
             if (-not (Test-Path -LiteralPath $path)) { $script:UiMsg.Show($f, "移行データのフォルダーが見つかりません：$path", (BL "データ移行" "데이터 이전")) | Out-Null; return }
-            if ($sel -contains 'browser') { if (-not (& $askClose @('msedge', 'chrome') 'Edge / Chrome')) { return } }
+            if ($sel -contains 'browser') { if (-not (& $askClose @('msedge', 'chrome', 'firefox', 'brave', 'vivaldi') 'ブラウザー（Edge・Chrome・Firefox など）')) { return } }
             if ($sel -contains 'outlook') { if (-not (& $askClose @('OUTLOOK') 'Outlook')) { return } }
             $M.Mode = 'import'
             $M.Root = $path
             $M.Log = Join-Path $script:LogDir ("migrate_{0}.log" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
             foreach ($k in $sel) {
+                if ($k -eq 'other') {
+                    foreach ($sub in @(Get-ChildItem -LiteralPath (Join-Path $path 'その他') -Directory -ErrorAction SilentlyContinue)) {
+                        [void]$steps.Add(@{ Key = 'other'; Label = ('その他：' + $sub.Name); Kind = 'robo'; Src = $sub.FullName; Dst = (Join-Path $folders['Desktop'] ('旧PCのその他データ\' + $sub.Name)) })
+                    }
+                    continue
+                }
                 $it = & $item $k
                 $src = Join-Path $path $it.Sub
                 if ($it.Known) {
                     $dst = $folders[$it.Sub]
-                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'robo'; Src = $src; Dst = $dst })
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'robo'; Src = $src; Dst = $dst; ExcludeHidden = $true })
                 } elseif ($k -eq 'onedrive') {
                     [void]$steps.Add(@{ Key = $k; Label = 'OneDrive（移行したOneDrive フォルダーへ）'; Kind = 'robo'; Src = $src; Dst = (Join-Path $prof '移行したOneDrive') })
                 } elseif ($k -eq 'outlook') {
@@ -10575,23 +10740,25 @@ $btnRunNetwork     = New-FlatButton (T "btn_network")   # v1.15.0：ネットワ
 $btnRunBench       = New-FlatButton (T "btn_bench")     # v1.29.0：負荷テスト（ハードウェアの切り分け）
 $btnRunBench.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
 $btnRunNetwork.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
-# v1.33.0：データ移行・作業報告書・デバイス点検を追加。並べきれないので、たまにしか使わないもの（メモリ診断・SMB・Windows Update 確認）は「その他」にまとめた
+# v1.33.0〜：データ移行・作業報告書を追加。v1.33.1：デバイス点検は Go！で毎回行うのでボタンは「その他」へ移した
 $btnRunMigrate     = New-FlatButton (T "btn_migrate")
 $btnRunWorkReport  = New-FlatButton (T "btn_workreport")
 $btnRunDevices     = New-FlatButton (T "btn_devices")
 $btnRunMore        = New-FlatButton (T "btn_more")
-foreach ($b in @($btnRunMigrate, $btnRunWorkReport, $btnRunDevices)) { $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200) }
+foreach ($b in @($btnRunMigrate, $btnRunWorkReport)) { $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200) }
 $moreMenu = New-Object System.Windows.Forms.ContextMenuStrip
 $moreMenu.Font = $fontBase
+$miDevices = $moreMenu.Items.Add((T "btn_devices"))
 $miMemDiag = $moreMenu.Items.Add((T "btn_memdiag"))
 $miSmb     = $moreMenu.Items.Add((T "btn_smb"))
 $miWinUpd  = $moreMenu.Items.Add((T "btn_winupdate"))
 # 画面に置いていないボタンは PerformClick が効かないので、同じ処理を直接呼ぶ
+$miDevices.Add_Click({ Set-ToolbarEnabled $false; try { Show-DeviceCheckForm } catch { Update-Status ("デバイス点検でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true } })
 $miMemDiag.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-MemoryDiagnostic -Status $statusCb } finally { Set-ToolbarEnabled $true } })
 $miSmb.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-EnableSmb -Status $statusCb } finally { Set-ToolbarEnabled $true } })
 $miWinUpd.Add_Click({ Set-ToolbarEnabled $false; try { Get-WindowsUpdateStatus -Status $statusCb | Out-Null } finally { Set-ToolbarEnabled $true } })
 $btnRunMore.Add_Click({ $moreMenu.Show($btnRunMore, (New-Object System.Drawing.Point(0, $btnRunMore.Height))) })
-foreach ($b in @($btnRunNetwork, $btnRunBench, $btnRunWorkReport, $btnRunMigrate, $btnRunDevices, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunMore)) {
+foreach ($b in @($btnRunNetwork, $btnRunBench, $btnRunWorkReport, $btnRunMigrate, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunMore)) {
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
