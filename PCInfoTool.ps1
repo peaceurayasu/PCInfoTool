@@ -247,9 +247,13 @@ param(
 #     （グラフつき・お客様向け）、前回との比較（bench_history.json）、ファンの回転数（LibreHardwareMonitor）。
 #     ボタン整理：作業報告書を削除（Go！での作業前の記録もやめた）、負荷テストは「その他」へ、
 #     手動の Windows Update 確認を削除。
+#   【v1.35.1】高速コピー：「コピーするものはありません」でコピーできないことがあったのを修正（robocopy の
+#     終了コードでも判定し、一覧が読めなくてもコピーを続ける。コピー先に同じ物がそろっているときは「全部上書き
+#     でコピーし直す」を選べる）。見積もりボタンを削除し、コピー元の合計の横に所要時間の目安と終了予定を表示
+#     （実際にコピーした速さを覚えて、次から目安に使う）。ログの読み取りをゆるくし、ログ名を英数字だけにした。
 # =====================================================
 
-$script:AppVersion = "1.35.0"
+$script:AppVersion = "1.35.1"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -6644,7 +6648,7 @@ function Initialize-FastCopyNative {
 $script:FastCopyCfgPath = Join-Path $script:ConfigDir 'fastcopy.json'
 
 # robocopy のログ（/FP /BYTES）の1ファイル分の行：<TAB>種類<TAB>サイズ<TAB>フルパス
-$script:FcLineRx = New-Object System.Text.RegularExpressions.Regex '(?m)^\t([^\t\r\n]*)\t+\s*(\d+)\t([^\r\n]*)'
+$script:FcLineRx = New-Object System.Text.RegularExpressions.Regex '(?m)^\uFEFF?[ \t]*([^\t\r\n]*?)[ ]*\t+[ ]*(\d+)\t([^\t\r\n]+)'
 $script:FcPctRx = New-Object System.Text.RegularExpressions.Regex '(\d{1,3}(?:[.,]\d+)?)%'
 $script:FcErrRx = New-Object System.Text.RegularExpressions.Regex '(?m)^[^\r\n]*\(0x[0-9A-Fa-f]{8}\)[^\r\n]*'
 
@@ -6814,18 +6818,17 @@ function Show-FastCopyForm {
     $addLog = { param($t) $tb.AppendText((UiText ([string]$t)) + "`r`n") }
 
     # ----- ボタン -----
-    $btnEst = New-Object System.Windows.Forms.Button; $btnEst.Location = New-Object System.Drawing.Point(16, 688); $btnEst.Size = New-Object System.Drawing.Size(110, 36); $btnEst.Text = BL "見積もり" "견적"
-    $btnRun = New-Object System.Windows.Forms.Button; $btnRun.Location = New-Object System.Drawing.Point(132, 688); $btnRun.Size = New-Object System.Drawing.Size(150, 36); $btnRun.Text = BL "コピー開始" "복사 시작"
+    $btnRun = New-Object System.Windows.Forms.Button; $btnRun.Location = New-Object System.Drawing.Point(16, 688); $btnRun.Size = New-Object System.Drawing.Size(150, 36); $btnRun.Text = BL "コピー開始" "복사 시작"
     $btnRun.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnRun.ForeColor = [System.Drawing.Color]::White; $btnRun.FlatStyle = 'Flat'
-    $btnPause = New-Object System.Windows.Forms.Button; $btnPause.Location = New-Object System.Drawing.Point(288, 688); $btnPause.Size = New-Object System.Drawing.Size(100, 36); $btnPause.Text = BL "一時停止" "일시정지"; $btnPause.Enabled = $false
-    $btnStop = New-Object System.Windows.Forms.Button; $btnStop.Location = New-Object System.Drawing.Point(394, 688); $btnStop.Size = New-Object System.Drawing.Size(90, 36); $btnStop.Text = BL "中止" "중지"; $btnStop.Enabled = $false
-    $btnLog = New-Object System.Windows.Forms.Button; $btnLog.Location = New-Object System.Drawing.Point(490, 688); $btnLog.Size = New-Object System.Drawing.Size(110, 36); $btnLog.Text = BL "ログを開く" "로그 열기"; $btnLog.Enabled = $false
+    $btnPause = New-Object System.Windows.Forms.Button; $btnPause.Location = New-Object System.Drawing.Point(172, 688); $btnPause.Size = New-Object System.Drawing.Size(100, 36); $btnPause.Text = BL "一時停止" "일시정지"; $btnPause.Enabled = $false
+    $btnStop = New-Object System.Windows.Forms.Button; $btnStop.Location = New-Object System.Drawing.Point(278, 688); $btnStop.Size = New-Object System.Drawing.Size(90, 36); $btnStop.Text = BL "中止" "중지"; $btnStop.Enabled = $false
+    $btnLog = New-Object System.Windows.Forms.Button; $btnLog.Location = New-Object System.Drawing.Point(374, 688); $btnLog.Size = New-Object System.Drawing.Size(110, 36); $btnLog.Text = BL "ログを開く" "로그 열기"; $btnLog.Enabled = $false
     $btnClose = New-Object System.Windows.Forms.Button; $btnClose.Location = New-Object System.Drawing.Point(644, 688); $btnClose.Size = New-Object System.Drawing.Size(100, 36); $btnClose.Text = BL "閉じる" "닫기"
     $btnClose.Add_Click({ $f.Close() })
-    $f.Controls.AddRange(@($btnEst, $btnRun, $btnPause, $btnStop, $btnLog, $btnClose))
+    $f.Controls.AddRange(@($btnRun, $btnPause, $btnStop, $btnLog, $btnClose))
 
     $J = @{
-        Running = $false; Phase = ''; EstimateOnly = $false; ModeKey = ''; Steps = @(); Index = -1; Proc = $null
+        Running = $false; Phase = ''; ScanNeed = $false; Over = $false; ModeKey = ''; Steps = @(); Index = -1; Proc = $null
         Log = ''; ScanLog = ''; CurLog = ''; LastLog = ''; LogPos = 0L; LogRest = ''
         Done = 0L; StepDone = 0L; StepFiles = 0; Files = 0; CurFile = ''; CurSize = 0L; CurPct = 0.0
         Total = 0L; TotalFiles = 0; ScanBytes = 0L; ScanFiles = 0; Extra = 0; ExtraBytes = 0L
@@ -6894,6 +6897,30 @@ function Show-FastCopyForm {
         $g.DrawRectangle($penBorder, 0, 0, $w - 1, $h - 1)
     })
 
+    # ----- 所要時間の目安（実際にコピーした速さを覚えていればそれを使う） -----
+    $Speeds = @{}
+    $speedKey = { param([string]$d)
+        if (-not $d) { return $null }
+        if ($d -match '^(\\\\[^\\]+\\[^\\]+)') { return $Matches[1].ToLower() }
+        if ($d -match '^([A-Za-z]):') { return ($Matches[1].ToUpper() + ':') }
+        return $null
+    }
+    $estimate = { param([int64]$b, [int]$n)
+        $d = $cmbDst.Text.Trim().Trim('"')
+        $k = & $speedKey $d
+        if ($k -and $Speeds.ContainsKey($k) -and [double]$Speeds[$k] -gt 0) { return ($b / [double]$Speeds[$k]) + ($n * 0.001) }
+        $bw = 120MB
+        try {
+            if ($d -match '^\\\\') { $bw = 40MB }
+            else {
+                $dv = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($d))
+                switch ([string]$dv.DriveType) { 'Removable' { $bw = 30MB } 'Network' { $bw = 40MB } default { $bw = 120MB } }
+            }
+        } catch {}
+        $per = if ($chkFast.Checked) { 0.003 } else { 0.015 }
+        return ($b / $bw) + ($n * $per)
+    }
+
     # ----- コピー元・コピー先のサイズ（裏で数える） -----
     $updateTotals = {
         $b = 0L; $n = 0; $pending = 0; $partial = $false
@@ -6902,8 +6929,12 @@ function Show-FastCopyForm {
             if ($r) { $b += [int64]$r[0]; $n += [int]$r[1]; if ($r[2]) { $partial = $true } } else { $pending++ }
         }
         if ($lst.Items.Count -eq 0) { $lblSrcTotal.Text = BL "コピー元はまだありません。［フォルダー追加］か、ドラッグ＆ドロップで追加してください。" "복사 원본이 없습니다. ［폴더 추가］또는 드래그 앤 드롭으로 추가하세요."; return }
-        $t = (BL "コピー元の合計：{0}{1}（{2:N0} ファイル・{3} 項目）" "복사 원본 합계：{0}{1}（{2:N0} 파일・{3} 항목）") -f (& $fmtGB $b), $(if ($partial) { BL " 以上" " 이상" } else { '' }), $n, $lst.Items.Count
+        $t = (BL "コピー元：{0}{1}・{2:N0} ファイル（{3} 項目）" "복사 원본：{0}{1}・{2:N0} 파일（{3} 항목）") -f (& $fmtGB $b), $(if ($partial) { BL " 以上" " 이상" } else { '' }), $n, $lst.Items.Count
         if ($pending) { $t += BL "　…計算中" "　…계산 중" }
+        elseif ($b -gt 0 -and $cmbDst.Text.Trim()) {
+            $sec = & $estimate $b $n
+            $t += (BL "　｜　目安：{0}{1}（{2} ごろ終了）" "　｜　예상：{0}{1}（{2}쯤 완료）") -f (& $fmtEta $sec), $(if ($partial) { BL " 以上" " 이상" } else { '' }), (Get-Date).AddSeconds($sec).ToString('H:mm')
+        }
         $lblSrcTotal.Text = $t
     }
     $updateDestInfo = {
@@ -7013,6 +7044,7 @@ function Show-FastCopyForm {
         if (-not $J.DestDirty -or ((Get-Date) - $J.DestDirty).TotalMilliseconds -lt 600) { return }
         $tmDst.Stop(); $J.DestDirty = $null
         & $updateDestInfo
+        if (-not $J.Running) { & $updateTotals }
         $d = $cmbDst.Text.Trim()
         $exists = $false; try { $exists = [bool]$d -and [System.IO.Directory]::Exists($d) } catch {}
         if ($exists) { & $queueSize ([string]$d) $d }
@@ -7031,6 +7063,7 @@ function Show-FastCopyForm {
                 $v = $cfg.($pair[1]); if ($null -ne $v) { $pair[0].Checked = [bool]$v }
             }
             if ($cfg.Mt) { $numMt.Value = [math]::Max(1, [math]::Min(128, [int]$cfg.Mt)) }
+            if ($cfg.Speeds) { foreach ($pp in $cfg.Speeds.PSObject.Properties) { try { $Speeds[[string]$pp.Name] = [double]$pp.Value } catch {} } }
             if ($null -ne $cfg.Verify -and [int]$cfg.Verify -ge 0 -and [int]$cfg.Verify -lt $cmbVerify.Items.Count) { $cmbVerify.SelectedIndex = [int]$cfg.Verify }
         }
     } catch {}
@@ -7043,7 +7076,7 @@ function Show-FastCopyForm {
             $o = [ordered]@{
                 Mode = $cmbMode.SelectedIndex; DestHistory = @($hist); Exclude = $txtEx.Text
                 Fast = $chkFast.Checked; Big = $chkJ.Checked; Mt = [int]$numMt.Value; Empty = $chkSub.Checked
-                Hidden = $chkHidden.Checked; Acl = $chkAcl.Checked; Low = $chkLow.Checked; Verify = $cmbVerify.SelectedIndex
+                Hidden = $chkHidden.Checked; Acl = $chkAcl.Checked; Low = $chkLow.Checked; Verify = $cmbVerify.SelectedIndex; Speeds = $Speeds
             }
             if (-not (Test-Path -LiteralPath $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
             $o | ConvertTo-Json -Depth 3 | Out-File -FilePath $script:FastCopyCfgPath -Encoding UTF8 -Force
@@ -7053,7 +7086,7 @@ function Show-FastCopyForm {
     }
 
     $setUi = { param([bool]$run)
-        $btnRun.Enabled = -not $run; $btnEst.Enabled = -not $run; $btnStop.Enabled = $run; $btnClose.Enabled = -not $run
+        $btnRun.Enabled = -not $run; $btnStop.Enabled = $run; $btnClose.Enabled = -not $run
         $btnPause.Enabled = ($run -and [bool]$script:FastCopyNativeOk)
         if (-not $run) { $btnPause.Text = BL "一時停止" "일시정지" }
         foreach ($c in @($cmbMode, $lst, $btnAddFolder, $btnAddFile, $btnDelSrc, $cmbDst, $btnDstBrowse, $row1, $row2, $txtEx)) { $c.Enabled = -not $run }
@@ -7100,7 +7133,7 @@ function Show-FastCopyForm {
     }
 
     $updateScan = {
-        $lblPct.Text = BL "見積もり中…" "견적 중…"
+        $lblPct.Text = BL "準備中（コピーが必要な分を数えています）…" "준비 중（복사할 양을 세는 중）…"
         $st = $J.Steps[$J.Index]
         $lblName.Text = (BL "調べています：" "조사 중：") + $st.Name
         $lblRemain.Text = (BL "コピーするもの：{0:N0} ファイル・{1}" "복사할 것：{0:N0} 파일・{1}") -f $J.ScanFiles, (& $fmtGB $J.ScanBytes)
@@ -7167,13 +7200,7 @@ function Show-FastCopyForm {
         $J.Paused = $false; $J.Spd = 0.0
         $el = & $elapsed
         $green = [System.Drawing.Color]::FromArgb(46, 125, 50); $amber = [System.Drawing.Color]::FromArgb(180, 83, 9)
-        if ($how -eq 'estimate') {
-            $lblPct.Text = BL "見積もり完了" "견적 완료"; $lblPct.ForeColor = [System.Drawing.Color]::FromArgb(20, 60, 120)
-            $lblName.Text = ''
-            $lblRemain.Text = (BL "コピーするもの：{0:N0} ファイル・{1}" "복사할 것：{0:N0} 파일・{1}") -f $J.ScanFiles, (& $fmtGB $J.ScanBytes)
-            $lblItems.Text = if ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0) { (BL "同期で削除されるもの：{0:N0} ファイル・{1}" "동기화로 삭제될 것：{0:N0} 파일・{1}") -f $J.Extra, (& $fmtGB $J.ExtraBytes) } else { BL "［ログを開く］で、コピーされるファイルの一覧を見られます" "［로그 열기］로 복사될 파일 목록을 볼 수 있습니다" }
-            Update-Status ("高速コピーの見積もり：{0} ファイル・{1}" -f $J.ScanFiles, (& $fmtGB $J.ScanBytes)) 'Info'
-        } elseif ($how -eq 'nothing') {
+        if ($how -eq 'nothing') {
             $lblPct.Text = BL "コピーするものはありません" "복사할 것이 없습니다"; $lblPct.ForeColor = $green
             $lblName.Text = ''; $lblRemain.Text = BL "コピー先はすでに最新です" "대상은 이미 최신입니다"; $lblItems.Text = ''
             Update-Status "高速コピー：コピーするものはありませんでした（最新）" 'OK'
@@ -7190,6 +7217,16 @@ function Show-FastCopyForm {
             $lblItems.Text = ((BL "平均 {0}/秒" "평균 {0}/초") -f (& $fmtSpd $avg)) + $(if ($J.Errors) { (BL "　｜　エラー {0} 件（ログ参照）" "　｜　오류 {0}건（로그 참조）") -f $J.Errors } else { '' }) + $(if ($J.V) { (BL "　｜　ベリファイ差異 {0} 件" "　｜　베리파이 차이 {0}건") -f $vng } else { '' })
             & $addLog ("=== {0}（{1} 件OK / {2} 件問題あり・{3}・{4} ファイル・{5}） ===" -f $word, $okN, $ngN, (& $fmtGB $J.Done), $J.Files, (& $fmtSpan $el))
             Update-Status ("高速コピー：{0} 件OK / {1} 件問題あり（{2}）" -f $okN, $ngN, (& $fmtGB $J.Done)) $(if ($good) { 'OK' } else { 'Warn' })
+            # 実際の速さを覚えて、次の目安に使う（ある程度の量をコピーしたときだけ）
+            if ($how -eq 'done' -and $J.Done -ge 256MB -and $J.CopyEl -ge 15) {
+                $k = & $speedKey $J.Dest
+                if ($k) {
+                    $rate = $J.Done / $J.CopyEl
+                    if ($Speeds.ContainsKey($k) -and [double]$Speeds[$k] -gt 0) { $rate = ([double]$Speeds[$k] + $rate) / 2 }
+                    $Speeds[$k] = [math]::Round($rate)
+                    & $saveCfg
+                }
+            }
         }
         $pic.Invalidate()
         & $setUi $false
@@ -7215,11 +7252,34 @@ function Show-FastCopyForm {
 
     $afterScan = {
         $J.Total = $J.ScanBytes; $J.TotalFiles = $J.ScanFiles
-        & $addLog ("見積もり：コピーするもの {0:N0} ファイル・{1}" -f $J.ScanFiles, (& $fmtGB $J.ScanBytes))
+        & $addLog ("コピーが必要なもの：{0:N0} ファイル・{1}" -f $J.ScanFiles, (& $fmtGB $J.ScanBytes))
         if ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0) { & $addLog ("　同期でコピー先から削除されるもの：{0:N0} ファイル・{1}" -f $J.Extra, (& $fmtGB $J.ExtraBytes)) }
         $J.LastLog = $J.ScanLog
-        if ($J.EstimateOnly) { & $finish 'estimate'; return }
-        if ($J.ScanFiles -eq 0 -and -not ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0)) { & $addLog "コピーが必要なファイルはありません（コピー先はすでに最新です）"; & $finish 'nothing'; return }
+        $need = ($J.ScanFiles -gt 0 -or $J.ScanNeed)
+        if (-not $need -and -not ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0)) {
+            if (-not $J.Over) {
+                # コピー先に同じ物がそろっている。全部上書きでやり直すか聞く
+                $tm.Stop()
+                $r = $script:UiMsg.Show($f, "コピー先にはすでに同じファイルがそろっているので、コピーが必要なものはありません。`r`n同じファイルも全部上書きして、コピーし直しますか？", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($J.Running -and -not $J.Cancel -and $r -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    $J.Over = $true
+                    foreach ($st in $J.Steps) { $st.ScanArgs = $st.ScanOver; $st.Args = $st.ArgsOver }
+                    $J.ScanBytes = 0L; $J.ScanFiles = 0; $J.Extra = 0; $J.ExtraBytes = 0L; $J.ScanNeed = $false; $J.Index = -1
+                    & $addLog "全部上書きで、もう一度数えます…"
+                    $tm.Start(); return
+                }
+                if (-not $J.Running) { return }
+                $tm.Start()
+            }
+            & $addLog "コピーが必要なファイルはありません（コピー先はすでに最新です）"; & $finish 'nothing'; return
+        }
+        if ($J.ScanFiles -eq 0 -and $J.ScanNeed) {
+            # 一覧は読めなかったが、robocopy はコピーが必要と言っている → コピー元の大きさで進み具合を出す
+            $b = 0L; $n = 0
+            foreach ($st in $J.Steps) { $sr = $SizeMap[([string]$st.Item).ToLower()]; if ($sr) { $b += [int64]$sr[0]; $n += [int]$sr[1] } }
+            $J.Total = $b; $J.TotalFiles = $n
+            & $addLog "　（コピーする一覧を読み取れなかったので、コピー元の大きさで進み具合を出します）"
+        }
         $tm.Stop()
         try {
             if ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0) {
@@ -7309,7 +7369,9 @@ function Show-FastCopyForm {
             $code = $J.Proc.ExitCode; try { $J.Proc.Dispose() } catch {}; $J.Proc = $null
             $st = $J.Steps[$J.Index]
             if ($J.Phase -eq 'scan') {
-                if ($code -ge 8 -and -not $J.Cancel) { & $addLog ("△ {0}：見積もりで読めない所がありました（robocopy コード {1}）" -f $st.Name, $code) }
+                # robocopy /L の終了コード：1 ＝ コピーが必要な物がある。一覧が読めなくてもこれで判断する
+                if (($code -band 1) -or $code -ge 8) { $J.ScanNeed = $true }
+                if ($code -ge 8 -and -not $J.Cancel) { & $addLog ("△ {0}：数えるときに読めない所がありました（robocopy コード {1}）" -f $st.Name, $code) }
             } else {
                 $J.StepDone += $J.CurSize; $J.CurSize = 0L; $J.CurPct = 0.0
                 $J.Done += $J.StepDone; $J.StepDone = 0L
@@ -7324,8 +7386,9 @@ function Show-FastCopyForm {
         if ($J.Paused) { return }
         $J.Index++
         if ($J.Index -ge $J.Steps.Count) {
-            if ($J.Phase -eq 'scan') { & $afterScan }
-            elseif ($J.Verify -ne 'none' -and $J.Copied.Count -gt 0) { & $startVerify }
+            if ($J.Phase -eq 'scan') { & $afterScan; return }
+            $J.CopyEl = & $elapsed
+            if ($J.Verify -ne 'none' -and $J.Copied.Count -gt 0) { & $startVerify }
             else { & $finish 'done' }
             return
         }
@@ -7338,7 +7401,7 @@ function Show-FastCopyForm {
         try { & $tick } catch { & $addLog ("内部エラー：" + $_.Exception.Message) } finally { $J.InTick = $false }
     })
 
-    # ----- 開始（見積もりだけ／コピー） -----
+    # ----- 開始（最初にコピーが必要な分を数えてからコピー） -----
     $startJob = { param([bool]$estimateOnly)
         $sources = @($lst.Items | ForEach-Object { [string]$_.Tag })
         if (-not $sources.Count) { $script:UiMsg.Show($f, "コピー元を追加してください（ドラッグ＆ドロップでも追加できます）", $title) | Out-Null; return }
@@ -7348,7 +7411,7 @@ function Show-FastCopyForm {
         $modeKey = $script:FastCopyModes[$cmbMode.SelectedIndex].K
         if (-not $estimateOnly) {
             if ($modeKey -eq 'sync') {
-                $r = $script:UiMsg.Show($f, "同期モードは、コピー先にしか無いファイル・フォルダーを削除します。よろしいですか？（このあと見積もりで削除される数を確認できます）", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                $r = $script:UiMsg.Show($f, "同期モードは、コピー先にしか無いファイル・フォルダーを削除します。よろしいですか？（このあと削除される数を確認できます）", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
                 if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
             } elseif ($modeKey -eq 'move') {
                 $r = $script:UiMsg.Show($f, "移動モードは、コピーが終わったらコピー元を削除します。よろしいですか？", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
@@ -7378,8 +7441,10 @@ function Show-FastCopyForm {
         if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
         $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
         $J.Log = Join-Path $script:LogDir ("fastcopy_{0}.log" -f $stamp)
-        $J.ScanLog = Join-Path $script:LogDir ("fastcopy_{0}_見積もり.log" -f $stamp)
+        $J.ScanLog = Join-Path $script:LogDir ("fastcopy_{0}_scan.log" -f $stamp)
         $tail = '/FP /NDL /NJH /NJS /BYTES'
+        # 「全部上書きでやり直す」用のモード指定（移動・同期はそのまま、同じ物も対象にする）
+        $ovr = { param([string]$m) if ($modeKey -eq 'sync' -or $modeKey -eq 'move') { ($m + ' /IS /IT').Trim() } else { '/IS /IT' } }
         $roboDst = if ($dest -match '^[A-Za-z]:\\?$') { $dest.Substring(0, 2) + '\.' } else { $dest.TrimEnd('\') }
         $steps = New-Object System.Collections.ArrayList
         foreach ($srcItem in $sources) {
@@ -7389,11 +7454,13 @@ function Show-FastCopyForm {
                 $mf = switch ($modeKey) { 'move' { '/MOV' } 'sync' { '' } default { $modeFlag } }
                 # ルート直下のファイルは親が "H:\" になりクォートが壊れるので "H:\." にする
                 $roboParent = if ($parent -match '^[A-Za-z]:\\?$') { $parent.Substring(0, 2) + '\.' } else { $parent.TrimEnd('\') }
-                $base = '"{0}" "{1}" "{2}" {3} {4}' -f $roboParent, $roboDst, $leaf, $copyFlags, $mf
+                $base = '"{0}" "{1}" "{2}" {3} <<M>>' -f $roboParent, $roboDst, $leaf, $copyFlags
+                $scanT = ('{0} {1} {2} /L /NP {3} /UNILOG+:"{4}"' -f $base, $xfS, $xdS, $tail, $J.ScanLog)
+                $argT = ('{0} {1} {2} {3} {4} {5} /UNILOG+:"{6}"' -f $base, $mt, $jf, $xfS, $xdS, $tail, $J.Log)
                 [void]$steps.Add(@{
-                    Name = $leaf; Dst = $dest; IsFile = $true; Src = $parent; SrcRoot = $parent.TrimEnd('\')
-                    ScanArgs = ('{0} {1} {2} /L /NP {3} /UNILOG+:"{4}"' -f $base, $xfS, $xdS, $tail, $J.ScanLog)
-                    Args = ('{0} {1} {2} {3} {4} {5} /UNILOG+:"{6}"' -f $base, $mt, $jf, $xfS, $xdS, $tail, $J.Log)
+                    Name = $leaf; Dst = $dest; IsFile = $true; Src = $parent; SrcRoot = $parent.TrimEnd('\'); Item = $srcItem
+                    ScanArgs = $scanT.Replace('<<M>>', $mf); Args = $argT.Replace('<<M>>', $mf)
+                    ScanOver = $scanT.Replace('<<M>>', (& $ovr $mf)); ArgsOver = $argT.Replace('<<M>>', (& $ovr $mf))
                 })
             } else {
                 $srcTrim = $srcItem.TrimEnd('\')
@@ -7412,11 +7479,13 @@ function Show-FastCopyForm {
                 }
                 # robocopy は "H:"（\なし）だとドライブのカレント位置を指すので、直下は "H:\." を渡す
                 $roboSrc = if ($isDriveRoot) { $srcTrim + '\.' } else { $srcTrim }
-                $base = '"{0}" "{1}" {2} {3} {4} {5}' -f $roboSrc, $tgt.TrimEnd('\'), $sub, $copyFlags, $modeFlag, $xa
+                $base = '"{0}" "{1}" {2} {3} <<M>> {4}' -f $roboSrc, $tgt.TrimEnd('\'), $sub, $copyFlags, $xa
+                $scanT = ('{0} {1} {2} {3} /L /NP {4} /UNILOG+:"{5}"' -f $base, $xfS, $xdS, $xdRoot, $tail, $J.ScanLog)
+                $argT = ('{0} {1} {2} {3} {4} {5} {6} /UNILOG+:"{7}"' -f $base, $mt, $jf, $xfS, $xdS, $xdRoot, $tail, $J.Log)
                 [void]$steps.Add(@{
-                    Name = $leaf; Dst = $tgt; IsFile = $false; Src = $srcItem; SrcRoot = $srcTrim
-                    ScanArgs = ('{0} {1} {2} {3} /L /NP {4} /UNILOG+:"{5}"' -f $base, $xfS, $xdS, $xdRoot, $tail, $J.ScanLog)
-                    Args = ('{0} {1} {2} {3} {4} {5} {6} /UNILOG+:"{7}"' -f $base, $mt, $jf, $xfS, $xdS, $xdRoot, $tail, $J.Log)
+                    Name = $leaf; Dst = $tgt; IsFile = $false; Src = $srcItem; SrcRoot = $srcTrim; Item = $srcItem
+                    ScanArgs = $scanT.Replace('<<M>>', $modeFlag); Args = $argT.Replace('<<M>>', $modeFlag)
+                    ScanOver = $scanT.Replace('<<M>>', (& $ovr $modeFlag)); ArgsOver = $argT.Replace('<<M>>', (& $ovr $modeFlag))
                 })
             }
         }
@@ -7430,7 +7499,7 @@ function Show-FastCopyForm {
         & $saveCfg
 
         $tb.Clear()
-        $J.Steps = @($steps); $J.Index = -1; $J.Phase = 'scan'; $J.EstimateOnly = $estimateOnly; $J.ModeKey = $modeKey; $J.Dest = $dest
+        $J.Steps = @($steps); $J.Index = -1; $J.Phase = 'scan'; $J.ScanNeed = $false; $J.Over = $false; $J.CopyEl = 0.0; $J.ModeKey = $modeKey; $J.Dest = $dest
         $J.Done = 0L; $J.StepDone = 0L; $J.Files = 0; $J.CurSize = 0L; $J.CurPct = 0.0; $J.CurFile = ''
         $J.ScanBytes = 0L; $J.ScanFiles = 0; $J.Extra = 0; $J.ExtraBytes = 0L; $J.Total = 0L; $J.TotalFiles = 0
         $J.Errors = 0; $J.ErrSeen.Clear(); $J.Cancel = $false; $J.Paused = $false; $J.PausedAt = $null; $J.PausedTotal = 0.0
@@ -7446,8 +7515,8 @@ function Show-FastCopyForm {
         $lblHead.Text = (BL "{0}：{1} → {2}" "{0}：{1} → {2}") -f $(if ($isKo) { $script:FastCopyModes[$cmbMode.SelectedIndex].Ko } else { $script:FastCopyModes[$cmbMode.SelectedIndex].Ja }), $J.SrcText, $dest
         $J.Running = $true; $J.Started = Get-Date
         & $setUi $true
-        & $addLog ("=== {0}{1}：{2} → {3} ===" -f $script:FastCopyModes[$cmbMode.SelectedIndex].Ja, $(if ($estimateOnly) { '（見積もりだけ）' } else { '' }), $J.SrcText, $dest)
-        & $addLog "見積もり中（コピーするファイルの数と量を先に数えています）…"
+        & $addLog ("=== {0}：{1} → {2} ===" -f $script:FastCopyModes[$cmbMode.SelectedIndex].Ja, $J.SrcText, $dest)
+        & $addLog "コピーが必要なファイルの数と量を先に数えています…"
         $pic.Invalidate()
         $tm.Start()
     }
@@ -7460,7 +7529,6 @@ function Show-FastCopyForm {
         }
     }
     $btnRun.Add_Click({ & $runSafe $false })
-    $btnEst.Add_Click({ & $runSafe $true })
     $btnStop.Add_Click({
         $J.Cancel = $true
         if ($J.Proc) { try { if ($J.Paused -and $script:FastCopyNativeOk) { [void](([type]'PCInfoToolNative.ProcCtl')::Resume($J.Proc)) } } catch {}; try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {} }
@@ -7513,8 +7581,13 @@ function Show-FastCopyForm {
         if ($cmbDst.Items.Count -gt 0 -and -not $cmbDst.Text) { $cmbDst.Text = [string]$cmbDst.Items[0] }
         & $updateDestInfo
         $lblPct.Text = BL "準備できました" "준비됨"
-        $lblName.Text = BL "［見積もり］でコピーする量と時間の目安を先に確認できます。［コピー開始］でも最初に自動で見積もります。" "［견적］으로 복사량을 먼저 확인할 수 있습니다. ［복사 시작］도 먼저 자동으로 견적합니다."
+        $lblName.Text = BL "上の「目安」は全部コピーした場合の時間です。差分モードでコピー先に同じ物があれば、もっと早く終わります。" "위의 「예상」은 전부 복사할 때의 시간입니다. 차분 모드에서 대상에 같은 것이 있으면 더 빨리 끝납니다."
     })
+    $chkFast.Add_CheckedChanged({ if (-not $J.Running) { & $updateTotals } })
+    # 終了予定の時刻がずれないよう、待っている間は 30 秒ごとに出し直す
+    $tmIdle = New-Object System.Windows.Forms.Timer; $tmIdle.Interval = 30000
+    $tmIdle.Add_Tick({ if (-not $J.Running) { & $updateTotals } })
+    $tmIdle.Start()
     $f.Add_FormClosing({ param($s, $e)
         if ($J.Running) {
             $r = $script:UiMsg.Show($f, "コピーの途中です。中止して閉じますか？", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
@@ -7523,12 +7596,12 @@ function Show-FastCopyForm {
             if ($J.Proc) { try { if ($J.Paused -and $script:FastCopyNativeOk) { [void](([type]'PCInfoToolNative.ProcCtl')::Resume($J.Proc)) } } catch {}; try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {} }
             if ($J.VPs) { try { $J.V.Cancel = $true; $J.VPs.Stop() } catch {} }
         }
-        $tm.Stop(); $tmSz.Stop(); $tmDst.Stop()
+        $tm.Stop(); $tmSz.Stop(); $tmDst.Stop(); $tmIdle.Stop()
         if ($SZ.PS) { try { $SZ.PS.Stop(); $SZ.PS.Dispose() } catch {}; $SZ.PS = $null }
     })
     Set-UiLangTree $f
     [void]$f.ShowDialog($script:MainForm)
-    $tm.Dispose(); $tmSz.Dispose(); $tmDst.Dispose(); $tip.Dispose()
+    $tm.Dispose(); $tmSz.Dispose(); $tmDst.Dispose(); $tmIdle.Dispose(); $tip.Dispose()
     foreach ($o in @($brDone, $brSpd, $brDoneP, $brSpdP, $penGrid, $penLine, $penBorder, $fntGraph)) { try { $o.Dispose() } catch {} }
     $f.Dispose()
 }
