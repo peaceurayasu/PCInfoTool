@@ -5,13 +5,13 @@ param(
     [switch]$Installed,  # v1.19.0：USB からインストールした直後の起動（「インストールできました」を出す）
     [switch]$UsbOnce,    # v1.20.0：USB のまま使うと選んだあとの、管理者での起動し直し（確認画面を出さない）
     [switch]$UsbInstall, # v1.20.0：管理者でないと入れられなかったときの起動し直し（確認画面なしで入れる）
-    [switch]$Reapply,    # v1.31.0：代替機の設定（OneDrive・Edge・同期対策）のかけ直しだけして終わる（ログオン時のタスクから）
+    [switch]$Reapply,    # v1.36.0：代替機の設定（OneDrive・Edge・同期対策）のかけ直しだけして終わる（ログオン時のタスクから）
     [string]$Lang = ''   # v1.24.0：表示言語（ja / ko）。USB の画面で選んだ言語を、起動し直した側へ引き継ぐ
 )
 
 # =====================================================
 # PC情報取得ツール
-# v1.33.0
+# v1.36.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -193,25 +193,85 @@ param(
 #     （ProgramData\PCInfoTool\recovery_last.txt）を、次の起動で「前回メンテナンス」に付けて PC管理へ送る
 #   【v1.27.0】ディスククリーンアップを既定でオンにした（7日ごと。前の既定のままのPCも一度だけオンにする）。
 #     通常点検の既定は「速く終わるものだけ」：時間のかかる DISM・SFC・デフラグ・Windows Update の確認はオフのまま
-#   【v1.28.0】一時対処に「Microsoft Edge を使えなくする」（IFEO で msedge.exe の起動を止める。WebView2 は動く）と
-#     「クラウド同期・検索履歴を止める（代替機向け）」（検索のクラウド・履歴・Web、アクティビティ履歴、設定の同期、
-#     職場アカウントでの PC 登録、Edge のサインイン・同期をポリシーで止める）を追加。OneDrive の無効化を強くした
-#     （全ログオンユーザーの自動起動・OneDrive のタスク・エクスプローラーの表示も止める）。Go! のたびにかけ直す
-#   【v1.29.0】メイン画面の手動実行に「代替機の同期対策」ボタンを追加。押すと確認のうえ、OneDrive の無効化と
-#     クラウド同期・検索履歴の停止をまとめてオン／オフする（オンのときはボタンに「（オン）」）。職場アカウントが
-#     登録済みなら「職場または学校にアクセス」の画面を開いて切断をうながす
-#   【v1.30.0】「代替機の同期対策」ボタンで Edge の停止もいっしょにオン／オフする（ほかのブラウザーが無ければ確かめ、
-#     「いいえ」なら Edge だけ止めない）
-#   【v1.31.0】代替機の同期対策をオンにすると、ログオンのたびに SYSTEM で動くタスク（PCInfoTool_LoanerReapply、-Reapply）を
-#     登録し、どのユーザーがサインインしても OneDrive・Edge・同期対策をかけ直す（収集・送信はしない）。オフで消す
-#   【v1.32.0】代替機の同期対策をオンにしたとき（とログオン時のかけ直し）に、デスクトップとタスクバーのピン留めから
-#     Edge・OneDrive のショートカットを消す（指す先で見分ける）。Edge の更新でデスクトップに作り直させない。
-#     ボタンで切り替えたあと、再起動するか確かめ、「はい」ならすぐ再起動する
-#   【v1.33.0】ライセンス情報（Windows・Office の製品名・認証の状態・キーの末尾 5 文字・BIOS のキー・紐づいたアカウント）を
-#     調べて PC管理へ送り、レポートにも載せる。PC の中（ProgramData\PCInfoTool\license_info.txt）にも控え、回復 USB が読む
+#   【v1.28.0】ディスククリーンアップが2つ同時に動いて長く待たされることがあったのを直した。
+#     ログオン時の自動実行と手動起動が重なっても cleanmgr は PC 全体で1つだけ（名前付きミューテックス）。
+#     Windows の自動クリーンアップ（SilentCleanup）は止めてから始め、前から動いている cleanmgr は最大3分待つ。
+#     cleanmgr が起動し直した分も含めて待ち、CPU を使わない状態が10分続いたら60分を待たずに打ち切る。
+#   【v1.29.0】ツール全体の二重起動を防ぐ（ログオン時の自動実行と手動起動が重なっても1つだけ）。画面のあるほうが
+#     動いていればそれを前に出し、裏の自動実行なら終わるのを待って開ける。自動実行のほうは、ほかが動いていればやめる。
+#     「負荷テスト」を追加（OCCT のようなハードウェアの切り分け）：CPU の計算の答え合わせ・メモリの書き込み照合・
+#     ディスクの速さと照合。CPU の速さの低下（熱）・温度・WHEA を見て、結果を Logs\bench_日時.log と PC管理へ。
+#     テスト中に PC が落ちたら、次の起動で知らせて PC管理へも送る。
+#   【v1.30.0】速くした：ディスク情報・BitLocker・プリンターの取得を収集の最初にまとめて裏で始め、順番待ちをなくした。
+#     S.M.A.R.T. は全ディスクを1回で読む（前は1台ごとにモジュールを読み直していた）。バッテリーの無い PC では
+#     powercfg のレポートを作らない。CPU 名は基本情報で読んだものを使い回す。ディスククリーンアップの待ちを軽くした。
+#     直した：負荷テストを止めてすぐ始め直すと前のディスクの処理と重なることがあった。テスト用ファイルを作れないだけ
+#     （権限など）のときに「ディスク・ケーブルを疑う」と出ていた。
+#   【v1.31.0】負荷テストに GPU を追加：Edge（WebGL、専用プロファイル）を画面いっぱいに開いて重い描画をくり返し、
+#     決まった絵を描いて照合する。ドライバーのリセット（WebGL の context lost・Display 4101）、描画の違い、応答停止を見る。
+#     NVIDIA は nvidia-smi で温度・クロックも見る。結果はツールの中の 127.0.0.1 だけの受け口で受け取る（外へは送らない）。
+#   【v1.32.0】結果を見やすくした。速さは「◎速い／○普通／△やや遅い／×遅い」、温度は「正常／やや高い／高い」で色つき。
+#     負荷テスト：判定の列、温度と CPU の速さのゲージ、直近2分のグラフ、結果の帯（緑＝問題なし／赤＝気になる点あり）。
+#     ディスクは種類（HDD・SATA SSD・NVMe）ごとの目安と比べる。ネットワーク診断：応答時間・つながりの速さに判定、
+#     回線の速さ（下り・上り。Cloudflare の速度測定）を測って、遅いときの次の手を出す。
+#   【v1.33.0】データ移行の手伝い（古いPCで書き出し → 新しいPCで戻す。ユーザーのフォルダー・お気に入り・Outlook の署名と PST・
+#     付箋・Wi-Fi・アプリとプリンターの一覧）、作業報告書（作業前後の比較。お客様に渡せる HTML）、ドライバーとデバイスの点検
+#     （Go！でも確認してレポート・PC管理に載せる）を追加。問題のない既知のイベントエラー（DCOM 10016 など）は数えないようにした。
+#     ウイルス対策は「守られているか（有効・定義が新しいか）」で判定し、Windows Server でも Defender の状態を読む。
+#     ボタンが増えたので、メモリ診断・SMB有効化・Windows Update 確認は「その他 ▾」にまとめた。
+#   【v1.33.1】データ移行の改良：基本ユーザーデータは隠し・システムファイル／フォルダーを対象外に。
+#     ブラウザーはお気に入りに加えて保存パスワードも写し、Edge・Chrome に加え Brave・Vivaldi・Firefox に対応、
+#     プロファイルの取りこぼし（Chrome の複数プロファイル）を修正（Chromium系のパスワードは別PCでは復号できない旨を明記）。
+#     ユーザーフォルダーは変更後の場所（D ドライブ・OneDrive 等）を優先。C ドライブ直下や別ドライブは
+#     バックアップ候補として確認メッセージで知らせる。デバイス点検は Go！で毎回行うので、ボタンは「その他 ▾」へ移した。
+#   【v1.33.2】データ移行に「パスワード移行の補助」を追加。各ブラウザーのパスワード管理ページを開き、
+#     本人確認とエクスポートは技術者が行い、書き出した CSV（平文）を移行フォルダーにまとめる／新PCで取り込む。
+#     ツールは本人確認（Windows の確認画面）を通さない・回避しない。CSV は取り扱い注意で、削除ボタンも用意。
+#   【v1.33.3】データ移行のコピーを高速化（FastCopy のように）。Windows 標準 robocopy の多重コピー /MT:16 で
+#     ファイルを同時にコピーし、大きいファイル（動画・OneDrive・ドライブ全体・PST）はバッファなし I/O /J を使う。
+#     既定はオン。遅い/不安定な USB で問題が出たときのために、チェックで切れる。
+#   【v1.33.4】単体の「高速コピー」ツールをボタンに追加（FastCopy 風）。動作モード（差分・全上書き・
+#     同期・移動）、複数のコピー元、除外フィルター、予測完了時間・速度（MB/秒）・残り時間の表示、
+#     ベリファイ（件数・容量の照合）、同時数の指定に対応。土台は Windows 標準 robocopy。
+#   【v1.33.5】バグ修正。ドライブ直下（H:\ など）をコピー元・先にするとエラーで始められなかった不具合を
+#     修正（コピー先の名前を安全化、robocopy へ渡すパスの作り方を修正、システム領域を自動除外）。
+#     あわせて高速コピーの実行ボタンを try/catch で包み、こけても分かりやすいメッセージを出すように。
+#   【v1.34.0】高速コピーを作り直し。エクスプローラー風の進み具合（○% 完了・速さのグラフ・名前・残り時間・
+#     残りの項目）、コピー元の一覧にサイズとファイル数・コピー先の空きと中身のサイズ、ドラッグ＆ドロップ
+#     （管理者でも受け取れる方式）、見積もり（/L で実際にコピーする量を先に数える）、一時停止・再開、
+#     終了後の動作（スリープ・シャットダウン）、ベリファイ（簡易／ハッシュで厳密）、エラー一覧、設定と
+#     コピー先の履歴の保存、アクセス権コピー、控えめに動かす。ベリファイのチェックが欠けて見えたのも直した。
+#     負荷テストの温度：ACPI の値（マザーボード付近）を CPU 温度と出していたのを見直し、LibreHardwareMonitor
+#     が動いていれば実際の CPU 温度を読む。取れないときは「PC内部の温度（参考）」と表示。熱による性能の制限も検出。
+#   【v1.35.0】負荷テストに5つ追加：電源チェック（CPU・メモリに途中から GPU を足して CPU の速さの落ち込みを見る・
+#     AC 給電の途切れ／バッテリー減少・電圧）、メモリを広く調べる（空きの約85%・模様7種類）、HTML レポート
+#     （グラフつき・お客様向け）、前回との比較（bench_history.json）、ファンの回転数（LibreHardwareMonitor）。
+#     ボタン整理：作業報告書を削除（Go！での作業前の記録もやめた）、負荷テストは「その他」へ、
+#     手動の Windows Update 確認を削除。
+#   【v1.35.1】高速コピー：「コピーするものはありません」でコピーできないことがあったのを修正（robocopy の
+#     終了コードでも判定し、一覧が読めなくてもコピーを続ける。コピー先に同じ物がそろっているときは「全部上書き
+#     でコピーし直す」を選べる）。見積もりボタンを削除し、コピー元の合計の横に所要時間の目安と終了予定を表示
+#     （実際にコピーした速さを覚えて、次から目安に使う）。ログの読み取りをゆるくし、ログ名を英数字だけにした。
+#   【v1.36.0】別ブランチで作った代替機の同期対策とライセンス情報を取り込んだ（中身は次のとおり）
+#     ・一時対処に「Microsoft Edge を使えなくする」（IFEO で msedge.exe の起動を止める。WebView2 は動く）と
+#       「クラウド同期・検索履歴を止める（代替機向け）」（検索のクラウド・履歴・Web、アクティビティ履歴、設定の同期、
+#       職場アカウントでの PC 登録、Edge のサインイン・同期をポリシーで止める）を追加。OneDrive の無効化を強くした
+#       （全ログオンユーザーの自動起動・OneDrive のタスク・エクスプローラーの表示も止める）。Go! のたびにかけ直す
+#     ・メイン画面の手動実行に「代替機の同期対策」ボタンを追加。押すと確認のうえ、OneDrive の無効化と
+#       クラウド同期・検索履歴の停止をまとめてオン／オフする（オンのときはボタンに「（オン）」）。職場アカウントが
+#       登録済みなら「職場または学校にアクセス」の画面を開いて切断をうながす
+#     ・「代替機の同期対策」ボタンで Edge の停止もいっしょにオン／オフする（ほかのブラウザーが無ければ確かめ、
+#       「いいえ」なら Edge だけ止めない）
+#     ・代替機の同期対策をオンにすると、ログオンのたびに SYSTEM で動くタスク（PCInfoTool_LoanerReapply、-Reapply）を
+#       登録し、どのユーザーがサインインしても OneDrive・Edge・同期対策をかけ直す（収集・送信はしない）。オフで消す
+#     ・代替機の同期対策をオンにしたとき（とログオン時のかけ直し）に、デスクトップとタスクバーのピン留めから
+#       Edge・OneDrive のショートカットを消す（指す先で見分ける）。Edge の更新でデスクトップに作り直させない。
+#       ボタンで切り替えたあと、再起動するか確かめ、「はい」ならすぐ再起動する
+#     ・ライセンス情報（Windows・Office の製品名・認証の状態・キーの末尾 5 文字・BIOS のキー・紐づいたアカウント）を
+#       調べて PC管理へ送り、レポートにも載せる。PC の中（ProgramData\PCInfoTool\license_info.txt）にも控え、回復 USB が読む
 # =====================================================
 
-$script:AppVersion = "1.33.0"
+$script:AppVersion = "1.36.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1302,8 +1362,8 @@ function Get-EngrowConfig {
         NetScanAutoSend = $true         # v1.16.0：機器スキャンが終わったら、結果を PC管理の「ネットワーク機器台帳」へ送る
         NetScanWeekly   = $false        # v1.18.0：バックグラウンド実行のときに、週1回ネットワークをスキャンして台帳へ送る（顧客ごとに1台だけオンにする想定）
         NetScanLastAuto = ""            # v1.18.0：前回の自動スキャンの日時
-        LicenseCheckEnabled = $true     # v1.33.0：Windows・Office のライセンス情報を調べて送る（PC の中にも控えを残す）
-        LicenseSendDetail   = $true     # v1.33.0：メールアドレスと BIOS の完全なキーも送る（オフなら伏せて送る。PC の中の控えは完全なまま）
+        LicenseCheckEnabled = $true     # v1.36.0：Windows・Office のライセンス情報を調べて送る（PC の中にも控えを残す）
+        LicenseSendDetail   = $true     # v1.36.0：メールアドレスと BIOS の完全なキーも送る（オフなら伏せて送る。PC の中の控えは完全なまま）
     }
 
     # v1.8.2：このPCに設定がまだ無いときは、exe と同じフォルダーの config.json（USBで持ち歩く設定の見本）を読む
@@ -1416,6 +1476,12 @@ $script:I18N = @{
         log_loaner_off      = "代替機の同期対策を解除しました"
         log_loaner_fail     = "代替機の同期対策の変更に一部失敗しました（管理者で実行しているか確かめてください）"
         log_loaner_edge_skipped = "ほかのブラウザーが無いので、Edge は止めませんでした（Chrome などを入れてから、設定 →「一時対処」で止められます）"
+        btn_bench           = "負荷テスト"
+        btn_migrate         = "データ移行"
+        btn_workreport      = "作業報告書"
+        btn_devices         = "デバイス点検"
+        btn_fastcopy        = "高速コピー"
+        btn_more            = "その他 ▾"
         confirm_run         = "実行する"
         confirm_skip        = "スキップ"
         copyright           = "作成者：Peaceurayasu"
@@ -1512,6 +1578,12 @@ $script:I18N = @{
         log_cleanup_ok      = "ディスククリーンアップが完了しました"
         log_cleanup_fail    = "ディスククリーンアップの実行に失敗しました"
         log_cleanup_disabled = "ディスククリーンアップは設定で無効になっています"
+        log_cleanup_busy_tool = "別に起動したこのツールがディスククリーンアップを実行中のため、こちらではスキップします"
+        log_cleanup_wait_other = "ほかのディスククリーンアップが動いているため、終わるのを待っています（最大3分）..."
+        log_cleanup_busy_other = "ほかのディスククリーンアップが終わらないため、今回はスキップします（次回あらためて実行します）"
+        log_cleanup_stalled = "ディスククリーンアップが進んでいないため打ち切りました（"
+        log_cleanup_stalled2 = "分間 動きなし）。次回あらためて実行します"
+        log_cleanup_minutes = "分"
         log_memdiag_section = "--- Windows メモリ診断 ---"
         log_memdiag_started = "Windowsメモリ診断を起動しました。画面の案内に従って「今すぐ再起動」または「次回起動時に確認」を選択してください。"
         log_memdiag_fail    = "メモリ診断の起動に失敗しました"
@@ -1687,6 +1759,7 @@ $script:I18N = @{
         rpt_events          = "イベントログ（重大／エラー）"
         rpt_bitlocker       = "BitLocker（暗号化）"
         rpt_av              = "ウイルス対策ソフト"
+        rpt_devices         = "デバイス・ドライバー"
         rpt_wu              = "Windows Update"
         rpt_printer         = "プリンター"
         rpt_ok              = "良好"
@@ -1766,6 +1839,12 @@ $script:I18N = @{
         log_loaner_off      = "대체기 동기화 대책을 해제했습니다"
         log_loaner_fail     = "대체기 동기화 대책 변경에 일부 실패했습니다（관리자로 실행 중인지 확인해 주세요）"
         log_loaner_edge_skipped = "다른 브라우저가 없어서 Edge는 중지하지 않았습니다（Chrome 등을 설치한 후 설정 → 「임시 조치」에서 중지할 수 있습니다）"
+        btn_bench           = "부하 테스트"
+        btn_migrate         = "데이터 이전"
+        btn_workreport      = "작업 보고서"
+        btn_devices         = "장치 점검"
+        btn_fastcopy        = "고속 복사"
+        btn_more            = "기타 ▾"
         confirm_run         = "실행"
         confirm_skip        = "건너뛰기"
         copyright           = "제작자：Peaceurayasu"
@@ -1862,6 +1941,12 @@ $script:I18N = @{
         log_cleanup_ok      = "디스크 정리가 완료되었습니다"
         log_cleanup_fail    = "디스크 정리 실행 실패"
         log_cleanup_disabled = "디스크 정리는 설정에서 비활성화되어 있습니다"
+        log_cleanup_busy_tool = "따로 실행한 이 도구가 디스크 정리를 실행 중이므로 여기서는 건너뜁니다"
+        log_cleanup_wait_other = "다른 디스크 정리가 실행 중이어서 끝나기를 기다리는 중입니다（최대 3분）..."
+        log_cleanup_busy_other = "다른 디스크 정리가 끝나지 않아 이번에는 건너뜁니다（다음에 다시 실행합니다）"
+        log_cleanup_stalled = "디스크 정리가 진행되지 않아 중단했습니다（"
+        log_cleanup_stalled2 = "분간 움직임 없음）. 다음에 다시 실행합니다"
+        log_cleanup_minutes = "분"
         log_memdiag_section = "--- Windows 메모리 진단 ---"
         log_memdiag_started = "Windows 메모리 진단을 시작했습니다. 화면의 안내에 따라 「지금 다시 시작」 또는 「다음 시작 시 확인」을 선택해 주세요."
         log_memdiag_fail    = "메모리 진단 시작 실패"
@@ -2037,6 +2122,7 @@ $script:I18N = @{
         rpt_events          = "이벤트 로그（심각／오류）"
         rpt_bitlocker       = "BitLocker（암호화）"
         rpt_av              = "백신 프로그램"
+        rpt_devices         = "장치・드라이버"
         rpt_wu              = "Windows Update"
         rpt_printer         = "프린터"
         rpt_ok              = "양호"
@@ -2096,7 +2182,7 @@ function T {
 $script:ReportItemKeys = @(
     @('attention', 'rpt_sec_attention'), @('compare', 'rpt_sec_compare'),
     @('disk', 'rpt_disk'), @('diskevents', 'rpt_diskevents'), @('battery', 'rpt_battery'), @('uptime', 'rpt_uptime'),
-    @('crash', 'rpt_crash'), @('events', 'rpt_events'), @('bitlocker', 'rpt_bitlocker'), @('av', 'rpt_av'),
+    @('crash', 'rpt_crash'), @('events', 'rpt_events'), @('bitlocker', 'rpt_bitlocker'), @('av', 'rpt_av'), @('devices', 'rpt_devices'),
     @('wu', 'rpt_wu'), @('printer', 'rpt_printer'), @('startup', 'rpt_startup'), @('license', 'rpt_license'),
     @('maint', 'rpt_sec_maint'), @('basic', 'rpt_sec_basic')
 )
@@ -2289,11 +2375,11 @@ function Set-OneDriveDisabled {
             Stop-Process -Name "OneDrive" -Force -ErrorAction SilentlyContinue
 
             # サインイン時の自動起動を無効化
-            # v1.28.0：前は昇格したユーザー（HKCU）だけだった。いまログオンしている全ユーザーから消す
+            # v1.36.0：前は昇格したユーザー（HKCU）だけだった。いまログオンしている全ユーザーから消す
             foreach ($h in (Get-LoadedUserHives)) {
                 Remove-ItemProperty -Path "$h\Software\Microsoft\Windows\CurrentVersion\Run" -Name "OneDrive" -ErrorAction SilentlyContinue
             }
-            # v1.28.0：OneDrive のタスク（更新・起動）も止める。エクスプローラーの左の「OneDrive」も隠す
+            # v1.36.0：OneDrive のタスク（更新・起動）も止める。エクスプローラーの左の「OneDrive」も隠す
             Set-OneDriveTasksEnabled -Enable $false
             Set-OneDriveNavPane -Show $false
         } else {
@@ -2317,7 +2403,7 @@ function Set-OneDriveDisabled {
     }
 }
 
-# v1.28.0：いまログオンしている全ユーザーのレジストリ（HKCU と HKEY_USERS\S-1-5-21-…）
+# v1.36.0：いまログオンしている全ユーザーのレジストリ（HKCU と HKEY_USERS\S-1-5-21-…）
 #   管理者に昇格したとき別のアカウントになると HKCU はそのアカウントのものなので、HKEY_USERS も見る
 function Get-LoadedUserHives {
     $list = @('HKCU:')
@@ -2329,7 +2415,7 @@ function Get-LoadedUserHives {
     return $list
 }
 
-# v1.28.0：DWORD を書く（キーが無ければ作る）
+# v1.36.0：DWORD を書く（キーが無ければ作る）
 function Set-RegDword([string]$Path, [string]$Name, [int]$Value) {
     if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
     Set-ItemProperty -Path $Path -Name $Name -Value $Value -Type DWord -Force
@@ -2389,7 +2475,7 @@ function Test-OneDriveSignedIn {
 }
 
 # =====================================================
-# Microsoft Edge を使えなくする（v1.28.0）
+# Microsoft Edge を使えなくする（v1.36.0）
 # =====================================================
 # Edge は Windows の部品なので、アンインストールはできない（してもすぐ戻る）。
 # 「Image File Execution Options」で msedge.exe を起動しようとしたら何もしない
@@ -2418,7 +2504,7 @@ function Set-EdgeDisabled {
             Set-ItemProperty -Path $script:EdgeIfeoKeyPath -Name 'Debugger' -Value (Get-EdgeBlockerPath) -Type String -Force
             Set-RegDword $script:EdgePolicyKeyPath 'StartupBoostEnabled' 0
             Set-RegDword $script:EdgePolicyKeyPath 'BackgroundModeEnabled' 0
-            # v1.32.0：Edge の更新でデスクトップのショートカットを作り直させない（Edge Update のポリシー）
+            # v1.36.0：Edge の更新でデスクトップのショートカットを作り直させない（Edge Update のポリシー）
             Set-RegDword $script:EdgeUpdatePolicyKeyPath 'CreateDesktopShortcutDefault' 0
             Set-RegDword $script:EdgeUpdatePolicyKeyPath $script:EdgeStableShortcutName 0
             Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
@@ -2467,7 +2553,7 @@ function Test-OtherBrowserInstalled {
 }
 
 # =====================================================
-# クラウド同期・検索履歴を止める（代替機向け。v1.28.0）
+# クラウド同期・検索履歴を止める（代替機向け。v1.36.0）
 # =====================================================
 # 代替機でお客様が Office（Microsoft 365）にサインインすると、Windows にも職場アカウントが
 # 登録され（「すべてのアプリにサインインしたままにする」→「組織によるデバイスの管理を許可」）、
@@ -2547,7 +2633,7 @@ function Get-WorkAccountJoinState {
 }
 
 # =====================================================
-# ログオンのたびに代替機の設定をかけ直す（v1.31.0）
+# ログオンのたびに代替機の設定をかけ直す（v1.36.0）
 # =====================================================
 # ユーザーごとの設定（検索のクラウド・履歴など）は、そのときログオンしている人にしか書けない。
 # 自動実行（PCInfoTool_Startup）は登録した人のアカウントでしか動かず、PC管理への送信もするので、
@@ -2585,7 +2671,7 @@ function Set-LoanerReapplyTask {
     }
 }
 
-# v1.32.0：デスクトップとタスクバーのピン留めから、Edge・OneDrive のショートカットを消す（全ユーザー）。
+# v1.36.0：デスクトップとタスクバーのピン留めから、Edge・OneDrive のショートカットを消す（全ユーザー）。
 #   名前ではなく、ショートカットの指す先（msedge.exe・OneDrive.exe）で見分ける（Edge の Web アプリ＝msedge_proxy.exe は残す）。
 #   タスクバーのピン留めは、ピン留めの実体（User Pinned\TaskBar の .lnk）を消す。表示はサインインし直す・再起動で消える。
 #   戻り値：消した数
@@ -2650,7 +2736,7 @@ function Invoke-LoanerReapply {
     if (Test-SyncBlockEnabled) {
         if (Set-SyncBlock -Enable $true) { & $Status (T "log_syncblock_reapplied") "Info" }
         else { & $Status (T "log_syncblock_fail") "Error" }
-        # v1.32.0：Edge の更新や新しいユーザーで戻ったショートカットも消す
+        # v1.36.0：Edge の更新や新しいユーザーで戻ったショートカットも消す
         $n = Remove-LoanerShortcuts -Edge (Test-EdgeDisabled) -OneDrive (Test-OneDriveDisabled)
         if ($n -gt 0) { & $Status ((T "log_shortcuts_removed") -f $n) "OK" }
     }
@@ -3333,7 +3419,7 @@ function Show-SettingsForm {
     $chkOneDriveDisable = Add-Check (T "settings_onedrive_disable") (Test-OneDriveDisabled)
     [void](Add-Note ("※ " + (T "settings_onedrive_warn")) 50 20 $clrWarn)
     [void](Add-Note (T "note_onedrive_auto") 34 20)
-    # v1.28.0：Edge を使えなくする／代替機向けにクラウド同期・検索履歴を止める
+    # v1.36.0：Edge を使えなくする／代替機向けにクラウド同期・検索履歴を止める
     Add-Section "Microsoft Edge"
     $edgeNow = Test-EdgeDisabled
     $chkEdgeDisable = Add-Check (T "settings_edge_disable") $edgeNow
@@ -3426,7 +3512,7 @@ function Show-SettingsForm {
         if ($chkStartup.Checked -ne $startupNow) { $startupOk = Set-EngrowStartup -Enable $chkStartup.Checked }
         if ($chkWuDisable.Checked -ne (Test-WindowsUpdateDisabled)) { $wuOk = Set-WindowsUpdateDisabled -Disable $chkWuDisable.Checked }
         if ($chkOneDriveDisable.Checked -ne (Test-OneDriveDisabled)) { $odOk = Set-OneDriveDisabled -Disable $chkOneDriveDisable.Checked }
-        # v1.28.0：Edge を止めるとき、ほかのブラウザーが無ければ確かめる（インターネットが見られなくなるため）
+        # v1.36.0：Edge を止めるとき、ほかのブラウザーが無ければ確かめる（インターネットが見られなくなるため）
         $edgeOk = $true; $syncOk = $true
         if ($chkEdgeDisable.Checked -ne $edgeNow) {
             $goEdge = $true
@@ -3438,7 +3524,7 @@ function Show-SettingsForm {
         }
         if ($chkSyncBlock.Checked -ne $syncNow) {
             $syncOk = Set-SyncBlock -Enable $chkSyncBlock.Checked
-            # v1.31.0：ログオンのたびのかけ直しタスクも合わせる
+            # v1.36.0：ログオンのたびのかけ直しタスクも合わせる
             if (-not (Set-LoanerReapplyTask -Enable $chkSyncBlock.Checked)) { $syncOk = $false }
         }
 
@@ -3486,14 +3572,10 @@ if ($Settings -or $script:OverrideKeyHeld) {
 # 別のスレッド（ランスペース）で動かし、上限を過ぎたら待つのをやめて既定値を返す。
 # 待っている間も画面が固まらないよう DoEvents を回す。
 # 上限を過ぎた処理は裏に置いたまま進む（止められないCOM呼び出しもあるため）。
-function Invoke-WithTimeout {
-    param(
-        [scriptblock]$Script,
-        [int]$Seconds = 60,
-        $Default = $null,
-        [object[]]$Arguments = @(),
-        [string]$Name = ""
-    )
+# v1.30.0：「始める」と「受け取る」に分けた。時間のかかる取得（ディスク・BitLocker・プリンター）を
+#   収集の最初にまとめて裏で始めておき（Start-CollectionPrefetch）、その番が来たら受け取る。前は1つずつ順番に待っていた
+function Start-TimedJob {
+    param([scriptblock]$Script, [object[]]$Arguments = @())
     # 実行ポリシーの影響を受けないランスペースで動かす（モジュールの自動読み込みが止められないように）
     # v1.11.1：CreateDefault2 だとコマンドの自動読み込みに失敗する環境があるため、確実に動く CreateDefault に戻す
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
@@ -3506,14 +3588,18 @@ function Invoke-WithTimeout {
     }
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
-    $handle = $null
+    [void]$ps.AddScript($Script.ToString())
+    foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+    return @{ Ps = $ps; Rs = $rs; Handle = $ps.BeginInvoke(); Started = (Get-Date) }
+}
+
+function Receive-TimedJob {
+    param($Job, [int]$Seconds = 60, $Default = $null, [string]$Name = "")
+    $ps = $Job.Ps; $rs = $Job.Rs; $handle = $Job.Handle
     try {
-        [void]$ps.AddScript($Script.ToString())
-        foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
-        $handle = $ps.BeginInvoke()
-        $end = (Get-Date).AddSeconds($Seconds)
+        $end = $Job.Started.AddSeconds($Seconds)   # 上限は始めたときから数える
         while (-not $handle.IsCompleted -and (Get-Date) -lt $end) {
-            Start-Sleep -Milliseconds 150
+            Start-Sleep -Milliseconds 100
             [System.Windows.Forms.Application]::DoEvents()
         }
         if (-not $handle.IsCompleted) {
@@ -3531,6 +3617,56 @@ function Invoke-WithTimeout {
         # 時間切れのものは裏で動いているので片付けない（待つとここで固まるため）
         if ($handle -and $handle.IsCompleted) { try { $ps.Dispose(); $rs.Dispose() } catch {} }
     }
+}
+
+# 先に始めておいた取得（Key ごとに1つ）。受け取ったら消す
+$script:Prefetch = @{}
+$script:PrefetchScripts = @{
+    physicaldisk = { Get-PhysicalDisk -ErrorAction Stop }
+    bitlocker    = { Get-BitLockerVolume -ErrorAction Stop }
+    printers     = {
+        if (Get-Command Get-Printer -ErrorAction SilentlyContinue) { Get-Printer | Select-Object Name, DriverName, PortName }
+        else { Get-CimInstance Win32_Printer -OperationTimeoutSec 30 | Select-Object Name, DriverName, PortName }
+    }
+    # v1.33.0：ドライバーの一覧（数秒〜十数秒かかる）
+    drivers      = {
+        Get-CimInstance -ClassName Win32_PnPSignedDriver -OperationTimeoutSec 40 -ErrorAction Stop |
+            Where-Object { $_.DeviceClass -in @('DISPLAY', 'NET', 'MEDIA', 'BLUETOOTH') -and $_.DriverDate } |
+            Select-Object DeviceName, DeviceClass, DriverVersion, DriverDate, DriverProviderName
+    }
+}
+function Start-CollectionPrefetch {
+    # 前回受け取られずに残ったものを片付ける（まだ動いているものは裏に置いたまま）
+    foreach ($j in @($script:Prefetch.Values)) { if ($j.Handle.IsCompleted) { try { $j.Ps.Dispose(); $j.Rs.Dispose() } catch {} } }
+    $script:Prefetch = @{}
+    foreach ($k in @('physicaldisk', 'bitlocker', 'printers', 'drivers')) {
+        if ($k -eq 'bitlocker' -and -not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) { continue }
+        try { $script:Prefetch[$k] = Start-TimedJob -Script $script:PrefetchScripts[$k] } catch {}
+    }
+}
+
+# WMI・ストレージ・Windows Update の取得は、環境によって何分も戻らないことがある。
+# 別のスレッド（ランスペース）で動かし、上限を過ぎたら待つのをやめて既定値を返す。
+# 待っている間も画面が固まらないよう DoEvents を回す。上限を過ぎた処理は裏に置いたまま進む（止められないCOM呼び出しもあるため）。
+# -Key を渡すと、先に始めておいたもの（Start-CollectionPrefetch）があればそれを受け取る
+function Invoke-WithTimeout {
+    param(
+        [scriptblock]$Script,
+        [int]$Seconds = 60,
+        $Default = $null,
+        [object[]]$Arguments = @(),
+        [string]$Name = "",
+        [string]$Key = ""
+    )
+    $job = $null
+    if ($Key -and $script:Prefetch.ContainsKey($Key)) {
+        $job = $script:Prefetch[$Key]
+        $script:Prefetch.Remove($Key)
+    }
+    if (-not $job) {
+        try { $job = Start-TimedJob -Script $Script -Arguments $Arguments } catch { return $Default }
+    }
+    return (Receive-TimedJob -Job $job -Seconds $Seconds -Default $Default -Name $Name)
 }
 
 # =====================================================
@@ -3599,10 +3735,7 @@ function Get-IPSafe {
 function Get-PrinterSummary {
     try {
         # 印刷スプーラーが不調だと Get-Printer が戻らないことがあるため上限60秒
-        $printers = Invoke-WithTimeout -Seconds 60 -Name "プリンター情報" -Default $null -Script {
-            if (Get-Command Get-Printer -ErrorAction SilentlyContinue) { Get-Printer | Select-Object Name, DriverName, PortName }
-            else { Get-CimInstance Win32_Printer -OperationTimeoutSec 30 | Select-Object Name, DriverName, PortName }
-        }
+        $printers = Invoke-WithTimeout -Seconds 60 -Name "プリンター情報" -Default $null -Key 'printers' -Script $script:PrefetchScripts['printers']
         if (-not $printers) { return "なし" }
         $lines = @()
         foreach ($p in $printers) {
@@ -3619,7 +3752,7 @@ function Get-PrinterSummary {
 $script:PhysicalDiskCache = $null
 function Get-PhysicalDiskCached {
     if ($null -ne $script:PhysicalDiskCache) { return $script:PhysicalDiskCache }
-    $all = Invoke-WithTimeout -Seconds 60 -Name "ディスク情報" -Default "__timeout__" -Script { Get-PhysicalDisk -ErrorAction Stop }
+    $all = Invoke-WithTimeout -Seconds 60 -Name "ディスク情報" -Default "__timeout__" -Key 'physicaldisk' -Script $script:PrefetchScripts['physicaldisk']
     if ($all -is [string] -and $all -eq "__timeout__") { throw "timeout" }
     $script:PhysicalDiskCache = @(@($all) | Where-Object { $_ })
     return $script:PhysicalDiskCache
@@ -3681,13 +3814,39 @@ function Get-SmartStatus {
             if ($onlySys.Count) { $targets = $onlySys }
         }
 
+        # v1.30.0：S.M.A.R.T. は全部のディスクを1回でまとめて読む（前はディスクごとにランスペースを作り、
+        #   そのたびにストレージのモジュールを読み直していた）。時間切れのときだけ、前と同じく1台ずつ読む
+        $counterMap = $null
+        if ($targets.Count -gt 1) {
+            $batch = Invoke-WithTimeout -Seconds (20 + 10 * $targets.Count) -Name "S.M.A.R.T.情報（まとめて）" -Default "__timeout__" -Arguments @(, @($targets | ForEach-Object { $_.Disk })) -Script {
+                param($ds)
+                $i = 0
+                foreach ($x in $ds) {
+                    $c = $null
+                    try { $c = $x | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } catch {}
+                    [PSCustomObject]@{ Idx = $i; Ok = [bool]$c; Wear = $c.Wear; Temperature = $c.Temperature; ReadErrorsTotal = $c.ReadErrorsTotal }
+                    $i++
+                }
+            }
+            if (-not ($batch -is [string] -and $batch -eq "__timeout__")) {
+                $counterMap = @{}
+                foreach ($b in @($batch)) { if ($b -and $b.Ok) { $counterMap[[int]$b.Idx] = $b } }
+            }
+        }
+
+        $targetIdx = -1
         foreach ($nd in $targets) {
+            $targetIdx++
             $d = $nd.Disk
             $health = $d.HealthStatus
             $wear = $null; $temp = $null; $readErrors = $null
 
             try {
-                $counter = Invoke-WithTimeout -Seconds 30 -Name "S.M.A.R.T.情報" -Arguments @($d) -Script { param($disk) $disk | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue }
+                if ($null -ne $counterMap) {
+                    $counter = $counterMap[$targetIdx]
+                } else {
+                    $counter = Invoke-WithTimeout -Seconds 30 -Name "S.M.A.R.T.情報" -Arguments @($d) -Script { param($disk) $disk | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue }
+                }
                 if ($counter) {
                     $wear = $counter.Wear
                     $temp = $counter.Temperature
@@ -3912,6 +4071,33 @@ function Get-SystemEventsRaw {
     }
 }
 
+# v1.33.0：どのPCでも毎日のように出る「問題のないエラー」（提供元＋ID で見分ける）。件数に数えず、内容にも出さない。
+#   前は設定の除外IDだけで見ていたので、提供元が違う同じ番号まで消したり、DCOM などの大量のエラーで件数がふくらんだりしていた。
+#   故障に結びつくもの（Kernel-Power 41・EventLog 6008・WHEA・ディスク）は入れない
+$script:BenignEventKeys = @{}
+foreach ($pair in @(
+    @('Microsoft-Windows-DistributedCOM', @(10016, 10010, 10005, 10001, 10028)),
+    @('DCOM', @(10016, 10010, 10005, 10001, 10028)),
+    @('Microsoft-Windows-Time-Service', @(129, 134, 36, 47, 50)),
+    @('Microsoft-Windows-TPM-WMI', @(1794, 1796, 1797, 1801, 1802, 1808)),
+    @('Schannel', @(36871, 36874, 36882, 36887, 36888)),
+    @('Microsoft-Windows-Kernel-PnP', @(219)),
+    @('Microsoft-Windows-DNS-Client', @(1014)),
+    @('Microsoft-Windows-Kernel-EventTracing', @(2, 3, 28)),
+    @('LsaSrv', @(40960, 40961)),
+    @('NetBT', @(4311, 4319, 4321)),
+    @('BROWSER', @(8009, 8019, 8020, 8032)),
+    @('Microsoft-Windows-GroupPolicy', @(1129)),
+    @('Microsoft-Windows-DeviceSetupManager', @(131, 200, 202)),
+    @('volmgr', @(46)),
+    @('Microsoft-Windows-WindowsUpdateClient', @(31))
+)) { foreach ($i in $pair[1]) { $script:BenignEventKeys["$($pair[0])|$i"] = $true } }
+
+function Get-EventProviderShort([string]$Name) {
+    if (-not $Name) { return '' }
+    return ($Name -replace '^Microsoft-Windows-', '')
+}
+
 function Get-EventSummary {
     param(
         [int]$Level,
@@ -3919,32 +4105,51 @@ function Get-EventSummary {
         [int[]]$ExcludedIds = @(),
         [int]$TopN = 10
     )
-    if ($null -eq $Events) { return @{ Count = -1; Log = "取得失敗"; RawEvents = @() } }
+    if ($null -eq $Events) { return @{ Count = -1; Log = "取得失敗"; RawEvents = @(); BenignCount = 0; BenignKinds = @() } }
     $events = @($Events | Where-Object { $_.Level -eq $Level } | Select-Object -First 5000)
 
     if ($events -and $ExcludedIds -and $ExcludedIds.Count -gt 0) {
-        $events = $events | Where-Object { $ExcludedIds -notcontains $_.Id }
+        $events = @($events | Where-Object { $ExcludedIds -notcontains $_.Id })
     }
+    # v1.33.0：問題のない既知のエラーを外す（何を外したかは数だけ残す）
+    $kept = New-Object System.Collections.ArrayList
+    $benign = @{}
+    $benignCount = 0
+    foreach ($e in $events) {
+        $k = "$($e.ProviderName)|$($e.Id)"
+        if ($script:BenignEventKeys.ContainsKey($k)) {
+            $benignCount++
+            $label = "$(Get-EventProviderShort $e.ProviderName) $($e.Id)"
+            if ($benign.ContainsKey($label)) { $benign[$label]++ } else { $benign[$label] = 1 }
+        } else { [void]$kept.Add($e) }
+    }
+    $events = @($kept)
+    $benignKinds = @($benign.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { "$($_.Key)（$($_.Value)件）" })
 
-    if (-not $events -or $events.Count -eq 0) { return @{ Count = 0; Log = "なし"; RawEvents = @() } }
+    $benignNote = ''
+    if ($benignCount -gt 0) { $benignNote = "（問題のない既知のエラー {0} 件は省きました：{1}）" -f $benignCount, ((@($benignKinds) | Select-Object -First 3) -join '、') }
+    if (-not $events -or $events.Count -eq 0) { return @{ Count = 0; Log = ("なし" + $benignNote); RawEvents = @(); BenignCount = $benignCount; BenignKinds = $benignKinds } }
 
-    $groups = $events | Group-Object Id | Sort-Object Count -Descending
+    $groups = $events | Group-Object { "$($_.ProviderName)|$($_.Id)" } | Sort-Object Count -Descending
     $topGroups = $groups | Select-Object -First $TopN
-    $omittedGroupCount = $groups.Count - $topGroups.Count
+    $omittedGroupCount = @($groups).Count - @($topGroups).Count
 
     $lines = @()
     foreach ($g in $topGroups) {
         $e = $g.Group | Sort-Object TimeCreated -Descending | Select-Object -First 1
         $msg = $e.Message -replace "`r|`n"," "
-        $lines += "■ EventID $($g.Name)（件数: $($g.Count)）"
+        $prov = Get-EventProviderShort $e.ProviderName
+        $provText = if ($prov) { "$prov・" } else { "" }
+        $lines += "■ EventID $($e.Id)（${provText}件数: $($g.Count)）"
         $lines += "  [$($e.TimeCreated.ToString('yyyy/MM/dd HH:mm'))] $msg"
         $lines += ""
     }
     if ($omittedGroupCount -gt 0) {
         $lines += "…ほか $omittedGroupCount 種類のEvent ID（件数の少ないもの）は省略"
     }
+    if ($benignNote) { $lines += $benignNote }
 
-    return @{ Count = $events.Count; Log = ($lines -join "`n").Trim(); RawEvents = @($events) }
+    return @{ Count = $events.Count; Log = ($lines -join "`n").Trim(); RawEvents = @($events); BenignCount = $benignCount; BenignKinds = $benignKinds }
 }
 
 # ----- BitLocker暗号化状況の取得 -----
@@ -3959,7 +4164,7 @@ function Get-BitLockerStatus {
     }
 
     try {
-        $volumes = Invoke-WithTimeout -Seconds 60 -Name "BitLocker" -Default "__timeout__" -Script { Get-BitLockerVolume -ErrorAction Stop }
+        $volumes = Invoke-WithTimeout -Seconds 60 -Name "BitLocker" -Default "__timeout__" -Key 'bitlocker' -Script $script:PrefetchScripts['bitlocker']
         if ($volumes -is [string] -and $volumes -eq "__timeout__") { throw "timeout" }
     } catch {
         & $Status (T "log_bitlocker_fail") "Warn"
@@ -3992,25 +4197,197 @@ function Get-BitLockerStatus {
 }
 
 # ----- ウイルス対策ソフトの状態 -----
-# productStateのビットは非公式な解釈のため、「の可能性」という表現にとどめる。
+# v1.33.0：「入っているか」「保護が効いているか」「定義ファイルが新しいか」で、ひとことの判定を出すようにした。
+#   前は見つかった製品を並べるだけで、期限切れの体験版と Defender が並ぶと、守られているのか分からなかった。
+#   ・Windows のセキュリティセンター（root\SecurityCenter2）の productState を読む（2バイト目＝保護のオン/オフ、3バイト目＝定義の新旧）
+#   ・Defender は専用の情報（MSFT_MpComputerStatus）でリアルタイム保護・定義の日数・パッシブモードまで確かめる
+#   ・Windows Server などセキュリティセンターが無い環境でも、Defender の情報で判定する
+# 戻り値：@{ Text = 送る文; Level = OK/Warn/Error/Info; Protected = $true/$false/$null }
 function Get-AntivirusStatus {
+    $items = New-Object System.Collections.ArrayList
+    $scOk = $false
     try {
-        $products = Get-CimInstance -Namespace "root\SecurityCenter2" -ClassName AntiVirusProduct -OperationTimeoutSec 20 -ErrorAction Stop
-        if (-not $products) { return "検出されませんでした" }
-
-        $lines = foreach ($p in $products) {
-            $hex = "{0:x6}" -f [int]$p.productState
-            $statusByte = $hex.Substring(2, 2)
-            $enabledText = switch ($statusByte) {
-                { $_ -in @("10","11") } { "有効の可能性"; break }
-                { $_ -in @("00","01") } { "無効の可能性"; break }
-                default { "状態不明" }
+        $products = @(Get-CimInstance -Namespace "root\SecurityCenter2" -ClassName AntiVirusProduct -OperationTimeoutSec 20 -ErrorAction Stop)
+        $scOk = $true
+        foreach ($p in $products) {
+            $name = ([string]$p.displayName).Trim()
+            if (-not $name) { continue }
+            $on = $null; $fresh = $null
+            try {
+                $hex = "{0:x6}" -f [int64]$p.productState
+                $scan = $hex.Substring($hex.Length - 4, 2)
+                $def = $hex.Substring($hex.Length - 2, 2)
+                if ($scan -eq '10' -or $scan -eq '11') { $on = $true } elseif ($scan -eq '00' -or $scan -eq '01') { $on = $false }
+                if ($def -eq '00') { $fresh = $true } elseif ($def -eq '10') { $fresh = $false }
+            } catch {}
+            # 同じ名前が2つ登録されていることがある（入れ直したあとなど）。有効なほうを残す
+            $same = @($items | Where-Object { $_.Name -eq $name }) | Select-Object -First 1
+            if ($same) {
+                if ($on -eq $true -and $same.On -ne $true) { $same.On = $on; $same.Fresh = $fresh }
+                continue
             }
-            "$($p.displayName)（$enabledText）"
+            [void]$items.Add([pscustomobject]@{ Name = $name; On = $on; Fresh = $fresh; Age = $null; IsDefender = ($name -match 'Defender'); Note = '' })
         }
-        return ($lines -join " / ")
+    } catch {}
+
+    # Defender の詳しい状態（Windows 10/11・Server 2016 以降）
+    $mp = $null
+    try { $mp = Get-CimInstance -Namespace "root\Microsoft\Windows\Defender" -ClassName MSFT_MpComputerStatus -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1 } catch {}
+    if ($mp) {
+        $mode = [string]$mp.AMRunningMode
+        $passive = $mode -match 'Passive|EDR'
+        $mpOn = ([bool]$mp.AntivirusEnabled) -and ([bool]$mp.RealTimeProtectionEnabled) -and -not $passive
+        $age = $null
+        try { $a = [int64]$mp.AntivirusSignatureAge; if ($a -ge 0 -and $a -lt 3650) { $age = [int]$a } else { $age = 9999 } } catch {}
+        $def = @($items | Where-Object { $_.IsDefender }) | Select-Object -First 1
+        if (-not $def -and (-not $scOk -or $items.Count -eq 0)) {
+            # セキュリティセンターが無い（Server）か、何も登録されていないとき
+            $def = [pscustomobject]@{ Name = 'Microsoft Defender'; On = $null; Fresh = $null; Age = $null; IsDefender = $true; Note = '' }
+            [void]$items.Add($def)
+        }
+        if ($def) {
+            $def.On = $mpOn
+            $def.Age = $age
+            if ($null -ne $age) { $def.Fresh = ($age -le 7) }
+            if ($passive) { $def.Note = 'パッシブモード' }
+            elseif ([bool]$mp.AntivirusEnabled -and -not [bool]$mp.RealTimeProtectionEnabled) { $def.Note = 'リアルタイム保護がオフ' }
+        }
+    }
+
+    if (-not $scOk -and -not $mp) {
+        return @{ Text = "取得失敗（このWindowsでは状態を読めませんでした）"; Level = "Info"; Protected = $null }
+    }
+    if ($items.Count -eq 0) {
+        return @{ Text = "なし：ウイルス対策ソフトが見つかりません（Defender も止まっています）"; Level = "Error"; Protected = $false }
+    }
+
+    $desc = {
+        param($it)
+        $s = if ($it.On -eq $true) { '有効' } elseif ($it.On -eq $false) { '無効' } else { '状態不明' }
+        if ($it.Note) { $s += '・' + $it.Note }
+        if ($it.On -eq $true) {
+            if ($null -ne $it.Age -and $it.Age -lt 9999) { $s += "・定義 {0}日前" -f $it.Age }
+            elseif ($it.Fresh -eq $true) { $s += '・定義 最新' }
+            elseif ($it.Fresh -eq $false) { $s += '・定義が古い' }
+        }
+        return "$($it.Name)（$s）"
+    }
+    $active = @($items | Where-Object { $_.On -eq $true })
+    $others = @($items | Where-Object { $_.On -ne $true })
+    # 守っている製品は、Defender 以外（別に入れた製品）を先に書く
+    $active = @($active | Sort-Object @{ Expression = { [int]$_.IsDefender } }, Name)
+
+    if ($active.Count -gt 0) {
+        $stale = @($active | Where-Object { $_.Fresh -eq $false })
+        $text = if ($stale.Count) { "あり（定義ファイルが古い）：" } else { "あり（保護されています）：" }
+        $text += ((@($active) | ForEach-Object { & $desc $_ }) -join ' / ')
+        if ($others.Count) { $text += ' ｜ ほかに登録：' + ((@($others) | ForEach-Object { & $desc $_ }) -join ' / ') }
+        $lvl = if ($stale.Count) { 'Warn' } else { 'OK' }
+        return @{ Text = $text; Level = $lvl; Protected = $true }
+    }
+    $unknown = @($items | Where-Object { $null -eq $_.On })
+    if ($unknown.Count -eq $items.Count) {
+        return @{ Text = "状態不明：" + ((@($items) | ForEach-Object { & $desc $_ }) -join ' / '); Level = "Info"; Protected = $null }
+    }
+    return @{ Text = "無効（入っていますが保護が働いていません。期限切れ・停止の可能性）：" + ((@($items) | ForEach-Object { & $desc $_ }) -join ' / '); Level = "Error"; Protected = $false }
+}
+
+# =====================================================
+# ドライバーとデバイスの点検（v1.33.0）
+# =====================================================
+# デバイス マネージャーで「！」や「？」が付くもの（ConfigManagerErrorCode が 0 以外）と、
+# 画面のドライバーが入っていない（標準の「Microsoft 基本ディスプレイ アダプター」で動いている）ものを拾う。
+# 古いドライバー（画面・ネットワーク・音・Bluetooth で、Microsoft 以外の5年以上前のもの）は参考として出す（判定には入れない）。
+$script:DeviceErrorText = @{
+    1 = '構成が正しくない'; 3 = 'ドライバーが壊れているかメモリ不足'; 10 = '開始できない'; 12 = '使えるリソースが足りない'
+    14 = '再起動が必要'; 16 = 'リソースを特定できない'; 18 = 'ドライバーの入れ直しが必要'; 19 = '設定（レジストリ）が壊れている'
+    21 = '削除の途中'; 22 = '無効にされている'; 28 = 'ドライバーが入っていない'; 29 = 'BIOS/UEFI で無効'; 31 = '正しく動いていない'
+    32 = '開始が無効になっている'; 33 = '必要なリソースを決められない'; 34 = '手動での設定が必要'; 35 = 'BIOS の情報が足りない'
+    36 = '割り込みの設定が合わない'; 37 = 'ドライバーの初期化に失敗'; 38 = '前のドライバーが残っていて読み込めない'
+    39 = 'ドライバーが壊れているか見つからない'; 40 = '設定（レジストリ）の情報がおかしい'; 41 = 'ハードウェアが見つからない'
+    42 = '同じデバイスが重複している'; 43 = '問題を報告して止まった'; 44 = 'アプリ/サービスが止めた'; 46 = 'シャットダウン中で使えない'
+    47 = '安全な取り外しの準備ができている'; 48 = '互換性の問題で止められた'; 49 = 'レジストリの容量が上限'; 50 = 'プロパティを設定できない'
+    51 = 'ほかのデバイスの起動待ち'; 52 = 'ドライバーの署名を確認できない'
+}
+function Get-DeviceDriverCheck {
+    param([int]$OldDriverYears = 5, [switch]$SkipOldDrivers)
+    $problems = New-Object System.Collections.ArrayList
+    $disabled = New-Object System.Collections.ArrayList
+    try {
+        $devs = @(Get-CimInstance -ClassName Win32_PnPEntity -OperationTimeoutSec 30 -ErrorAction Stop)
     } catch {
-        return "取得失敗（このWindowsバージョンでは非対応の可能性があります）"
+        return @{ Text = "取得失敗"; Level = "Info"; Count = -1; Lines = @("デバイスの一覧を読めませんでした") }
+    }
+    foreach ($d in $devs) {
+        $code = 0
+        try { $code = [int]$d.ConfigManagerErrorCode } catch {}
+        # 0＝正常、45＝いまはつながっていない、24＝存在しない（どちらも故障ではない）
+        if ($code -eq 0 -or $code -eq 45 -or $code -eq 24) { continue }
+        $name = [string]$d.Name
+        if (-not $name) { $name = [string]$d.Description }
+        if (-not $name) { $name = '（名前のないデバイス）' }
+        $why = if ($script:DeviceErrorText.ContainsKey($code)) { $script:DeviceErrorText[$code] } else { '問題あり' }
+        $o = [pscustomobject]@{ Name = $name; Code = $code; Why = $why; Class = [string]$d.PNPClass; Id = [string]$d.PNPDeviceID }
+        if ($code -eq 22) { [void]$disabled.Add($o) } else { [void]$problems.Add($o) }
+    }
+
+    # 画面のドライバー（標準のドライバーで動いていると、解像度・明るさ・動画支援が正しく働かない）
+    $basicDisplay = @()
+    try {
+        $vcs = @(Get-CimCached Win32_VideoController)
+        $basicDisplay = @($vcs | Where-Object { ([string]$_.Name) -match 'Basic Display|基本ディスプレイ' } | ForEach-Object { [string]$_.Name })
+    } catch {}
+
+    # 古いドライバー（参考）
+    $old = @()
+    if (-not $SkipOldDrivers) {
+        $drv = Invoke-WithTimeout -Seconds 45 -Name "ドライバー一覧" -Default $null -Key 'drivers' -Script $script:PrefetchScripts['drivers']
+        $limit = (Get-Date).AddYears(-$OldDriverYears)
+        foreach ($x in @($drv)) {
+            if (-not $x) { continue }
+            $prov = [string]$x.DriverProviderName
+            if ($prov -match '^Microsoft') { continue }
+            $dt = $null
+            try { $dt = [datetime]$x.DriverDate } catch {}
+            if ($dt -and $dt -lt $limit -and $dt.Year -gt 2000) {
+                $old += [pscustomobject]@{ Name = [string]$x.DeviceName; Date = $dt; Ver = [string]$x.DriverVersion; Prov = $prov }
+            }
+        }
+        $old = @($old | Sort-Object Name -Unique | Sort-Object Date)
+    }
+
+    $lines = New-Object System.Collections.ArrayList
+    $count = $problems.Count + $basicDisplay.Count
+    if ($count -gt 0) {
+        [void]$lines.Add("問題のあるデバイス：$count 件")
+        foreach ($b in $basicDisplay) { [void]$lines.Add("■ $b（画面のドライバーが入っていない。メーカーのドライバーを入れてください）") }
+        foreach ($p in ($problems | Sort-Object Class, Name)) {
+            $cls = if ($p.Class) { "・$($p.Class)" } else { '' }
+            [void]$lines.Add("■ $($p.Name)（コード $($p.Code)：$($p.Why)$cls）")
+        }
+    }
+    if ($disabled.Count) {
+        [void]$lines.Add("無効にされているデバイス：$($disabled.Count) 件（意図して止めたものなら問題なし）")
+        foreach ($p in ($disabled | Sort-Object Name | Select-Object -First 10)) { [void]$lines.Add("  ・$($p.Name)") }
+    }
+    if ($old.Count) {
+        [void]$lines.Add("古いドライバー（$OldDriverYears 年以上前・参考）：$($old.Count) 件")
+        foreach ($o in ($old | Select-Object -First 10)) { [void]$lines.Add("  ・$($o.Name)（$($o.Date.ToString('yyyy/MM/dd'))・$($o.Prov)・$($o.Ver)）") }
+    }
+
+    $noDriver = @($problems | Where-Object { $_.Code -eq 28 }).Count
+    $summary = if ($count -eq 0) { "問題なし" } else {
+        $s = "問題あり $count 件"
+        if ($noDriver) { $s += "（ドライバーなし $noDriver 件）" }
+        $s
+    }
+    if ($disabled.Count) { $summary += " / 無効 $($disabled.Count) 件" }
+    if ($old.Count) { $summary += " / 古いドライバー $($old.Count) 件" }
+    $level = if ($count -gt 0) { 'Warn' } else { 'OK' }
+    return @{
+        Text = $(if ($lines.Count) { $summary + "`n" + ($lines -join "`n") } else { $summary })
+        Summary = $summary; Level = $level; Count = $count; Lines = @($lines)
+        Problems = @($problems); BasicDisplay = $basicDisplay; Old = $old; Disabled = @($disabled)
     }
 }
 
@@ -4027,6 +4404,13 @@ function Get-BatteryHealth {
             return @{ Text = $text; Level = $level; HasBattery = $true; Percent = $healthPct }
         }
     } catch {}
+
+    # v1.30.0：バッテリーが無い PC（デスクトップ）では、時間のかかる powercfg のレポートを作らない
+    $hasBattery = $null
+    try { $hasBattery = [bool](Get-CimInstance -ClassName Win32_Battery -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1) } catch {}
+    if ($hasBattery -eq $false) {
+        return @{ Text = "バッテリーなし（デスクトップの可能性）"; Level = "Info"; HasBattery = $false }
+    }
 
     # ----- 方式②：powercfg /batteryreport（XML出力を正規表現でパース） -----
     try {
@@ -4053,13 +4437,10 @@ function Get-BatteryHealth {
         }
     } catch {}
 
-    # ----- 方式③：Win32_Batteryで存在確認のみ -----
-    try {
-        $hasBattery = [bool](Get-CimInstance -ClassName Win32_Battery -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1)
-        if ($hasBattery) {
-            return @{ Text = "バッテリーは検出されましたが、劣化状況の詳細（設計容量・満充電容量）は取得できませんでした"; Level = "Info"; HasBattery = $true }
-        }
-    } catch {}
+    # ----- 方式③：Win32_Batteryで存在確認のみ（上で確かめた結果を使う） -----
+    if ($hasBattery) {
+        return @{ Text = "バッテリーは検出されましたが、劣化状況の詳細（設計容量・満充電容量）は取得できませんでした"; Level = "Info"; HasBattery = $true }
+    }
 
     return @{ Text = "バッテリーなし（デスクトップの可能性）"; Level = "Info"; HasBattery = $false }
 }
@@ -4136,6 +4517,17 @@ function Get-RecoveryUsbResult {
     try {
         $t = ([System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)).Trim()
         if ($t.Length -gt 300) { $t = $t.Substring(0, 300) + '…' }
+        return $t
+    } catch { return "" }
+}
+
+# v1.29.0：負荷テストの結果の1行（bench_last.txt）。無ければ空
+function Get-BenchResult {
+    $p = Join-Path $script:ConfigDir 'bench_last.txt'
+    if (-not (Test-Path -LiteralPath $p)) { return "" }
+    try {
+        $t = ([System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)).Trim()
+        if ($t.Length -gt 400) { $t = $t.Substring(0, 400) + '…' }
         return $t
     } catch { return "" }
 }
@@ -4523,32 +4915,114 @@ function Invoke-DiskCleanup {
         return
     }
 
-    & $Status (T "log_cleanup_running") "Info"
+    # v1.28.0：ディスククリーンアップが2つ同時に動いて長く待たされることがあった。
+    #   ・ログオン時の自動実行と手動起動が重なると、両方が cleanmgr を起動していた
+    #     → PC全体で1つだけ動くよう名前付きミューテックスで守る
+    #   ・Windows の自動クリーンアップ（SilentCleanup タスク）や前回の残りの cleanmgr と重なると、
+    #     お互いを待って進まない → すでに cleanmgr が動いていたら終わるまで少し待ち、終わらなければスキップ
+    #   ・cleanmgr は自分をもう一度起動し直すことがあるので、最初の1つでなく、起動後に増えた cleanmgr 全部を待つ
+    #   ・止まったまま（CPU を使わない）が続いたら60分を待たずに打ち切る
+    $mutex = $null
+    $hasMutex = $false
+    try {
+        $mutex = New-Object System.Threading.Mutex($false, 'Global\PCInfoTool_DiskCleanup')
+        try { $hasMutex = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $hasMutex = $true }
+    } catch { $hasMutex = $true }   # ミューテックスが作れない環境では今までどおり進める
+    if (-not $hasMutex) {
+        & $Status (T "log_cleanup_busy_tool") "Warn"
+        if ($mutex) { $mutex.Dispose() }
+        return
+    }
 
     try {
+        # Windows の自動クリーンアップと重ならないよう、動いていれば止める（次回の予定は残る）
+        try { Stop-ScheduledTask -TaskPath '\Microsoft\Windows\DiskCleanup\' -TaskName 'SilentCleanup' -ErrorAction SilentlyContinue } catch {}
+
+        # すでに動いている cleanmgr（前回の残り・手で開いたもの）があれば最大3分待つ
+        $existing = @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue)
+        if ($existing.Count -gt 0) {
+            & $Status (T "log_cleanup_wait_other") "Info"
+            $waitUntil = (Get-Date).AddMinutes(3)
+            while ((Get-Date) -lt $waitUntil -and @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue).Count -gt 0) {
+                Start-Sleep -Milliseconds 500
+                [System.Windows.Forms.Application]::DoEvents()
+            }
+            if (@(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue).Count -gt 0) {
+                & $Status (T "log_cleanup_busy_other") "Warn"
+                return
+            }
+        }
+
+        & $Status (T "log_cleanup_running") "Info"
+
         # 表示モードでは cleanmgr 自身の進捗ダイアログを見せる（v1.3.0）
         $cleanStyle = if ($script:ShowConsoleWindow) { "Normal" } else { "Hidden" }
+        $startTime = Get-Date
         $process = Start-Process -FilePath "cleanmgr.exe" -ArgumentList "/sagerun:$sageNumber" -PassThru -WindowStyle $cleanStyle
-        # cleanmgr は、隠れた画面を出したまま止まることがあるため上限60分
-        $deadline = (Get-Date).AddMinutes(60)
-        $timedOut = $false
-        while (-not $process.HasExited) {
-            if ((Get-Date) -gt $deadline) {
-                try { $process.Kill() } catch {}
-                $timedOut = $true
-                break
+        $ourPids = @{ $process.Id = $true }
+
+        # 起動後に増えた cleanmgr（自分で起動し直した分）も自分のものとして待つ
+        $getOurs = {
+            $mine = New-Object System.Collections.ArrayList
+            foreach ($p in @(Get-Process -Name 'cleanmgr' -ErrorAction SilentlyContinue)) {
+                if (-not $ourPids.ContainsKey($p.Id)) {
+                    $st = $null
+                    try { $st = $p.StartTime } catch {}
+                    if ($st -and $st -ge $startTime.AddSeconds(-2)) { $ourPids[$p.Id] = $true }
+                }
+                if ($ourPids.ContainsKey($p.Id)) { [void]$mine.Add($p) }
             }
-            Start-Sleep -Milliseconds 500
-            [System.Windows.Forms.Application]::DoEvents()
+            , $mine.ToArray()
         }
+        # 動いているかの目安：cleanmgr と、Windows Update の残骸を消すときに働く TiWorker・DismHost の CPU 時間の合計
+        $getCpu = {
+            $sum = 0.0
+            foreach ($p in @(Get-Process -Name 'cleanmgr', 'TiWorker', 'DismHost' -ErrorAction SilentlyContinue)) {
+                try { $sum += $p.TotalProcessorTime.TotalSeconds } catch {}
+            }
+            $sum
+        }
+
+        # 上限60分。CPU がほとんど増えないまま10分続いたら、隠れた画面で止まっているとみなす
+        $deadline = (Get-Date).AddMinutes(60)
+        $stallMinutes = 10
+        $lastCpu = & $getCpu
+        $lastActive = Get-Date
+        $lastCheck = Get-Date
+        $timedOut = $false
+        $stalled = $false
+        Start-Sleep -Milliseconds 1500   # 起動し直しの分が出てくるのを少し待つ
+        while ((& $getOurs).Count -gt 0) {
+            $now = Get-Date
+            if ($now -gt $deadline) { $timedOut = $true; break }
+            if (($now - $lastCheck).TotalSeconds -ge 15) {
+                $lastCheck = $now
+                $cpu = & $getCpu
+                if (($cpu - $lastCpu) -gt 0.5) { $lastActive = $now }
+                $lastCpu = $cpu
+                if (($now - $lastActive).TotalMinutes -ge $stallMinutes) { $stalled = $true; break }
+            }
+            for ($w = 0; $w -lt 4; $w++) { Start-Sleep -Milliseconds 250; [System.Windows.Forms.Application]::DoEvents() }
+        }
+        if ($timedOut -or $stalled) {
+            foreach ($p in @(& $getOurs)) { try { $p.Kill() } catch {} }
+        }
+        $elapsedMin = [math]::Round(((Get-Date) - $startTime).TotalMinutes, 1)
         if ($timedOut) {
             & $Status ((T "log_timeout") + " cleanmgr（60分）") "Warn"
+        } elseif ($stalled) {
+            & $Status ((T "log_cleanup_stalled") + " ${stallMinutes}" + (T "log_cleanup_stalled2")) "Warn"
         } else {
             Save-RunTimestamp -Key "diskcleanup"
-            & $Status (T "log_cleanup_ok") "OK"
+            & $Status ((T "log_cleanup_ok") + "（${elapsedMin}" + (T "log_cleanup_minutes") + "）") "OK"
         }
     } catch {
         & $Status ((T "log_cleanup_fail") + ": $($_.Exception.Message)") "Error"
+    } finally {
+        if ($mutex) {
+            try { $mutex.ReleaseMutex() } catch {}
+            $mutex.Dispose()
+        }
     }
 }
 
@@ -4656,7 +5130,7 @@ function Invoke-OneDriveCheck {
     & $Status (T "log_onedrive_section") "Info"
 
     if (Test-OneDriveDisabled) {
-        # v1.28.0：無効でも、かけ直す（あとからサインインしたユーザーの自動起動・止まっていたタスクも止める）
+        # v1.36.0：無効でも、かけ直す（あとからサインインしたユーザーの自動起動・止まっていたタスクも止める）
         [void](Set-OneDriveDisabled -Disable $true)
         & $Status (T "log_onedrive_already_disabled") "Info"
     } elseif (Test-OneDriveSignedIn) {
@@ -4668,7 +5142,7 @@ function Invoke-OneDriveCheck {
         & $Status (T "log_onedrive_disable_fail") "Error"
     }
 
-    # v1.28.0：設定の「一時対処」でオンにした Edge の停止・クラウド同期の停止を、Go! のたびにかけ直す
+    # v1.36.0：設定の「一時対処」でオンにした Edge の停止・クラウド同期の停止を、Go! のたびにかけ直す
     #   （ユーザーごとの設定は、そのときログオンしている人にしか書けないため。Office の更新などで戻ることもある）
     if (Test-EdgeDisabled) {
         if (Set-EdgeDisabled -Disable $true) { & $Status (T "log_edge_reapplied") "Info" }
@@ -4677,7 +5151,7 @@ function Invoke-OneDriveCheck {
     if (Test-SyncBlockEnabled) {
         if (Set-SyncBlock -Enable $true) { & $Status (T "log_syncblock_reapplied") "Info" }
         else { & $Status (T "log_syncblock_fail") "Error" }
-        # v1.31.0：ログオン時のかけ直しタスクが無ければ入れる（v1.28.0〜v1.30.0 でオンにしたPC）
+        # v1.36.0：ログオン時のかけ直しタスクが無ければ入れる（タスクを入れる前の版でオンにしたPC）
         if (-not (Test-LoanerReapplyTask)) {
             if (Set-LoanerReapplyTask -Enable $true) { & $Status (T "log_reapply_task_on") "OK" }
             else { & $Status (T "log_reapply_task_fail") "Warn" }
@@ -4695,7 +5169,7 @@ function Invoke-OneDriveCheck {
 # 有効／無効は StartupApproved（タスクマネージャーで切り替えたときの記録）で判断する。
 # ※このユーザーのぶん（HKCU）は、ツールを起動した（管理者に昇格した）ユーザーのもの。
 # =====================================================
-# ライセンス情報（v1.33.0）
+# ライセンス情報（v1.36.0）
 # =====================================================
 # Office 2013 以降は完全なプロダクトキーを PC に保存しない（読めるのは末尾 5 文字だけ）ので、キーそのものは控えられない。
 # 入れ直しで本当に要るのは「どのアカウントに紐づいているか」なので、それと製品名・認証の状態・キーの末尾 5 文字を控える。
@@ -5297,7 +5771,8 @@ function New-RunReport {
         @('crash', 'rpt_crash', $Data.CrashLevel, $Data.Crash),
         @('events', 'rpt_events', $Data.EventLevel, $Data.Events),
         @('bitlocker', 'rpt_bitlocker', 'Info', $Data.BitLocker),
-        @('av', 'rpt_av', 'Info', $Data.Antivirus),
+        @('av', 'rpt_av', $(if ($Data.AvLevel) { $Data.AvLevel } else { 'Info' }), $Data.Antivirus),
+        @('devices', 'rpt_devices', $(if ($Data.DeviceLevel) { $Data.DeviceLevel } else { 'Info' }), $Data.Devices),
         @('wu', 'rpt_wu', $Data.WuLevel, $Data.WindowsUpdate),
         @('printer', 'rpt_printer', 'Info', $Data.Printer),
         @('startup', 'rpt_startup', 'Info', $Data.Startup),
@@ -5366,13 +5841,14 @@ function Invoke-PCInfoCollection {
     $script:PhysicalDiskCache = $null
     $script:PartitionCache = $null
     $script:BgSteps.Clear()
+    Start-CollectionPrefetch    # v1.30.0：時間のかかる取得を先に裏で始めておく
     $serialNumber = Get-SerialNumberSafe
     $manufacturer = Get-ManufacturerSafe
     $computerName = $env:COMPUTERNAME
     try { $pcModel = (Get-CimCached Win32_ComputerSystem).Model } catch { $pcModel = "取得失敗" }
     $ip = Get-IPSafe
     try { $os  = (Get-CimCached Win32_OperatingSystem).Caption } catch { $os = "取得失敗" }
-    try { $cpu = (Get-CimInstance Win32_Processor -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Name) } catch { $cpu = "取得失敗" }
+    try { $cpu = (@(Get-CimCached Win32_Processor) | Select-Object -First 1 -ExpandProperty Name) } catch { $cpu = "取得失敗" }
     try { $memoryGB = [math]::Round(((Get-CimInstance Win32_PhysicalMemory -OperationTimeoutSec 20 -ErrorAction Stop | Measure-Object Capacity -Sum).Sum / 1GB), 1) } catch { $memoryGB = "取得失敗" }
     & $Status ((T "log_basic_ok") + "（$computerName / $manufacturer $pcModel）") "OK"
 
@@ -5395,6 +5871,12 @@ function Invoke-PCInfoCollection {
     $diskSourceEvents = @($rawSystemEvents | Where-Object { $_ -and $diskEventIds -contains $_.Id })
     $rawSystemEvents = $null
     & $Status ((T "log_event_ok") + "（重大: $($criticalEvents.Count)件 / エラー: $($errorEvents.Count)件）") "OK"
+    # v1.33.0：問題のない既知のエラー（DCOM 10016 など）は数えない。何件省いたかだけ残す
+    $benignTotal = [int]$errorEvents.BenignCount + [int]$criticalEvents.BenignCount
+    if ($benignTotal -gt 0) {
+        $bk = @(@($criticalEvents.BenignKinds) + @($errorEvents.BenignKinds) | Where-Object { $_ } | Select-Object -First 3)
+        & $Status ("問題のない既知のエラー {0} 件は数えていません（{1}）" -f $benignTotal, ($bk -join '、')) "Info"
+    }
 
     & $Progress 3 "[3/13] ディスク・S.M.A.R.T.情報"
     # v1.21.0：故障の確認は、D: など Windows の入っていない内蔵ドライブも見る（読むだけなので負担はない。デフラグは今までどおり設定に従う）
@@ -5429,7 +5911,16 @@ function Invoke-PCInfoCollection {
     & $Status (T "log_printer_ok") "OK"
 
     & $Progress 7 "[7/13] セキュリティ・バッテリー等"
-    $antivirusInfo = Get-AntivirusStatus
+    # v1.33.0：ウイルス対策は「守られているか」の判定つき
+    $antivirusResult = Get-AntivirusStatus
+    $antivirusInfo = $antivirusResult.Text
+    & $Status ("ウイルス対策ソフト: " + $antivirusInfo) $antivirusResult.Level
+
+    # v1.33.0：ドライバーとデバイスの点検
+    $deviceResult = @{ Text = "取得失敗"; Summary = "取得失敗"; Level = "Info"; Count = -1; Lines = @() }
+    try { $deviceResult = Get-DeviceDriverCheck } catch {}
+    & $Status ("デバイス・ドライバー: " + $deviceResult.Summary) $deviceResult.Level
+    foreach ($dl in @($deviceResult.Lines | Where-Object { $_ -match '^■' })) { & $Status ("  " + $dl) "Info" }
 
     $batteryResult = Get-BatteryHealth
     & $Status ((T "log_battery_prefix") + $batteryResult.Text) $batteryResult.Level
@@ -5453,6 +5944,9 @@ function Invoke-PCInfoCollection {
         $lastMaintenanceInfo += ' ｜ ' + $recUsb
         & $Status $recUsb 'Warn'
     }
+    # v1.29.0：負荷テストの結果（テスト中に落ちたときも）。送ったら .sent に名前を変える
+    $benchRes = Get-BenchResult
+    if ($benchRes) { $lastMaintenanceInfo += ' ｜ ' + $benchRes }
     & $Status (T "log_extra_ok") "OK"
 
     # ----- スタートアップアプリ（v1.6.0） -----
@@ -5464,7 +5958,7 @@ function Invoke-PCInfoCollection {
         & $Status (T "log_startup_fail") "Warn"
     }
 
-    # ----- ライセンス情報（v1.33.0）。PC の中にも控えを残す（Windows が起動しなくなったとき、回復 USB が読む） -----
+    # ----- ライセンス情報（v1.36.0）。PC の中にも控えを残す（Windows が起動しなくなったとき、回復 USB が読む） -----
     $licenseText = "確認していません（設定で無効）"; $licenseLevel = 'Info'
     if ([bool]$Config.LicenseCheckEnabled) {
         try {
@@ -5522,6 +6016,7 @@ function Invoke-PCInfoCollection {
             'Windows Update状況'     = $windowsUpdateInfo
             'ツールバージョン'       = $script:AppVersion
             'ウイルス対策ソフト'     = $antivirusInfo
+            'デバイス・ドライバー'   = $deviceResult.Text
             'バッテリー状態'         = $batteryResult.Text
             '前回メンテナンス'       = $lastMaintenanceInfo
             '稼働時間'               = $uptimeResult.Text
@@ -5540,6 +6035,9 @@ function Invoke-PCInfoCollection {
     $script:MainSent = [bool](Send-PayloadWithRetry -Config $Config -Body $utf8Json -Status $Status)
     if ($script:MainSent -and $recUsb) {
         try { Move-Item -LiteralPath (Join-Path $script:ConfigDir 'recovery_last.txt') -Destination (Join-Path $script:ConfigDir 'recovery_last.sent.txt') -Force } catch {}
+    }
+    if ($script:MainSent -and $benchRes) {
+        try { Move-Item -LiteralPath (Join-Path $script:ConfigDir 'bench_last.txt') -Destination (Join-Path $script:ConfigDir 'bench_last.sent.txt') -Force } catch {}
     }
 
     # ----- ここからがメンテナンス処理 -----
@@ -5627,7 +6125,7 @@ function Invoke-PCInfoCollection {
                 Uptime = $uptimeResult.Text; UptimeLevel = $uptimeResult.Level
                 Crash = $crashDumpResult.Text; CrashLevel = $crashDumpResult.Level
                 Events = "重大: $($criticalEvents.Count) 件 / エラー: $($errorEvents.Count) 件（直近 $($Config.DaysAgo) 日）"; EventLevel = $evLevel
-                BitLocker = $bitlockerInfo; Antivirus = $antivirusInfo; WindowsUpdate = $windowsUpdateInfo; WuLevel = $wuLevel; Printer = $printerSummary
+                BitLocker = $bitlockerInfo; Antivirus = $antivirusInfo; AvLevel = $antivirusResult.Level; Devices = $deviceResult.Text; DeviceLevel = $deviceResult.Level; WindowsUpdate = $windowsUpdateInfo; WuLevel = $wuLevel; Printer = $printerSummary
                 Startup = $startupResult.Text; Compare = $compareResult; License = $licenseText; LicenseLevel = $licenseLevel
                 FreeBefore = $(if ($spaceReportNeeded) { $freeSpaceBeforeGB } else { $null }); FreeAfter = $freeSpaceAfterGB; FreeNow = (Get-FreeSpaceGB)
             }
@@ -6258,7 +6756,7 @@ function Get-SecurityText($Net, $Devs, $Wifi) {
 }
 
 # 文を見せる小さな画面（コピー・保存つき）
-function Show-NetTextDialog($Owner, [string]$Title, [string]$Text, [string]$FileBase) {
+function Show-NetTextDialog($Owner, [string]$Title, [string]$Text, [string]$FileBase, [string]$ExtraText = '', [scriptblock]$ExtraAction = $null) {
     $d = New-Object System.Windows.Forms.Form
     $d.Text = $Title; $d.ClientSize = New-Object System.Drawing.Size(760, 540); $d.StartPosition = 'CenterParent'
     $d.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5); $d.MinimizeBox = $false
@@ -6281,10 +6779,2116 @@ function Show-NetTextDialog($Owner, [string]$Title, [string]$Text, [string]$File
     })
     $b3.Add_Click({ $d.Close() })
     $d.Controls.AddRange(@($b1, $b2, $b3))
+    if ($ExtraText -and $ExtraAction) {
+        # v1.33.0：用途ごとのボタン（デバイス点検の「デバイス マネージャー」など）
+        $b4 = New-Object System.Windows.Forms.Button; $b4.Text = $ExtraText; $b4.Location = New-Object System.Drawing.Point(264, 496); $b4.Size = New-Object System.Drawing.Size(170, 32); $b4.Anchor = 'Bottom, Left'
+        $b4.Add_Click($ExtraAction)
+        $d.Controls.Add($b4)
+    }
     $d.Add_Shown({ $tb.SelectionStart = 0; $tb.SelectionLength = 0 })
     Set-UiLangTree $d
     [void]$d.ShowDialog($Owner)
     $d.Dispose()
+}
+
+# ----- v1.33.0：ドライバーとデバイスの点検（手動。結果は文字で見せて、コピー・保存できる） -----
+function Show-DeviceCheckForm {
+    Update-Status "デバイスとドライバーを点検しています…" "Info"
+    $script:MainForm.UseWaitCursor = $true
+    [System.Windows.Forms.Application]::DoEvents()
+    try { $script:CimCache = @{}; $r = Get-DeviceDriverCheck } finally { $script:MainForm.UseWaitCursor = $false }
+    Update-Status ("デバイス・ドライバー: " + $r.Summary) $r.Level
+    $txt = "デバイスとドライバーの点検（$env:COMPUTERNAME・$(Get-Date -Format 'yyyy/MM/dd HH:mm')）`r`n`r`n判定：$($r.Summary)`r`n"
+    if (@($r.Lines).Count) { $txt += "`r`n" + (@($r.Lines) -join "`r`n") + "`r`n" }
+    if ($r.Count -gt 0) {
+        $txt += "`r`n対処のめやす`r`n"
+        $txt += "・ドライバーが入っていない（コード 28）／画面のドライバーが無い：PCメーカーのサポートページか、Windows Update の「オプションの更新プログラム」から入れる`r`n"
+        $txt += "・開始できない（コード 10）／問題を報告して止まった（コード 43）：再起動 → つなぎ直し → ドライバーの入れ直しの順に試す。直らなければ機器の故障も疑う`r`n"
+        $txt += "・再起動が必要（コード 14）：再起動すれば直ることが多い`r`n"
+    }
+    if (@($r.Old).Count) { $txt += "`r`n※ 古いドライバーは参考です。不具合が無ければ、そのままでも構いません`r`n" }
+    Show-NetTextDialog $script:MainForm (UiText "デバイスとドライバーの点検") $txt "devices" (UiText "デバイス マネージャー") { try { Start-Process -FilePath 'devmgmt.msc' } catch {} }
+}
+
+# v1.35.0：作業報告書は廃止（ボタンごと削除）。フォルダーの大きさを数える関数だけ残す（データ移行で使う）
+# フォルダーの大きさ（MB）。時間の上限つき。リンク（ジャンクション）はたどらない
+function Get-FolderSizeLimited {
+    param([string[]]$Paths, [int]$Seconds = 6, [switch]$SkipOffline)
+    $offMask = [int64]0x1000 -bor [int64]0x400000    # オフライン・クラウドのみ（OneDrive のダウンロードしていないファイル）
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $total = 0L; $partial = $false; $dirs = 0
+    foreach ($root in ($Paths | Where-Object { $_ } | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($root)
+        while ($stack.Count -gt 0) {
+            if ($sw.Elapsed.TotalSeconds -ge $Seconds) { $partial = $true; break }
+            $dir = [string]$stack.Pop()
+            try {
+                $di = New-Object System.IO.DirectoryInfo ($dir)
+                foreach ($f in $di.EnumerateFiles()) {
+                    try {
+                        if ($SkipOffline -and (([int64]$f.Attributes) -band $offMask) -ne 0) { continue }
+                        $total += $f.Length
+                    } catch {}
+                }
+                foreach ($sd in $di.EnumerateDirectories()) {
+                    if (($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                    $stack.Push($sd.FullName)
+                }
+            } catch {}
+            $dirs++
+            if (($dirs % 300) -eq 0) { [System.Windows.Forms.Application]::DoEvents() }
+        }
+    }
+    return @{ MB = [math]::Round($total / 1MB, 0); Partial = $partial }
+}
+
+# 前回の起動にかかった時間（秒）。Windows の起動の記録（Diagnostics-Performance 100）から。読めなければ $null
+# =====================================================
+# データ移行の手伝い（v1.33.0）
+# =====================================================
+# 古いPCで「書き出す」→ USB/外付けディスク/共有フォルダーへ → 新しいPCで「戻す」。
+#   ・ユーザーのフォルダー（デスクトップ・ドキュメント・ピクチャ…）は robocopy で写す（壊れたファイル・使用中のファイルで止まらない）
+#   ・ブラウザーのお気に入り（Edge・Chrome のブックマークと IE のお気に入り）、Outlook の署名と PST、付箋、Wi-Fi の設定
+#   ・PCの設定メモ：入っているアプリ・プリンター・ネットワークドライブの一覧（新しいPCで入れ直すときの控え）
+#   ・OneDrive の中身は、新しいPCで同じアカウントにサインインすれば戻るので、既定では写さない（選べば、このPCに保存済みのものだけ写す）
+#   ・パスワード（ブラウザー・メール）やアプリそのものは移せない。報告と画面で知らせる
+# 書き出し先：<選んだ場所>\PCInfoTool_移行_<PC名>_<日時>\（manifest.json に何を写したかを残す）
+$script:MigItems = @(
+    @{ K = 'desktop';   Sub = 'Desktop';    L = 'デスクトップ';  LK = '바탕 화면'; Def = $true;  Known = $true },
+    @{ K = 'documents'; Sub = 'Documents';  L = 'ドキュメント';  LK = '문서'; Def = $true;  Known = $true },
+    @{ K = 'pictures';  Sub = 'Pictures';   L = 'ピクチャ';      LK = '사진'; Def = $true;  Known = $true },
+    @{ K = 'videos';    Sub = 'Videos';     L = 'ビデオ';        LK = '동영상'; Def = $true;  Known = $true },
+    @{ K = 'music';     Sub = 'Music';      L = 'ミュージック';  LK = '음악'; Def = $true;  Known = $true },
+    @{ K = 'downloads'; Sub = 'Downloads';  L = 'ダウンロード';  LK = '다운로드'; Def = $true;  Known = $true },
+    @{ K = 'browser';   Sub = 'Browser';    L = 'ブラウザーのお気に入り・パスワード（Edge・Chrome・Firefox・Brave ほか）'; LK = '브라우저 즐겨찾기・비밀번호（Edge・Chrome・Firefox・Brave 등）'; Def = $true; Known = $false },
+    @{ K = 'outlook';   Sub = 'Outlook';    L = 'Outlook の署名・PST ファイル'; LK = 'Outlook 서명・PST 파일'; Def = $true; Known = $false },
+    @{ K = 'sticky';    Sub = 'StickyNotes'; L = '付箋（Sticky Notes）'; LK = '스티커 메모（Sticky Notes）'; Def = $true; Known = $false },
+    @{ K = 'wifi';      Sub = 'WiFi';       L = 'Wi-Fi の設定'; LK = 'Wi-Fi 설정'; Def = $true; Known = $false },
+    @{ K = 'onedrive';  Sub = 'OneDrive';   L = 'OneDrive（このPCに保存済みのファイルだけ）'; LK = 'OneDrive（이 PC에 저장된 파일만）'; Def = $false; Known = $false },
+    @{ K = 'notes';     Sub = 'PC設定メモ'; L = 'PCの設定メモ（アプリ・プリンター・ネットワークドライブの一覧）'; LK = 'PC 설정 메모（앱・프린터・네트워크 드라이브 목록）'; Def = $true; Known = $false }
+)
+
+# このPCのユーザー（C:\Users\…）。起動したユーザーを先頭に
+function Get-MigrationProfiles {
+    $list = New-Object System.Collections.ArrayList
+    if ($env:USERPROFILE -and (Test-Path -LiteralPath $env:USERPROFILE)) { [void]$list.Add($env:USERPROFILE) }
+    try {
+        foreach ($u in @(Get-CimInstance Win32_UserProfile -Filter "Special=False" -OperationTimeoutSec 20 -ErrorAction Stop)) {
+            $p = [string]$u.LocalPath
+            if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
+            if ($p -like "$env:SystemRoot*" -or $p -match '\\(Default|Default User|Public|All Users)$') { continue }
+            if (@($list | Where-Object { $_ -ieq $p }).Count) { continue }
+            [void]$list.Add($p)
+        }
+    } catch {}
+    return @($list)
+}
+
+# ユーザーのフォルダーの場所。v1.33.1：移動してあるフォルダー（D ドライブ・OneDrive 等）を最優先で読む（User Shell Folders）。
+#   デスクトップ・ドキュメント等が別の場所に変更されていれば、そちらを写す
+function Get-MigrationFolders([string]$ProfilePath) {
+    $map = @{}
+    foreach ($n in @('Desktop', 'Documents', 'Pictures', 'Videos', 'Music', 'Downloads', 'Favorites')) { $map[$n] = Join-Path $ProfilePath $n }
+    $isCur = $env:USERPROFILE -and ($ProfilePath.TrimEnd('\') -ieq $env:USERPROFILE.TrimEnd('\'))
+    if ($isCur) {
+        # レジストリの User Shell Folders を優先（変更後の場所が入っている）
+        $usfName = @{ Desktop = 'Desktop'; Documents = 'Personal'; Pictures = 'My Pictures'; Videos = 'My Video'; Music = 'My Music'; Favorites = 'Favorites'; Downloads = '{374DE290-123F-4565-9164-39C4925E467B}' }
+        $sfName  = @{ Desktop = 'Desktop'; Documents = 'MyDocuments'; Pictures = 'MyPictures'; Videos = 'MyVideos'; Music = 'MyMusic'; Favorites = 'Favorites' }
+        $usf = $null
+        try { $usf = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction Stop } catch {}
+        foreach ($k in @($usfName.Keys)) {
+            $v = $null
+            if ($usf -and $usf.PSObject.Properties[$usfName[$k]]) {
+                try { $raw = [string]$usf.($usfName[$k]); if ($raw) { $v = [Environment]::ExpandEnvironmentVariables($raw) } } catch {}
+            }
+            if (-not $v -and $sfName.ContainsKey($k)) { try { $g = [Environment]::GetFolderPath($sfName[$k]); if ($g) { $v = $g } } catch {} }
+            if ($v) { $map[$k] = $v }
+        }
+    }
+    return $map
+}
+
+# v1.33.1：バックアップの候補になりそうな場所（C ドライブ直下のユーザーフォルダー、C 以外の固定ドライブ）
+function Get-MigrationExtraCandidates([string]$ExcludeDrive = '') {
+    $list = New-Object System.Collections.ArrayList
+    try {
+        foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+            if ($d.DriveType -ne [System.IO.DriveType]::Fixed -or -not $d.IsReady) { continue }
+            $letter = $d.Name.Substring(0, 1).ToUpper()
+            if ($letter -eq 'C' -or ($ExcludeDrive -and $letter -eq $ExcludeDrive)) { continue }
+            $has = @(Get-ChildItem -LiteralPath $d.RootDirectory.FullName -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(\$RECYCLE\.BIN|System Volume Information|found\.\d+|\$WinREAgent)$' }).Count
+            if ($has -gt 0) {
+                $vl = if ($d.VolumeLabel) { "：" + $d.VolumeLabel } else { '' }
+                [void]$list.Add(@{ Label = ("{0} ドライブ全体{1}" -f $letter, $vl); Src = $d.RootDirectory.FullName; Sub = ("Drive_{0}" -f $letter); IsDrive = $true })
+            }
+        }
+    } catch {}
+    $cstd = @('Windows', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users', 'PerfLogs', 'Recovery', 'Intel', 'AMD', 'NVIDIA', 'OneDriveTemp', 'MSOCache', 'Config.Msi', 'Documents and Settings', '$Recycle.Bin', '$WinREAgent', '$SysReset', 'System Volume Information')
+    try {
+        foreach ($d in @(Get-ChildItem -LiteralPath 'C:\' -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($cstd -contains $d.Name) { continue }
+            if ((($d.Attributes -band [System.IO.FileAttributes]::Hidden) -ne 0) -or (($d.Attributes -band [System.IO.FileAttributes]::System) -ne 0)) { continue }
+            [void]$list.Add(@{ Label = ("C:\{0}（C ドライブ直下）" -f $d.Name); Src = $d.FullName; Sub = ("C_" + ($d.Name -replace '[^\w\-]', '_')); IsDrive = $false })
+        }
+    } catch {}
+    return @($list)
+}
+
+function Invoke-ConsoleText([string]$Exe, [string]$Arguments, [int]$TimeoutMs = 20000) {
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Exe; $psi.Arguments = $Arguments
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        try { $psi.StandardOutputEncoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage) } catch {}
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $out = $p.StandardOutput.ReadToEnd()
+        [void]$p.WaitForExit($TimeoutMs)
+        return [string]$out
+    } catch { return '' }
+}
+
+function Write-Utf8Bom([string]$Path, [string]$Text) {
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($true)))
+}
+
+# ----- 書き出し：PCの設定メモ -----
+function Export-MigrationNotes([string]$ProfilePath, [string]$Dst) {
+    New-Item -ItemType Directory -Path $Dst -Force | Out-Null
+    $isCur = $env:USERPROFILE -and ($ProfilePath.TrimEnd('\') -ieq $env:USERPROFILE.TrimEnd('\'))
+    # アプリ
+    $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    if ($isCur) { $keys += 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' }
+    $apps = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName -and $_.DisplayName -notmatch '^(Update for|Security Update|Hotfix)' } |
+        Sort-Object DisplayName -Unique)
+    $al = @("入っているアプリの一覧（$env:COMPUTERNAME・$(Get-Date -Format 'yyyy/MM/dd HH:mm')）", "新しいPCで入れ直すときの控えです。ライセンスキーが必要なものは、事前に確認してください。", "")
+    foreach ($a in $apps) {
+        $ver = if ($a.DisplayVersion) { "  [$($a.DisplayVersion)]" } else { '' }
+        $pub = if ($a.Publisher) { "  - $($a.Publisher)" } else { '' }
+        $al += "・$($a.DisplayName)$ver$pub"
+    }
+    Write-Utf8Bom (Join-Path $Dst 'アプリ一覧.txt') ($al -join "`r`n")
+    # プリンター
+    $pl = @("プリンターの一覧（$env:COMPUTERNAME）", "")
+    $prs = Invoke-WithTimeout -Seconds 25 -Default $null -Script {
+        Get-CimInstance Win32_Printer -OperationTimeoutSec 20 -ErrorAction Stop | Select-Object Name, DriverName, PortName, Default, Shared
+    }
+    $ports = @{}
+    try { foreach ($tp in @(Get-CimInstance Win32_TCPIPPrinterPort -OperationTimeoutSec 15 -ErrorAction Stop)) { $ports[[string]$tp.Name] = [string]$tp.HostAddress } } catch {}
+    $pn = 0
+    foreach ($p in @($prs)) {
+        if (-not $p) { continue }
+        if ([string]$p.Name -match '^(Microsoft Print to PDF|Microsoft XPS Document Writer|Fax|OneNote|Send To OneNote)') { continue }
+        $pn++
+        $ip = if ($ports.ContainsKey([string]$p.PortName)) { "（IP: $($ports[[string]$p.PortName])）" } else { '' }
+        $def = if ($p.Default) { '［通常使うプリンター］' } else { '' }
+        $pl += "■ $($p.Name)$def"
+        $pl += "  ドライバー: $($p.DriverName)"
+        $pl += "  ポート: $($p.PortName)$ip"
+    }
+    if ($pn -eq 0) { $pl += "（PDF などを除くと、プリンターはありません）" }
+    Write-Utf8Bom (Join-Path $Dst 'プリンター一覧.txt') ($pl -join "`r`n")
+    # ネットワークドライブ
+    $dl = @("ネットワークドライブ（$env:COMPUTERNAME）", "")
+    if ($isCur) {
+        $dn = 0
+        foreach ($k in @(Get-ChildItem -Path 'HKCU:\Network' -ErrorAction SilentlyContinue)) {
+            try { $rp = (Get-ItemProperty -Path $k.PSPath -Name RemotePath -ErrorAction Stop).RemotePath; $dl += "・$($k.PSChildName): $rp"; $dn++ } catch {}
+        }
+        if ($dn -eq 0) { $dl += "（ありません）" }
+    } else {
+        $dl += "（このユーザーのネットワークドライブは、そのユーザーでサインインして確認してください）"
+    }
+    Write-Utf8Bom (Join-Path $Dst 'ネットワークドライブ.txt') ($dl -join "`r`n")
+    # ネットワークの設定（固定IP の控え）
+    $ipc = Invoke-ConsoleText (Join-Path $env:SystemRoot 'System32\ipconfig.exe') '/all'
+    if ($ipc) { Write-Utf8Bom (Join-Path $Dst 'ネットワーク設定（ipconfig）.txt') $ipc }
+    return ("アプリ {0} 件・プリンター {1} 台" -f $apps.Count, $pn)
+}
+
+# ----- 書き出し：ブラウザーのお気に入り -----
+# ブラウザー：お気に入り（ブックマーク）と、保存したログイン情報。お客様自身の移行のため、
+#   各ブラウザーが持っているファイルをそのまま写す（中身は解析しない。読むのはブラウザー自身）。
+#   v1.33.1：プロファイルの見つけ方を直した（Default/Profile * に限らず、Preferences のあるフォルダーは全部）。
+#     Edge・Chrome に加えて Brave・Vivaldi・Firefox にも対応。
+#   ※Chromium系（Edge・Chrome・Brave・Vivaldi）の保存パスワードは Windows のアカウントにひも付いて
+#     暗号化されているため、別のPC／別のユーザーでは復号できない。確実に引き継ぐにはブラウザーに
+#     サインイン（同期）する。Firefox はプロファイルごと写せば引き継げる。
+$script:ChromiumBrowsers = @(
+    @{ Name = 'Edge';    Rel = 'AppData\Local\Microsoft\Edge\User Data' },
+    @{ Name = 'Chrome';  Rel = 'AppData\Local\Google\Chrome\User Data' },
+    @{ Name = 'Brave';   Rel = 'AppData\Local\BraveSoftware\Brave-Browser\User Data' },
+    @{ Name = 'Vivaldi'; Rel = 'AppData\Local\Vivaldi\User Data' }
+)
+# プロファイルごとに写すファイル（お気に入り＝Bookmarks、ログイン情報＝Login Data、入力補助＝Web Data ほか）
+$script:ChromiumProfileFiles = @('Bookmarks', 'Bookmarks.bak', 'Favicons', 'Login Data', 'Login Data For Account', 'Web Data', 'Preferences', 'Secure Preferences')
+$script:FirefoxProfileFiles  = @('places.sqlite', 'favicons.sqlite', 'logins.json', 'key4.db', 'key3.db', 'cert9.db', 'signons.sqlite')
+
+function Export-MigrationBrowser([string]$ProfilePath, [string]$Dst, [string]$FavPath) {
+    $log = New-Object System.Collections.ArrayList
+    $profs = 0; $pwdFound = $false
+    foreach ($b in $script:ChromiumBrowsers) {
+        $ud = Join-Path $ProfilePath $b.Rel
+        if (-not (Test-Path -LiteralPath $ud)) { continue }
+        $bprofs = @(Get-ChildItem -LiteralPath $ud -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'Preferences') })
+        if (-not $bprofs.Count) { continue }
+        # 暗号化キーの入った Local State（パスワードの復元に必要）
+        $ls = Join-Path $ud 'Local State'
+        if (Test-Path -LiteralPath $ls) {
+            $t0 = Join-Path $Dst $b.Name
+            New-Item -ItemType Directory -Path $t0 -Force | Out-Null
+            Copy-Item -LiteralPath $ls -Destination $t0 -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($pd in $bprofs) {
+            $t = Join-Path $Dst ($b.Name + '\' + $pd.Name)
+            $got = 0
+            foreach ($fn in $script:ChromiumProfileFiles) {
+                $sp = Join-Path $pd.FullName $fn
+                if (Test-Path -LiteralPath $sp) {
+                    if ($got -eq 0) { New-Item -ItemType Directory -Path $t -Force | Out-Null }
+                    try { Copy-Item -LiteralPath $sp -Destination $t -Force -ErrorAction Stop; $got++; if ($fn -like 'Login Data*') { $pwdFound = $true } } catch {}
+                }
+            }
+            if ($got) { $profs++; [void]$log.Add("$($b.Name)／$($pd.Name)") }
+        }
+    }
+    # Firefox（パスワードはプロファイルごと写せば引き継げる）
+    $ffRoot = Join-Path $ProfilePath 'AppData\Roaming\Mozilla\Firefox'
+    if (Test-Path -LiteralPath (Join-Path $ffRoot 'Profiles')) {
+        $ini = Join-Path $ffRoot 'profiles.ini'
+        if (Test-Path -LiteralPath $ini) { $t0 = Join-Path $Dst 'Firefox'; New-Item -ItemType Directory -Path $t0 -Force | Out-Null; Copy-Item -LiteralPath $ini -Destination $t0 -Force -ErrorAction SilentlyContinue }
+        foreach ($pd in @(Get-ChildItem -LiteralPath (Join-Path $ffRoot 'Profiles') -Directory -ErrorAction SilentlyContinue)) {
+            $t = Join-Path $Dst ('Firefox\' + $pd.Name)
+            $got = 0
+            foreach ($fn in $script:FirefoxProfileFiles) {
+                $sp = Join-Path $pd.FullName $fn
+                if (Test-Path -LiteralPath $sp) {
+                    if ($got -eq 0) { New-Item -ItemType Directory -Path $t -Force | Out-Null }
+                    try { Copy-Item -LiteralPath $sp -Destination $t -Force -ErrorAction Stop; $got++; if ($fn -eq 'logins.json') { $pwdFound = $true } } catch {}
+                }
+            }
+            if ($got) { $profs++; [void]$log.Add("Firefox／$($pd.Name)") }
+        }
+    }
+    # IE / エクスプローラーのお気に入り
+    $fv = 0
+    if ($FavPath -and (Test-Path -LiteralPath $FavPath)) {
+        $files = @(Get-ChildItem -LiteralPath $FavPath -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })
+        if ($files.Count) {
+            $t = Join-Path $Dst 'Favorites'
+            New-Item -ItemType Directory -Path $t -Force | Out-Null
+            Copy-Item -Path (Join-Path $FavPath '*') -Destination $t -Recurse -Force -ErrorAction SilentlyContinue
+            $fv = $files.Count
+        }
+    }
+    if ($profs -eq 0 -and $fv -eq 0) { return "ブラウザーのお気に入り・パスワードは見つかりませんでした（対応：Edge・Chrome・Brave・Vivaldi・Firefox）" }
+    $msg = "プロファイル {0} 件（{1}）・IE のお気に入り {2} 件" -f $profs, (($log | Select-Object -First 8) -join '、'), $fv
+    if ($pwdFound) { $msg += "｜保存パスワードも写しました。Chromium系は別PCでは復号できないので、新しいPCではブラウザーにサインイン（同期）で引き継いでください（Firefox はこのまま戻せます）" }
+    return $msg
+}
+
+# ----- 戻す：ブラウザー（今あるものは .migbak_日時 で残す） -----
+function Import-MigrationBrowser([string]$Src, [string]$ProfilePath, [string]$FavPath) {
+    $stamp = Get-Date -Format 'yyyyMMddHHmm'; $profs = 0
+    foreach ($b in $script:ChromiumBrowsers) {
+        $sd = Join-Path $Src $b.Name
+        if (-not (Test-Path -LiteralPath $sd)) { continue }
+        $ud = Join-Path $ProfilePath $b.Rel
+        $srcLs = Join-Path $sd 'Local State'
+        if (Test-Path -LiteralPath $srcLs) {
+            New-Item -ItemType Directory -Path $ud -Force | Out-Null
+            $curLs = Join-Path $ud 'Local State'
+            if (Test-Path -LiteralPath $curLs) { Copy-Item -LiteralPath $curLs -Destination ($curLs + '.migbak_' + $stamp) -Force -ErrorAction SilentlyContinue }
+            Copy-Item -LiteralPath $srcLs -Destination $curLs -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($pd in @(Get-ChildItem -LiteralPath $sd -Directory -ErrorAction SilentlyContinue)) {
+            $t = Join-Path $ud $pd.Name
+            New-Item -ItemType Directory -Path $t -Force | Out-Null
+            $got = 0
+            foreach ($file in @(Get-ChildItem -LiteralPath $pd.FullName -File -ErrorAction SilentlyContinue)) {
+                $cur = Join-Path $t $file.Name
+                if (Test-Path -LiteralPath $cur) { Copy-Item -LiteralPath $cur -Destination ($cur + '.migbak_' + $stamp) -Force -ErrorAction SilentlyContinue }
+                Copy-Item -LiteralPath $file.FullName -Destination $cur -Force -ErrorAction SilentlyContinue; $got++
+            }
+            if ($got) { $profs++ }
+        }
+    }
+    # Firefox
+    $sff = Join-Path $Src 'Firefox'
+    if (Test-Path -LiteralPath $sff) {
+        $ffRoot = Join-Path $ProfilePath 'AppData\Roaming\Mozilla\Firefox'
+        $srcIni = Join-Path $sff 'profiles.ini'
+        if ((Test-Path -LiteralPath $srcIni) -and -not (Test-Path -LiteralPath (Join-Path $ffRoot 'profiles.ini'))) {
+            New-Item -ItemType Directory -Path $ffRoot -Force | Out-Null
+            Copy-Item -LiteralPath $srcIni -Destination $ffRoot -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($pd in @(Get-ChildItem -LiteralPath $sff -Directory -ErrorAction SilentlyContinue)) {
+            $t = Join-Path $ffRoot ('Profiles\' + $pd.Name)
+            New-Item -ItemType Directory -Path $t -Force | Out-Null
+            foreach ($file in @(Get-ChildItem -LiteralPath $pd.FullName -File -ErrorAction SilentlyContinue)) {
+                $cur = Join-Path $t $file.Name
+                if (Test-Path -LiteralPath $cur) { Copy-Item -LiteralPath $cur -Destination ($cur + '.migbak_' + $stamp) -Force -ErrorAction SilentlyContinue }
+                Copy-Item -LiteralPath $file.FullName -Destination $cur -Force -ErrorAction SilentlyContinue
+            }
+            $profs++
+        }
+    }
+    $fv = 0
+    $sf = Join-Path $Src 'Favorites'
+    if ($FavPath -and (Test-Path -LiteralPath $sf)) {
+        New-Item -ItemType Directory -Path $FavPath -Force | Out-Null
+        Copy-Item -Path (Join-Path $sf '*') -Destination $FavPath -Recurse -Force -ErrorAction SilentlyContinue
+        $fv = @(Get-ChildItem -LiteralPath $sf -Recurse -File -ErrorAction SilentlyContinue).Count
+    }
+    $msg = "ブラウザーのプロファイル {0} 件・IE のお気に入り {1} 件を戻しました（ブラウザーを開くと反映）" -f $profs, $fv
+    $msg += "｜Chromium系の保存パスワードは元PCのアカウント以外では使えません。新しいPCではブラウザーにサインインして引き継いでください"
+    return $msg
+}
+
+$script:StickyRel = 'AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState'
+function Import-MigrationSticky([string]$Src, [string]$ProfilePath) {
+    $t = Join-Path $ProfilePath $script:StickyRel
+    if (-not (Test-Path -LiteralPath $t)) { throw "付箋アプリがまだ使われていません。付箋を一度開いてから、もう一度戻してください" }
+    Get-Process -Name 'Microsoft.Notes' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+    $stamp = Get-Date -Format 'yyyyMMddHHmm'
+    foreach ($f in @(Get-ChildItem -LiteralPath $t -File -Filter 'plum.sqlite*' -ErrorAction SilentlyContinue)) {
+        Move-Item -LiteralPath $f.FullName -Destination ($f.FullName + '.migbak_' + $stamp) -Force
+    }
+    $c = 0
+    foreach ($f in @(Get-ChildItem -LiteralPath $Src -File -Filter 'plum.sqlite*' -ErrorAction SilentlyContinue)) { Copy-Item -LiteralPath $f.FullName -Destination $t -Force; $c++ }
+    return "付箋のデータを戻しました（$c ファイル）"
+}
+
+function Export-MigrationWifi([string]$Dst, [bool]$WithKey) {
+    New-Item -ItemType Directory -Path $Dst -Force | Out-Null
+    $arg = 'wlan export profile folder="' + $Dst.TrimEnd('\') + '"'
+    if ($WithKey) { $arg += ' key=clear' }
+    [void](Invoke-Netsh $arg)
+    $n = @(Get-ChildItem -LiteralPath $Dst -Filter '*.xml' -File -ErrorAction SilentlyContinue).Count
+    if ($n -eq 0) { return "Wi-Fi の設定はありませんでした（有線のPC、または Wi-Fi が使えない状態）" }
+    $k = if ($WithKey) { "パスワードつき" } else { "パスワードなし。つなぐときに入力が必要" }
+    return "Wi-Fi の設定 $n 件（$k）"
+}
+function Import-MigrationWifi([string]$Src) {
+    $ok = 0; $all = 0
+    foreach ($x in @(Get-ChildItem -LiteralPath $Src -Filter '*.xml' -File -ErrorAction SilentlyContinue)) {
+        $all++
+        $out = Invoke-Netsh ('wlan add profile filename="' + $x.FullName + '" user=all')
+        if ($out -and $out -notmatch 'error|エラー|失敗|오류|not running|実行されていません') { $ok++ }
+    }
+    return "Wi-Fi の設定 $all 件のうち $ok 件を追加しました"
+}
+
+# =====================================================
+# 高速コピー（FastCopy 風の補助ツール）（v1.33.4・v1.34.0 で作り直し）
+# =====================================================
+# データ移行とは別に、単体のコピーツールとして使える。Windows 標準 robocopy を土台に、
+# FastCopy に近い使い勝手（動作モード・差分・除外フィルター・予測完了時間・速度表示）をそろえた。
+#   ・動作モード：差分（無い物だけ）／差分（サイズ・日付違いを上書き）／差分（新しい物だけ）／
+#     全部上書き／同期（コピー先の余分を削除）／移動（コピー後に元を削除）
+#   ・高速化：/MT（複数同時コピー）＋大きいファイルは /J（バッファなし I/O）
+#   ・予測完了時間・速度（MB/s）・経過・残り・件数・容量を表示
+$script:FastCopyModes = @(
+    @{ K = 'diff_new';   Ja = '差分（コピー先に無い物だけ）';           Ko = '차분（대상에 없는 것만）' },
+    @{ K = 'diff_size';  Ja = '差分（サイズ・日付が違う物を上書き）';   Ko = '차분（크기・날짜가 다른 것 덮어쓰기）' },
+    @{ K = 'diff_newer'; Ja = '差分（新しい物だけ上書き）';             Ko = '차분（새 것만 덮어쓰기）' },
+    @{ K = 'overwrite';  Ja = '全部上書き';                            Ko = '전부 덮어쓰기' },
+    @{ K = 'sync';       Ja = '同期（コピー先の余分を削除）';           Ko = '동기화（대상의 여분 삭제）' },
+    @{ K = 'move';       Ja = '移動（コピー後に元を削除）';             Ko = '이동（복사 후 원본 삭제）' }
+)
+
+# v1.34.0：ドラッグ＆ドロップ（管理者で動いていてもエクスプローラーから落とせるよう WM_DROPFILES を使う）と、
+#   一時停止（robocopy を止めておく）だけ C# を使う。画面を開いたときに1回だけコンパイルする。失敗しても他の機能は動く。
+$script:FastCopyNativeOk = $null
+$script:FastCopyNativeSrc = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+namespace PCInfoToolNative {
+    public class FileDrop : NativeWindow {
+        [DllImport("shell32.dll")] static extern void DragAcceptFiles(IntPtr hWnd, bool accept);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint DragQueryFile(IntPtr hDrop, uint iFile, StringBuilder file, uint cch);
+        [DllImport("shell32.dll")] static extern void DragFinish(IntPtr hDrop);
+        [DllImport("user32.dll")] static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint msg, uint action, IntPtr info);
+        public string[] Files = new string[0];
+        public event EventHandler Dropped;
+        public FileDrop(Control c) {
+            AssignHandle(c.Handle);
+            try {
+                ChangeWindowMessageFilterEx(c.Handle, 0x0233, 1, IntPtr.Zero);
+                ChangeWindowMessageFilterEx(c.Handle, 0x004A, 1, IntPtr.Zero);
+                ChangeWindowMessageFilterEx(c.Handle, 0x0049, 1, IntPtr.Zero);
+            } catch { }
+            DragAcceptFiles(c.Handle, true);
+            c.HandleDestroyed += delegate { ReleaseHandle(); };
+        }
+        protected override void WndProc(ref Message m) {
+            if (m.Msg == 0x0233) {
+                List<string> list = new List<string>();
+                uint n = DragQueryFile(m.WParam, 0xFFFFFFFF, null, 0);
+                for (uint i = 0; i < n; i++) {
+                    StringBuilder sb = new StringBuilder(32768);
+                    DragQueryFile(m.WParam, i, sb, (uint)sb.Capacity);
+                    list.Add(sb.ToString());
+                }
+                DragFinish(m.WParam);
+                Files = list.ToArray();
+                EventHandler h = Dropped;
+                if (h != null) h(this, EventArgs.Empty);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+    public static class ProcCtl {
+        [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
+        [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
+        public static bool Suspend(System.Diagnostics.Process p) { try { return NtSuspendProcess(p.Handle) == 0; } catch { return false; } }
+        public static bool Resume(System.Diagnostics.Process p) { try { return NtResumeProcess(p.Handle) == 0; } catch { return false; } }
+    }
+}
+'@
+function Initialize-FastCopyNative {
+    if ($null -ne $script:FastCopyNativeOk) { return $script:FastCopyNativeOk }
+    try {
+        if (-not ('PCInfoToolNative.FileDrop' -as [type])) {
+            Add-Type -TypeDefinition $script:FastCopyNativeSrc -Language CSharp -ReferencedAssemblies @([System.Windows.Forms.Form].Assembly.Location, [System.Drawing.Point].Assembly.Location) -ErrorAction Stop
+        }
+        $script:FastCopyNativeOk = $true
+    } catch { $script:FastCopyNativeOk = $false }
+    return $script:FastCopyNativeOk
+}
+$script:FastCopyCfgPath = Join-Path $script:ConfigDir 'fastcopy.json'
+
+# robocopy のログ（/FP /BYTES）の1ファイル分の行：<TAB>種類<TAB>サイズ<TAB>フルパス
+$script:FcLineRx = New-Object System.Text.RegularExpressions.Regex '(?m)^\uFEFF?[ \t]*([^\t\r\n]*?)[ ]*\t+[ ]*(\d+)\t([^\t\r\n]+)'
+$script:FcPctRx = New-Object System.Text.RegularExpressions.Regex '(\d{1,3}(?:[.,]\d+)?)%'
+$script:FcErrRx = New-Object System.Text.RegularExpressions.Regex '(?m)^[^\r\n]*\(0x[0-9A-Fa-f]{8}\)[^\r\n]*'
+
+# 裏で大きさを数える（画面を止めない）。戻り値：バイト, ファイル数, 途中で打ち切ったか
+$script:FastCopySizeScript = {
+    param([string]$p, [int]$sec)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $b = 0L; $n = 0; $partial = $false
+    try {
+        if ([System.IO.File]::Exists($p)) { $fi = New-Object System.IO.FileInfo $p; return @($fi.Length, 1, $false) }
+        $stack = New-Object System.Collections.Stack; $stack.Push($p)
+        while ($stack.Count -gt 0) {
+            if ($sw.Elapsed.TotalSeconds -gt $sec) { $partial = $true; break }
+            $d = [string]$stack.Pop()
+            try {
+                $di = New-Object System.IO.DirectoryInfo $d
+                foreach ($e in $di.EnumerateFileSystemInfos()) {
+                    if (($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                    if ($e -is [System.IO.DirectoryInfo]) { $stack.Push($e.FullName) } else { $b += $e.Length; $n++ }
+                }
+            } catch {}
+        }
+    } catch {}
+    return @($b, $n, $partial)
+}
+
+# 裏でベリファイ（コピーしたファイルだけを照合）。厳密＝中身もハッシュで比べる
+$script:FastCopyVerifyScript = {
+    param($list, [bool]$strict, $V)
+    $alg = $null
+    try { $alg = [System.Security.Cryptography.MD5]::Create() } catch { $alg = [System.Security.Cryptography.SHA256]::Create() }
+    $hash = {
+        param([string]$path)
+        $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try { return [System.BitConverter]::ToString($alg.ComputeHash($fs)) } finally { $fs.Dispose() }
+    }
+    foreach ($e in $list) {
+        if ($V.Cancel) { break }
+        $V.Cur = [string]$e[1]
+        try {
+            if (-not [System.IO.File]::Exists($e[1])) { [void]$V.Ng.Add("ありません：" + $e[1]) }
+            else {
+                $len = (New-Object System.IO.FileInfo $e[1]).Length
+                if ($len -ne [int64]$e[2]) { [void]$V.Ng.Add(("サイズが違います：{0}（元 {1:N0} → 先 {2:N0} バイト）" -f $e[1], [int64]$e[2], $len)) }
+                elseif ($strict -and [System.IO.File]::Exists($e[0])) {
+                    if ((& $hash $e[0]) -ne (& $hash $e[1])) { [void]$V.Ng.Add("中身が違います：" + $e[1]) } else { $V.Hashed++ }
+                }
+            }
+        } catch { [void]$V.Ng.Add(("確認できません：{0}（{1}）" -f $e[1], $_.Exception.Message)) }
+        $V.Done++; $V.Bytes += [int64]$e[2]
+    }
+    $V.Finished = $true
+}
+
+function Show-FastCopyForm {
+    $isKo = ($script:CurrentLang -eq 'ko')
+    $title = BL "高速コピー" "고속 복사"
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = $title
+    $f.ClientSize = New-Object System.Drawing.Size(760, 734)
+    $f.StartPosition = 'CenterParent'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $true
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5); $f.BackColor = [System.Drawing.Color]::White
+    $gray = [System.Drawing.Color]::FromArgb(100, 110, 120)
+
+    # ----- 動作モード・終了後の動作 -----
+    $lblMode = New-Object System.Windows.Forms.Label
+    $lblMode.Location = New-Object System.Drawing.Point(16, 14); $lblMode.Size = New-Object System.Drawing.Size(90, 22); $lblMode.Text = BL "動作モード" "동작 모드"
+    $cmbMode = New-Object System.Windows.Forms.ComboBox; $cmbMode.DropDownStyle = 'DropDownList'
+    $cmbMode.Location = New-Object System.Drawing.Point(110, 10); $cmbMode.Size = New-Object System.Drawing.Size(330, 26)
+    foreach ($m in $script:FastCopyModes) { [void]$cmbMode.Items.Add($(if ($isKo) { $m.Ko } else { $m.Ja })) }
+    $cmbMode.SelectedIndex = 1
+    $lblAfter = New-Object System.Windows.Forms.Label
+    $lblAfter.Location = New-Object System.Drawing.Point(460, 14); $lblAfter.Size = New-Object System.Drawing.Size(70, 22); $lblAfter.Text = BL "終了後" "종료 후"
+    $cmbAfter = New-Object System.Windows.Forms.ComboBox; $cmbAfter.DropDownStyle = 'DropDownList'
+    $cmbAfter.Location = New-Object System.Drawing.Point(534, 10); $cmbAfter.Size = New-Object System.Drawing.Size(210, 26)
+    [void]$cmbAfter.Items.AddRange(@((BL "何もしない" "아무것도 안 함"), (BL "スリープ" "절전"), (BL "シャットダウン" "시스템 종료")))
+    $cmbAfter.SelectedIndex = 0
+    $f.Controls.AddRange(@($lblMode, $cmbMode, $lblAfter, $cmbAfter))
+
+    # ----- コピー元（サイズ・件数つき、ドラッグ＆ドロップ可） -----
+    $lblSrc = New-Object System.Windows.Forms.Label
+    $lblSrc.Location = New-Object System.Drawing.Point(16, 44); $lblSrc.Size = New-Object System.Drawing.Size(600, 20)
+    $lblSrc.Text = BL "コピー元（ファイル・フォルダーをここへドラッグ＆ドロップしても追加できます）" "복사 원본（파일・폴더를 여기로 드래그 앤 드롭해도 추가됩니다）"
+    $lst = New-Object System.Windows.Forms.ListView
+    $lst.Location = New-Object System.Drawing.Point(16, 66); $lst.Size = New-Object System.Drawing.Size(600, 118)
+    $lst.View = 'Details'; $lst.FullRowSelect = $true; $lst.HideSelection = $false; $lst.MultiSelect = $true
+    [void]$lst.Columns.Add((BL "場所" "위치"), 330)
+    [void]$lst.Columns.Add((BL "種類" "종류"), 70)
+    [void]$lst.Columns.Add((BL "サイズ" "크기"), 100, 'Right')
+    [void]$lst.Columns.Add((BL "ファイル数" "파일 수"), 76, 'Right')
+    $btnAddFolder = New-Object System.Windows.Forms.Button; $btnAddFolder.Location = New-Object System.Drawing.Point(624, 66); $btnAddFolder.Size = New-Object System.Drawing.Size(120, 30); $btnAddFolder.Text = BL "フォルダー追加" "폴더 추가"
+    $btnAddFile = New-Object System.Windows.Forms.Button; $btnAddFile.Location = New-Object System.Drawing.Point(624, 100); $btnAddFile.Size = New-Object System.Drawing.Size(120, 30); $btnAddFile.Text = BL "ファイル追加" "파일 추가"
+    $btnDelSrc = New-Object System.Windows.Forms.Button; $btnDelSrc.Location = New-Object System.Drawing.Point(624, 134); $btnDelSrc.Size = New-Object System.Drawing.Size(120, 28); $btnDelSrc.Text = BL "削除" "삭제"
+    $lblSrcTotal = New-Object System.Windows.Forms.Label
+    $lblSrcTotal.Location = New-Object System.Drawing.Point(16, 188); $lblSrcTotal.Size = New-Object System.Drawing.Size(728, 20); $lblSrcTotal.ForeColor = $gray
+    $f.Controls.AddRange(@($lblSrc, $lst, $btnAddFolder, $btnAddFile, $btnDelSrc, $lblSrcTotal))
+
+    # ----- コピー先（履歴つき・ドラッグ＆ドロップ可・空きと中身のサイズ） -----
+    $lblDst = New-Object System.Windows.Forms.Label
+    $lblDst.Location = New-Object System.Drawing.Point(16, 218); $lblDst.Size = New-Object System.Drawing.Size(90, 22); $lblDst.Text = BL "コピー先" "복사 대상"
+    $cmbDst = New-Object System.Windows.Forms.ComboBox; $cmbDst.DropDownStyle = 'DropDown'
+    $cmbDst.Location = New-Object System.Drawing.Point(110, 214); $cmbDst.Size = New-Object System.Drawing.Size(506, 26)
+    $btnDstBrowse = New-Object System.Windows.Forms.Button; $btnDstBrowse.Location = New-Object System.Drawing.Point(624, 212); $btnDstBrowse.Size = New-Object System.Drawing.Size(120, 30); $btnDstBrowse.Text = BL "参照…" "찾아보기…"
+    $lblDstInfo = New-Object System.Windows.Forms.Label
+    $lblDstInfo.Location = New-Object System.Drawing.Point(110, 244); $lblDstInfo.Size = New-Object System.Drawing.Size(634, 20); $lblDstInfo.ForeColor = $gray
+    $f.Controls.AddRange(@($lblDst, $cmbDst, $btnDstBrowse, $lblDstInfo))
+
+    # ----- オプション（文字が欠けないよう自動サイズで並べる） -----
+    $newFlow = { param([int]$y)
+        $p = New-Object System.Windows.Forms.FlowLayoutPanel
+        $p.Location = New-Object System.Drawing.Point(12, $y); $p.Size = New-Object System.Drawing.Size(736, 30); $p.WrapContents = $false
+        return $p
+    }
+    $newChk = { param([string]$text, [bool]$on)
+        $c = New-Object System.Windows.Forms.CheckBox; $c.AutoSize = $true; $c.Text = $text; $c.Checked = $on
+        $c.Margin = New-Object System.Windows.Forms.Padding(3, 4, 10, 0)
+        return $c
+    }
+    $newLbl = { param([string]$text)
+        $l = New-Object System.Windows.Forms.Label; $l.AutoSize = $true; $l.Text = $text
+        $l.Margin = New-Object System.Windows.Forms.Padding(3, 7, 2, 0)
+        return $l
+    }
+    $row1 = & $newFlow 270
+    $chkFast = & $newChk (BL "高速化（同時コピー）" "고속화（동시 복사）") $true
+    $chkJ = & $newChk (BL "大きいファイル最適化" "큰 파일 최적화") $true
+    $lblMt = & $newLbl (BL "同時数" "동시수")
+    $numMt = New-Object System.Windows.Forms.NumericUpDown; $numMt.Size = New-Object System.Drawing.Size(56, 26); $numMt.Minimum = 1; $numMt.Maximum = 128; $numMt.Value = 16
+    $numMt.Margin = New-Object System.Windows.Forms.Padding(0, 3, 12, 0)
+    $chkSub = & $newChk (BL "空のフォルダーも作る" "빈 폴더도 생성") $true
+    $row1.Controls.AddRange(@($chkFast, $chkJ, $lblMt, $numMt, $chkSub))
+    $row2 = & $newFlow 300
+    $chkHidden = & $newChk (BL "隠し・システムを除外" "숨김・시스템 제외") $false
+    $chkAcl = & $newChk (BL "アクセス権もコピー" "액세스 권한도 복사") $false
+    $chkLow = & $newChk (BL "控えめに動かす" "낮은 우선순위") $false
+    $lblVer = & $newLbl (BL "ベリファイ" "베리파이")
+    $cmbVerify = New-Object System.Windows.Forms.ComboBox; $cmbVerify.DropDownStyle = 'DropDownList'; $cmbVerify.Size = New-Object System.Drawing.Size(170, 26)
+    $cmbVerify.Margin = New-Object System.Windows.Forms.Padding(0, 3, 0, 0)
+    [void]$cmbVerify.Items.AddRange(@((BL "しない" "안 함"), (BL "簡易（有無・サイズ）" "간이（유무・크기）"), (BL "厳密（中身もハッシュ）" "엄밀（내용 해시）")))
+    $cmbVerify.SelectedIndex = 0
+    $row2.Controls.AddRange(@($chkHidden, $chkAcl, $chkLow, $lblVer, $cmbVerify))
+    $f.Controls.AddRange(@($row1, $row2))
+    $tip = New-Object System.Windows.Forms.ToolTip
+    $tip.SetToolTip($chkAcl, (BL "NTFS のアクセス権（誰が開けるか）もそのまま写します。別のPC・別のユーザーへ移すときは外したままがおすすめ。" "NTFS 액세스 권한도 그대로 복사합니다. 다른 PC로 옮길 때는 끄는 것을 권장."))
+    $tip.SetToolTip($chkLow, (BL "コピーの優先度を下げて、作業中のPCが重くならないようにします（少し遅くなります）。" "복사 우선순위를 낮춰 PC가 느려지지 않게 합니다（조금 느려집니다）."))
+    $tip.SetToolTip($cmbVerify, (BL "コピーしたファイルだけを照合します。厳密は中身まで比べるので時間がかかります。" "복사한 파일만 대조합니다. 엄밀은 내용까지 비교하므로 시간이 걸립니다."))
+
+    # ----- 除外フィルター -----
+    $lblEx = New-Object System.Windows.Forms.Label; $lblEx.Location = New-Object System.Drawing.Point(16, 340); $lblEx.Size = New-Object System.Drawing.Size(90, 22); $lblEx.Text = BL "除外" "제외"
+    $txtEx = New-Object System.Windows.Forms.TextBox; $txtEx.Location = New-Object System.Drawing.Point(110, 336); $txtEx.Size = New-Object System.Drawing.Size(634, 26)
+    $txtEx.Text = '*.tmp ~$* Thumbs.db desktop.ini'
+    $lblExHint = New-Object System.Windows.Forms.Label; $lblExHint.Location = New-Object System.Drawing.Point(110, 362); $lblExHint.Size = New-Object System.Drawing.Size(634, 18); $lblExHint.ForeColor = [System.Drawing.Color]::FromArgb(130, 140, 150)
+    $lblExHint.Text = BL "スペース区切り。ワイルドカード可（例：*.tmp *.log node_modules）。フォルダー名もここに書けます。" "공백 구분. 와일드카드 가능（예：*.tmp *.log node_modules）. 폴더명도 가능."
+    $f.Controls.AddRange(@($lblEx, $txtEx, $lblExHint))
+
+    # ----- 進み具合（エクスプローラーのコピー画面ふう） -----
+    $lblHead = New-Object System.Windows.Forms.Label; $lblHead.Location = New-Object System.Drawing.Point(16, 388); $lblHead.Size = New-Object System.Drawing.Size(728, 20); $lblHead.AutoEllipsis = $true
+    $lblPct = New-Object System.Windows.Forms.Label; $lblPct.Location = New-Object System.Drawing.Point(14, 408); $lblPct.Size = New-Object System.Drawing.Size(728, 32)
+    $lblPct.Font = New-Object System.Drawing.Font("Yu Gothic UI", 14); $lblPct.ForeColor = [System.Drawing.Color]::FromArgb(20, 60, 120)
+    $pic = New-Object System.Windows.Forms.PictureBox; $pic.Location = New-Object System.Drawing.Point(16, 442); $pic.Size = New-Object System.Drawing.Size(728, 84); $pic.BackColor = [System.Drawing.Color]::White
+    $lblName = New-Object System.Windows.Forms.Label; $lblName.Location = New-Object System.Drawing.Point(16, 530); $lblName.Size = New-Object System.Drawing.Size(728, 20); $lblName.AutoEllipsis = $true
+    $lblRemain = New-Object System.Windows.Forms.Label; $lblRemain.Location = New-Object System.Drawing.Point(16, 550); $lblRemain.Size = New-Object System.Drawing.Size(728, 20)
+    $lblItems = New-Object System.Windows.Forms.Label; $lblItems.Location = New-Object System.Drawing.Point(16, 570); $lblItems.Size = New-Object System.Drawing.Size(728, 20); $lblItems.ForeColor = $gray
+    $f.Controls.AddRange(@($lblHead, $lblPct, $pic, $lblName, $lblRemain, $lblItems))
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = 'Vertical'; $tb.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 250)
+    $tb.Location = New-Object System.Drawing.Point(16, 594); $tb.Size = New-Object System.Drawing.Size(728, 86)
+    $f.Controls.Add($tb)
+    $addLog = { param($t) $tb.AppendText((UiText ([string]$t)) + "`r`n") }
+
+    # ----- ボタン -----
+    $btnRun = New-Object System.Windows.Forms.Button; $btnRun.Location = New-Object System.Drawing.Point(16, 688); $btnRun.Size = New-Object System.Drawing.Size(150, 36); $btnRun.Text = BL "コピー開始" "복사 시작"
+    $btnRun.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnRun.ForeColor = [System.Drawing.Color]::White; $btnRun.FlatStyle = 'Flat'
+    $btnPause = New-Object System.Windows.Forms.Button; $btnPause.Location = New-Object System.Drawing.Point(172, 688); $btnPause.Size = New-Object System.Drawing.Size(100, 36); $btnPause.Text = BL "一時停止" "일시정지"; $btnPause.Enabled = $false
+    $btnStop = New-Object System.Windows.Forms.Button; $btnStop.Location = New-Object System.Drawing.Point(278, 688); $btnStop.Size = New-Object System.Drawing.Size(90, 36); $btnStop.Text = BL "中止" "중지"; $btnStop.Enabled = $false
+    $btnLog = New-Object System.Windows.Forms.Button; $btnLog.Location = New-Object System.Drawing.Point(374, 688); $btnLog.Size = New-Object System.Drawing.Size(110, 36); $btnLog.Text = BL "ログを開く" "로그 열기"; $btnLog.Enabled = $false
+    $btnClose = New-Object System.Windows.Forms.Button; $btnClose.Location = New-Object System.Drawing.Point(644, 688); $btnClose.Size = New-Object System.Drawing.Size(100, 36); $btnClose.Text = BL "閉じる" "닫기"
+    $btnClose.Add_Click({ $f.Close() })
+    $f.Controls.AddRange(@($btnRun, $btnPause, $btnStop, $btnLog, $btnClose))
+
+    $J = @{
+        Running = $false; Phase = ''; ScanNeed = $false; Over = $false; ModeKey = ''; Steps = @(); Index = -1; Proc = $null
+        Log = ''; ScanLog = ''; CurLog = ''; LastLog = ''; LogPos = 0L; LogRest = ''
+        Done = 0L; StepDone = 0L; StepFiles = 0; Files = 0; CurFile = ''; CurSize = 0L; CurPct = 0.0
+        Total = 0L; TotalFiles = 0; ScanBytes = 0L; ScanFiles = 0; Extra = 0; ExtraBytes = 0L
+        Errors = 0; ErrSeen = (New-Object 'System.Collections.Generic.HashSet[string]'); Cancel = $false; InTick = $false
+        Started = $null; Paused = $false; PausedAt = $null; PausedTotal = 0.0
+        Results = (New-Object System.Collections.ArrayList); Copied = (New-Object System.Collections.ArrayList)
+        Verify = 'none'; V = $null; VPs = $null; VH = $null; Low = $false
+        Samples = (New-Object System.Collections.ArrayList); Bins = (New-Object 'double[]' 401); BinSet = (New-Object 'bool[]' 401); HistMax = 0.0
+        Pct = 0.0; Spd = 0.0; DestSize = $null; DestDirty = $null; Drops = @(); SrcText = ''
+    }
+    $SizeMap = @{}
+    $SZ = @{ Queue = (New-Object System.Collections.Queue); PS = $null; H = $null; Target = $null }
+
+    $fmtGB = { param([int64]$b) if ($b -ge 1GB) { "{0:N1} GB" -f ($b / 1GB) } elseif ($b -ge 1MB) { "{0:N0} MB" -f ($b / 1MB) } else { "{0:N0} KB" -f ($b / 1KB) } }
+    $fmtSpd = { param([double]$b) if ($b -ge 1GB) { "{0:N2} GB" -f ($b / 1GB) } elseif ($b -ge 1MB) { "{0:N1} MB" -f ($b / 1MB) } else { "{0:N0} KB" -f ($b / 1KB) } }
+    $fmtSpan = { param($sec) if ($null -eq $sec -or $sec -lt 0 -or [double]::IsInfinity([double]$sec) -or [double]::IsNaN([double]$sec)) { return '—' } $ts = [TimeSpan]::FromSeconds([math]::Round([double]$sec)); if ($ts.TotalHours -ge 1) { '{0}:{1:00}:{2:00}' -f [int][math]::Floor($ts.TotalHours), $ts.Minutes, $ts.Seconds } else { '{0}:{1:00}' -f $ts.Minutes, $ts.Seconds } }
+    $fmtEta = { param($sec)
+        if ($null -eq $sec -or $sec -lt 0 -or [double]::IsInfinity([double]$sec) -or [double]::IsNaN([double]$sec)) { return (BL "計算中…" "계산 중…") }
+        $s = [int][math]::Round([double]$sec)
+        if ($s -lt 10) { return (BL "まもなく" "곧") }
+        if ($s -lt 60) { return ((BL "約 {0} 秒" "약 {0}초") -f $s) }
+        if ($s -lt 3600) { return ((BL "約 {0} 分 {1} 秒" "약 {0}분 {1}초") -f [int][math]::Floor($s / 60), ($s % 60)) }
+        return ((BL "約 {0} 時間 {1} 分" "약 {0}시간 {1}분") -f [int][math]::Floor($s / 3600), [int][math]::Floor(($s % 3600) / 60))
+    }
+    $elapsed = {
+        if (-not $J.Started) { return 0.0 }
+        $s = ((Get-Date) - $J.Started).TotalSeconds - $J.PausedTotal
+        if ($J.Paused -and $J.PausedAt) { $s -= ((Get-Date) - $J.PausedAt).TotalSeconds }
+        return [math]::Max(0.0, $s)
+    }
+
+    # ----- グラフ（横＝進み具合、縦＝速さ。エクスプローラーと同じ見せ方） -----
+    $brDone = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(214, 240, 214))
+    $brSpd = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(150, 70, 170, 70))
+    $brDoneP = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(250, 238, 190))
+    $brSpdP = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(150, 210, 160, 40))
+    $penGrid = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(232, 236, 240))
+    $penLine = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(30, 90, 30)); $penLine.Width = 1.5
+    $penBorder = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(190, 198, 206))
+    $fntGraph = New-Object System.Drawing.Font("Yu Gothic UI", 9)
+    $pic.Add_Paint({ param($s, $e)
+        $g = $e.Graphics; $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $w = $s.ClientSize.Width; $h = $s.ClientSize.Height
+        $g.Clear([System.Drawing.Color]::White)
+        $px = [int]($w * [math]::Min(100.0, $J.Pct) / 100.0)
+        if ($px -gt 0) { $g.FillRectangle($(if ($J.Paused) { $brDoneP } else { $brDone }), 0, 0, $px, $h) }
+        foreach ($k in 1..3) { $yy = [int]($h * $k / 4); $g.DrawLine($penGrid, 0, $yy, $w, $yy) }
+        $max = [math]::Max($J.HistMax * 1.25, 1.0)
+        $pts = New-Object 'System.Collections.Generic.List[System.Drawing.PointF]'
+        $lastX = 0.0
+        for ($i = 0; $i -le 400; $i++) {
+            if (-not $J.BinSet[$i]) { continue }
+            $x = [float]($w * $i / 400.0); $y = [float]($h - ($h - 6) * $J.Bins[$i] / $max)
+            if ($pts.Count -eq 0) { $pts.Add((New-Object System.Drawing.PointF ($x, [float]$h))) }
+            $pts.Add((New-Object System.Drawing.PointF ($x, $y))); $lastX = $x
+        }
+        if ($pts.Count -ge 3) { $pts.Add((New-Object System.Drawing.PointF ([float]$lastX, [float]$h))); $g.FillPolygon($(if ($J.Paused) { $brSpdP } else { $brSpd }), $pts.ToArray()) }
+        if ($J.Phase -eq 'copy' -and $J.Spd -gt 0) {
+            $y = [float]($h - ($h - 6) * $J.Spd / $max)
+            $g.DrawLine($penLine, [float]0, $y, [float]$w, $y)
+            $txt = (BL "速度：" "속도：") + (& $fmtSpd $J.Spd) + (BL "/秒" "/초")
+            $sz = $g.MeasureString($txt, $fntGraph)
+            $ty = [math]::Max(1.0, $y - $sz.Height - 1)
+            $g.DrawString($txt, $fntGraph, [System.Drawing.Brushes]::Black, [float]($w - $sz.Width - 4), [float]$ty)
+        }
+        $g.DrawRectangle($penBorder, 0, 0, $w - 1, $h - 1)
+    })
+
+    # ----- 所要時間の目安（実際にコピーした速さを覚えていればそれを使う） -----
+    $Speeds = @{}
+    $speedKey = { param([string]$d)
+        if (-not $d) { return $null }
+        if ($d -match '^(\\\\[^\\]+\\[^\\]+)') { return $Matches[1].ToLower() }
+        if ($d -match '^([A-Za-z]):') { return ($Matches[1].ToUpper() + ':') }
+        return $null
+    }
+    $estimate = { param([int64]$b, [int]$n)
+        $d = $cmbDst.Text.Trim().Trim('"')
+        $k = & $speedKey $d
+        if ($k -and $Speeds.ContainsKey($k) -and [double]$Speeds[$k] -gt 0) { return ($b / [double]$Speeds[$k]) + ($n * 0.001) }
+        $bw = 120MB
+        try {
+            if ($d -match '^\\\\') { $bw = 40MB }
+            else {
+                $dv = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($d))
+                switch ([string]$dv.DriveType) { 'Removable' { $bw = 30MB } 'Network' { $bw = 40MB } default { $bw = 120MB } }
+            }
+        } catch {}
+        $per = if ($chkFast.Checked) { 0.003 } else { 0.015 }
+        return ($b / $bw) + ($n * $per)
+    }
+
+    # ----- コピー元・コピー先のサイズ（裏で数える） -----
+    $updateTotals = {
+        $b = 0L; $n = 0; $pending = 0; $partial = $false
+        foreach ($it in $lst.Items) {
+            $r = $SizeMap[([string]$it.Tag).ToLower()]
+            if ($r) { $b += [int64]$r[0]; $n += [int]$r[1]; if ($r[2]) { $partial = $true } } else { $pending++ }
+        }
+        if ($lst.Items.Count -eq 0) { $lblSrcTotal.Text = BL "コピー元はまだありません。［フォルダー追加］か、ドラッグ＆ドロップで追加してください。" "복사 원본이 없습니다. ［폴더 추가］또는 드래그 앤 드롭으로 추가하세요."; return }
+        $t = (BL "コピー元：{0}{1}・{2:N0} ファイル（{3} 項目）" "복사 원본：{0}{1}・{2:N0} 파일（{3} 항목）") -f (& $fmtGB $b), $(if ($partial) { BL " 以上" " 이상" } else { '' }), $n, $lst.Items.Count
+        if ($pending) { $t += BL "　…計算中" "　…계산 중" }
+        elseif ($b -gt 0 -and $cmbDst.Text.Trim()) {
+            $sec = & $estimate $b $n
+            $t += (BL "　｜　目安：{0}{1}（{2} ごろ終了）" "　｜　예상：{0}{1}（{2}쯤 완료）") -f (& $fmtEta $sec), $(if ($partial) { BL " 以上" " 이상" } else { '' }), (Get-Date).AddSeconds($sec).ToString('H:mm')
+        }
+        $lblSrcTotal.Text = $t
+    }
+    $updateDestInfo = {
+        $d = $cmbDst.Text.Trim()
+        if (-not $d) { $lblDstInfo.Text = ''; return }
+        $parts = @()
+        try {
+            if ($d -notmatch '^\\\\') {
+                $root = [System.IO.Path]::GetPathRoot($d)
+                if ($root) {
+                    $dv = New-Object System.IO.DriveInfo ($root)
+                    if ($dv.IsReady) { $parts += ((BL "{0} の空き {1} / 全体 {2}（{3}）" "{0} 여유 {1} / 전체 {2}（{3}）") -f $dv.Name, (& $fmtGB $dv.AvailableFreeSpace), (& $fmtGB $dv.TotalSize), $dv.DriveFormat) }
+                }
+            }
+        } catch {}
+        $exists = $false; try { $exists = [System.IO.Directory]::Exists($d) } catch {}
+        if ($exists) { $parts += ((BL "このフォルダーの中身：{0}" "이 폴더 내용：{0}") -f $(if ($J.DestSize) { $J.DestSize } else { BL "計算中…" "계산 중…" })) }
+        else { $parts += (BL "フォルダーはまだありません（コピー時に作ります）" "폴더가 아직 없습니다（복사 시 생성）") }
+        $lblDstInfo.Text = $parts -join '　｜　'
+    }
+    $applySize = { param($target, $r)
+        $ok = ($r -and @($r).Count -ge 3)
+        if ($target -is [System.Windows.Forms.ListViewItem]) {
+            $key = ([string]$target.Tag).ToLower()
+            if ($ok) { $SizeMap[$key] = @([int64]$r[0], [int]$r[1], [bool]$r[2]) } else { $SizeMap[$key] = @(0L, 0, $true) }
+            if ($target.ListView) {
+                $v = $SizeMap[$key]
+                $target.SubItems[2].Text = (& $fmtGB $v[0]) + $(if ($v[2]) { BL " 以上" " 이상" } else { '' })
+                $target.SubItems[3].Text = "{0:N0}" -f $v[1]
+            }
+            & $updateTotals
+        } elseif ($target -is [string] -and $target -ieq $cmbDst.Text.Trim()) {
+            $J.DestSize = if ($ok) { ((& $fmtGB ([int64]$r[0])) + $(if ($r[2]) { BL " 以上" " 이상" } else { '' }) + ((BL "（{0:N0} ファイル）" "（{0:N0} 파일）") -f [int]$r[1])) } else { '—' }
+            & $updateDestInfo
+        }
+    }
+    $tmSz = New-Object System.Windows.Forms.Timer; $tmSz.Interval = 300
+    $tmSz.Add_Tick({
+        if ($SZ.PS) {
+            if (-not $SZ.H.IsCompleted) { return }
+            $r = $null; try { $r = @($SZ.PS.EndInvoke($SZ.H)) } catch {}
+            try { $SZ.PS.Dispose() } catch {}
+            $SZ.PS = $null
+            & $applySize $SZ.Target $r
+            $SZ.Target = $null
+        }
+        if ($SZ.Queue.Count -eq 0) { $tmSz.Stop(); return }
+        $q = $SZ.Queue.Dequeue()
+        $SZ.Target = $q[0]
+        try {
+            $ps = [powershell]::Create()
+            [void]$ps.AddScript($script:FastCopySizeScript.ToString()).AddArgument([string]$q[1]).AddArgument(45)
+            $SZ.PS = $ps; $SZ.H = $ps.BeginInvoke()
+        } catch { $SZ.PS = $null; & $applySize $SZ.Target $null; $SZ.Target = $null }
+    })
+    $queueSize = { param($target, [string]$path) $SZ.Queue.Enqueue(@($target, $path)); if (-not $tmSz.Enabled) { $tmSz.Start() } }
+
+    $addSrcItem = { param([string]$p)
+        if (-not $p) { return }
+        $p = $p.Trim().Trim('"')
+        if ($p -match '^[A-Za-z]:$') { $p += '\' }
+        foreach ($it in $lst.Items) { if ([string]$it.Tag -ieq $p) { return } }
+        $isDir = $false; $isFile = $false
+        try { $isDir = [System.IO.Directory]::Exists($p); $isFile = [System.IO.File]::Exists($p) } catch {}
+        if (-not $isDir -and -not $isFile) { & $addLog ("－ 見つかりません：" + $p); return }
+        $it = New-Object System.Windows.Forms.ListViewItem ([string]$p)
+        $it.Tag = $p
+        [void]$it.SubItems.Add($(if ($isDir) { BL "フォルダー" "폴더" } else { BL "ファイル" "파일" }))
+        [void]$it.SubItems.Add((BL "計算中…" "계산 중…"))
+        [void]$it.SubItems.Add('')
+        [void]$lst.Items.Add($it)
+        $SizeMap.Remove($p.ToLower())
+        & $queueSize $it $p
+    }
+    $addSources = { param($paths) foreach ($p in @($paths)) { & $addSrcItem ([string]$p) }; & $updateTotals }
+    $setDestFrom = { param($paths)
+        foreach ($p in @($paths)) {
+            $p = ([string]$p).Trim()
+            if (-not $p) { continue }
+            if ([System.IO.File]::Exists($p)) { $p = Split-Path $p -Parent }
+            if ([System.IO.Directory]::Exists($p)) { $cmbDst.Text = $p; return }
+        }
+    }
+
+    $btnAddFolder.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        if ($fb.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { & $addSources @($fb.SelectedPath) }
+    })
+    $btnAddFile.Add_Click({
+        $od = New-Object System.Windows.Forms.OpenFileDialog; $od.Multiselect = $true
+        if ($od.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { & $addSources $od.FileNames }
+    })
+    $delSelected = {
+        for ($i = $lst.SelectedIndices.Count - 1; $i -ge 0; $i--) { $lst.Items.RemoveAt($lst.SelectedIndices[$i]) }
+        & $updateTotals
+    }
+    $btnDelSrc.Add_Click({ & $delSelected })
+    $lst.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Delete -and $lst.Enabled) { & $delSelected } })
+    $btnDstBrowse.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        try { if ($cmbDst.Text.Trim()) { $fb.SelectedPath = $cmbDst.Text.Trim() } } catch {}
+        if ($fb.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { $cmbDst.Text = $fb.SelectedPath }
+    })
+    # コピー先が変わったら少し待ってから空き容量・中身のサイズを出す
+    $tmDst = New-Object System.Windows.Forms.Timer; $tmDst.Interval = 300
+    $tmDst.Add_Tick({
+        if (-not $J.DestDirty -or ((Get-Date) - $J.DestDirty).TotalMilliseconds -lt 600) { return }
+        $tmDst.Stop(); $J.DestDirty = $null
+        & $updateDestInfo
+        if (-not $J.Running) { & $updateTotals }
+        $d = $cmbDst.Text.Trim()
+        $exists = $false; try { $exists = [bool]$d -and [System.IO.Directory]::Exists($d) } catch {}
+        if ($exists) { & $queueSize ([string]$d) $d }
+    })
+    $cmbDst.Add_TextChanged({ $J.DestSize = $null; $J.DestDirty = Get-Date; if (-not $tmDst.Enabled) { $tmDst.Start() } })
+    $cmbDst.Add_SelectedIndexChanged({ $J.DestSize = $null; $J.DestDirty = Get-Date; if (-not $tmDst.Enabled) { $tmDst.Start() } })
+
+    # ----- 設定とコピー先の履歴を覚える（FastCopy のジョブ・履歴の代わり） -----
+    try {
+        if (Test-Path -LiteralPath $script:FastCopyCfgPath) {
+            $cfg = Get-Content -LiteralPath $script:FastCopyCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $cfg.Mode -and [int]$cfg.Mode -ge 0 -and [int]$cfg.Mode -lt $cmbMode.Items.Count) { $cmbMode.SelectedIndex = [int]$cfg.Mode }
+            foreach ($h in @($cfg.DestHistory)) { if ($h) { [void]$cmbDst.Items.Add([string]$h) } }
+            if ($null -ne $cfg.Exclude) { $txtEx.Text = [string]$cfg.Exclude }
+            foreach ($pair in @(@($chkFast, 'Fast'), @($chkJ, 'Big'), @($chkSub, 'Empty'), @($chkHidden, 'Hidden'), @($chkAcl, 'Acl'), @($chkLow, 'Low'))) {
+                $v = $cfg.($pair[1]); if ($null -ne $v) { $pair[0].Checked = [bool]$v }
+            }
+            if ($cfg.Mt) { $numMt.Value = [math]::Max(1, [math]::Min(128, [int]$cfg.Mt)) }
+            if ($cfg.Speeds) { foreach ($pp in $cfg.Speeds.PSObject.Properties) { try { $Speeds[[string]$pp.Name] = [double]$pp.Value } catch {} } }
+            if ($null -ne $cfg.Verify -and [int]$cfg.Verify -ge 0 -and [int]$cfg.Verify -lt $cmbVerify.Items.Count) { $cmbVerify.SelectedIndex = [int]$cfg.Verify }
+        }
+    } catch {}
+    $saveCfg = {
+        try {
+            $d = $cmbDst.Text.Trim()
+            $hist = New-Object System.Collections.ArrayList
+            if ($d) { [void]$hist.Add($d) }
+            foreach ($x in @($cmbDst.Items)) { if ($hist.Count -ge 10) { break }; $sx = [string]$x; if ($sx -and -not ($hist -contains $sx)) { [void]$hist.Add($sx) } }
+            $o = [ordered]@{
+                Mode = $cmbMode.SelectedIndex; DestHistory = @($hist); Exclude = $txtEx.Text
+                Fast = $chkFast.Checked; Big = $chkJ.Checked; Mt = [int]$numMt.Value; Empty = $chkSub.Checked
+                Hidden = $chkHidden.Checked; Acl = $chkAcl.Checked; Low = $chkLow.Checked; Verify = $cmbVerify.SelectedIndex; Speeds = $Speeds
+            }
+            if (-not (Test-Path -LiteralPath $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
+            $o | ConvertTo-Json -Depth 3 | Out-File -FilePath $script:FastCopyCfgPath -Encoding UTF8 -Force
+            $cmbDst.BeginUpdate(); $cmbDst.Items.Clear(); foreach ($x in $hist) { [void]$cmbDst.Items.Add($x) }; $cmbDst.EndUpdate()
+            $cmbDst.Text = $d
+        } catch {}
+    }
+
+    $setUi = { param([bool]$run)
+        $btnRun.Enabled = -not $run; $btnStop.Enabled = $run; $btnClose.Enabled = -not $run
+        $btnPause.Enabled = ($run -and [bool]$script:FastCopyNativeOk)
+        if (-not $run) { $btnPause.Text = BL "一時停止" "일시정지" }
+        foreach ($c in @($cmbMode, $lst, $btnAddFolder, $btnAddFile, $btnDelSrc, $cmbDst, $btnDstBrowse, $row1, $row2, $txtEx)) { $c.Enabled = -not $run }
+        $btnLog.Enabled = [bool]($J.LastLog -and (Test-Path -LiteralPath $J.LastLog))
+    }
+
+    # ----- robocopy のログを少しずつ読む -----
+    $readLog = {
+        if (-not $J.CurLog -or -not (Test-Path -LiteralPath $J.CurLog)) { return }
+        $fs = $null
+        try {
+            $fs = [System.IO.File]::Open($J.CurLog, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            if ($fs.Length -le $J.LogPos) { return }
+            $fs.Position = $J.LogPos
+            $len = [int][math]::Min($fs.Length - $J.LogPos, 8MB); $len -= ($len % 2)
+            if ($len -le 0) { return }
+            $buf = New-Object byte[] $len; $n = $fs.Read($buf, 0, $len); $n -= ($n % 2); $J.LogPos += $n
+            # 進み具合（%）は CR だけで区切られて次の行とつながることがあるので、改行をそろえてから読む
+            $full = ($J.LogRest + [System.Text.Encoding]::Unicode.GetString($buf, 0, $n)).Replace("`r`n", "`n").Replace("`r", "`n")
+            $cut = $full.LastIndexOf("`n")
+            if ($cut -lt 0) { $J.LogRest = $full; $text = '' } else { $J.LogRest = $full.Substring($cut + 1); $text = $full.Substring(0, $cut) }
+            $lastEnd = -1
+            foreach ($m in $script:FcLineRx.Matches($text)) {
+                $lastEnd = $m.Index + $m.Length
+                $size = [int64]$m.Groups[2].Value
+                if ($m.Groups[1].Value -match '\*EXTRA') { if ($J.Phase -eq 'scan') { $J.Extra++; $J.ExtraBytes += $size }; continue }
+                if ($J.Phase -eq 'scan') { $J.ScanBytes += $size; $J.ScanFiles++; continue }
+                $path = ($m.Groups[3].Value -replace '\s+\d{1,3}(?:[.,]\d+)?%.*$', '').Trim()
+                $J.StepDone += $J.CurSize
+                $J.CurFile = $path; $J.CurSize = $size; $J.CurPct = 0.0
+                $J.StepFiles++; $J.Files++
+                if ($J.Verify -ne 'none') { [void]$J.Copied.Add(@($J.Index, $path, $size)) }
+            }
+            if ($J.Phase -eq 'copy') {
+                $tail = if ($lastEnd -ge 0) { $full.Substring($lastEnd) } else { $full }
+                $pm = $script:FcPctRx.Matches($tail)
+                if ($pm.Count -gt 0) { try { $J.CurPct = [double]($pm[$pm.Count - 1].Groups[1].Value -replace ',', '.') } catch {} }
+                foreach ($em in $script:FcErrRx.Matches($text)) {
+                    $msg = ($em.Value -replace '^\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s*', '').Trim()
+                    if ($J.ErrSeen.Add($msg)) { $J.Errors++; if ($J.ErrSeen.Count -le 30) { & $addLog ("　エラー：" + $msg) } elseif ($J.ErrSeen.Count -eq 31) { & $addLog "　（エラーが多いので、続きはログで確認してください）" } }
+                }
+            }
+        } catch {} finally { if ($fs) { $fs.Dispose() } }
+    }
+
+    $updateScan = {
+        $lblPct.Text = BL "準備中（コピーが必要な分を数えています）…" "준비 중（복사할 양을 세는 중）…"
+        $st = $J.Steps[$J.Index]
+        $lblName.Text = (BL "調べています：" "조사 중：") + $st.Name
+        $lblRemain.Text = (BL "コピーするもの：{0:N0} ファイル・{1}" "복사할 것：{0:N0} 파일・{1}") -f $J.ScanFiles, (& $fmtGB $J.ScanBytes)
+        $lblItems.Text = (BL "({0}/{1}) 経過 {2}" "({0}/{1}) 경과 {2}") -f ($J.Index + 1), $J.Steps.Count, (& $fmtSpan (& $elapsed))
+    }
+    $updateProgress = {
+        $now = Get-Date
+        $cur = $J.Done + $J.StepDone + [int64]($J.CurSize * [math]::Min(100.0, $J.CurPct) / 100.0)
+        if ($J.Total -gt 0 -and $cur -gt $J.Total) { $cur = $J.Total }
+        $el = & $elapsed
+        if (-not $J.Paused) {
+            [void]$J.Samples.Add(@($now, $cur))
+            while ($J.Samples.Count -gt 2 -and ($now - $J.Samples[0][0]).TotalSeconds -gt 3) { $J.Samples.RemoveAt(0) }
+        }
+        $spd = 0.0
+        if ($J.Samples.Count -ge 2) {
+            $a = $J.Samples[0]; $z = $J.Samples[$J.Samples.Count - 1]
+            $dt = ($z[0] - $a[0]).TotalSeconds
+            if ($dt -gt 0) { $spd = [math]::Max(0.0, ($z[1] - $a[1]) / $dt) }
+        }
+        $avg = if ($el -gt 0) { $cur / $el } else { 0.0 }
+        $pct = if ($J.Total -gt 0) { [math]::Min(100.0, 100.0 * $cur / $J.Total) } else { 100.0 }
+        if (-not $J.Paused -and $el -gt 1) {
+            $bin = [int][math]::Floor($pct * 4); if ($bin -gt 400) { $bin = 400 }
+            $J.Bins[$bin] = $spd; $J.BinSet[$bin] = $true
+            if ($spd -gt $J.HistMax) { $J.HistMax = $spd }
+        }
+        $J.Pct = $pct; $J.Spd = $spd
+        $basis = if ($spd -gt 0 -and $avg -gt 0) { ($spd + $avg) / 2 } elseif ($avg -gt 0) { $avg } else { $spd }
+        $remain = [math]::Max(0, $J.Total - $cur)
+        $eta = if ($basis -gt 0) { $remain / $basis } else { -1 }
+        if ($J.Paused) { $lblPct.Text = (BL "{0:N0}% 完了（一時停止中）" "{0:N0}% 완료（일시정지）") -f [math]::Floor($pct) }
+        else { $lblPct.Text = (BL "{0:N0}% 完了" "{0:N0}% 완료") -f [math]::Floor($pct) }
+        $leaf = if ($J.CurFile) { Split-Path $J.CurFile -Leaf } else { '' }
+        $lblName.Text = (BL "名前：" "이름：") + $leaf
+        if ($J.Paused) { $lblRemain.Text = BL "残り時間：一時停止中" "남은 시간：일시정지" }
+        else {
+            $endAt = if ($eta -ge 0) { (BL "（完了予定 {0}）" "（완료 예정 {0}）") -f $now.AddSeconds($eta).ToString('H:mm') } else { '' }
+            $lblRemain.Text = (BL "残り時間：" "남은 시간：") + (& $fmtEta $eta) + $endAt
+        }
+        $lblItems.Text = (BL "残りの項目：{0:N0}（{1}）　｜　{2} / {3}　｜　経過 {4}　｜　平均 {5}/秒" "남은 항목：{0:N0}（{1}）　｜　{2} / {3}　｜　경과 {4}　｜　평균 {5}/초") -f [math]::Max(0, $J.TotalFiles - $J.Files), (& $fmtGB $remain), (& $fmtGB $cur), (& $fmtGB $J.Total), (& $fmtSpan $el), (& $fmtSpd $avg)
+        $pic.Invalidate()
+    }
+
+    $doAfter = {
+        $k = $cmbAfter.SelectedIndex
+        if ($k -eq 1) {
+            & $addLog "終了後の動作：スリープします"
+            [System.Windows.Forms.Application]::DoEvents()
+            try { [void][System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false) } catch { & $addLog ("スリープできませんでした：" + $_.Exception.Message) }
+        } elseif ($k -eq 2) {
+            $sd = Join-Path $env:SystemRoot 'System32\shutdown.exe'
+            try { Start-Process -FilePath $sd -ArgumentList '/s /t 90' -WindowStyle Hidden } catch {}
+            & $addLog "終了後の動作：90 秒後にシャットダウンします"
+            $r = $script:UiMsg.Show($f, "コピーが終わりました。90 秒後にシャットダウンします。`r`n取り消すときは［キャンセル］を押してください。", $title, [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($r -eq [System.Windows.Forms.DialogResult]::Cancel) { try { Start-Process -FilePath $sd -ArgumentList '/a' -WindowStyle Hidden } catch {}; & $addLog "シャットダウンを取り消しました" }
+        }
+    }
+
+    $finish = { param([string]$how)
+        $tm.Stop(); $J.Running = $false
+        if ($J.Proc) { try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {}; try { $J.Proc.Dispose() } catch {}; $J.Proc = $null }
+        if ($J.VPs) { try { $J.V.Cancel = $true; $J.VPs.Stop(); $J.VPs.Dispose() } catch {}; $J.VPs = $null }
+        $J.Paused = $false; $J.Spd = 0.0
+        $el = & $elapsed
+        $green = [System.Drawing.Color]::FromArgb(46, 125, 50); $amber = [System.Drawing.Color]::FromArgb(180, 83, 9)
+        if ($how -eq 'nothing') {
+            $lblPct.Text = BL "コピーするものはありません" "복사할 것이 없습니다"; $lblPct.ForeColor = $green
+            $lblName.Text = ''; $lblRemain.Text = BL "コピー先はすでに最新です" "대상은 이미 최신입니다"; $lblItems.Text = ''
+            Update-Status "高速コピー：コピーするものはありませんでした（最新）" 'OK'
+        } else {
+            $okN = @($J.Results | Where-Object { $_.Ok }).Count; $ngN = @($J.Results | Where-Object { -not $_.Ok }).Count
+            $vng = if ($J.V) { $J.V.Ng.Count } else { 0 }
+            $good = ($how -eq 'done' -and $ngN -eq 0 -and $vng -eq 0)
+            if ($how -eq 'done') { $J.Pct = 100.0 }
+            $word = if ($how -eq 'done') { BL "完了" "완료" } else { BL "中止しました" "중지함" }
+            $lblPct.Text = $word; $lblPct.ForeColor = $(if ($good) { $green } else { $amber })
+            $lblName.Text = ''
+            $lblRemain.Text = (BL "{0} 件OK / {1} 件問題あり・{2}・{3:N0} ファイル・かかった時間 {4}" "{0}건 OK / {1}건 문제・{2}・{3:N0} 파일・소요 시간 {4}") -f $okN, $ngN, (& $fmtGB $J.Done), $J.Files, (& $fmtSpan $el)
+            $avg = if ($el -gt 0) { $J.Done / $el } else { 0 }
+            $lblItems.Text = ((BL "平均 {0}/秒" "평균 {0}/초") -f (& $fmtSpd $avg)) + $(if ($J.Errors) { (BL "　｜　エラー {0} 件（ログ参照）" "　｜　오류 {0}건（로그 참조）") -f $J.Errors } else { '' }) + $(if ($J.V) { (BL "　｜　ベリファイ差異 {0} 件" "　｜　베리파이 차이 {0}건") -f $vng } else { '' })
+            & $addLog ("=== {0}（{1} 件OK / {2} 件問題あり・{3}・{4} ファイル・{5}） ===" -f $word, $okN, $ngN, (& $fmtGB $J.Done), $J.Files, (& $fmtSpan $el))
+            Update-Status ("高速コピー：{0} 件OK / {1} 件問題あり（{2}）" -f $okN, $ngN, (& $fmtGB $J.Done)) $(if ($good) { 'OK' } else { 'Warn' })
+            # 実際の速さを覚えて、次の目安に使う（ある程度の量をコピーしたときだけ）
+            if ($how -eq 'done' -and $J.Done -ge 256MB -and $J.CopyEl -ge 15) {
+                $k = & $speedKey $J.Dest
+                if ($k) {
+                    $rate = $J.Done / $J.CopyEl
+                    if ($Speeds.ContainsKey($k) -and [double]$Speeds[$k] -gt 0) { $rate = ([double]$Speeds[$k] + $rate) / 2 }
+                    $Speeds[$k] = [math]::Round($rate)
+                    & $saveCfg
+                }
+            }
+        }
+        $pic.Invalidate()
+        & $setUi $false
+        if ($how -eq 'done') { & $doAfter }
+    }
+
+    $startStep = {
+        $st = $J.Steps[$J.Index]
+        $J.StepDone = 0L; $J.StepFiles = 0; $J.CurSize = 0L; $J.CurPct = 0.0; $J.CurFile = ''
+        try {
+            if ($J.Phase -eq 'copy' -and -not (Test-Path -LiteralPath $st.Dst)) { New-Item -ItemType Directory -Path $st.Dst -Force | Out-Null }
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+            $psi.Arguments = if ($J.Phase -eq 'scan') { $st.ScanArgs } else { $st.Args }
+            $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+            $J.Proc = [System.Diagnostics.Process]::Start($psi)
+            if ($J.Low) { try { $J.Proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {} }
+        } catch {
+            if ($J.Phase -eq 'copy') { [void]$J.Results.Add(@{ Name = $st.Name; Ok = $false }) }
+            & $addLog ("× {0}：始められません：{1}" -f $st.Name, $_.Exception.Message)
+        }
+    }
+
+    $afterScan = {
+        $J.Total = $J.ScanBytes; $J.TotalFiles = $J.ScanFiles
+        & $addLog ("コピーが必要なもの：{0:N0} ファイル・{1}" -f $J.ScanFiles, (& $fmtGB $J.ScanBytes))
+        if ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0) { & $addLog ("　同期でコピー先から削除されるもの：{0:N0} ファイル・{1}" -f $J.Extra, (& $fmtGB $J.ExtraBytes)) }
+        $J.LastLog = $J.ScanLog
+        $need = ($J.ScanFiles -gt 0 -or $J.ScanNeed)
+        if (-not $need -and -not ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0)) {
+            if (-not $J.Over) {
+                # コピー先に同じ物がそろっている。全部上書きでやり直すか聞く
+                $tm.Stop()
+                $r = $script:UiMsg.Show($f, "コピー先にはすでに同じファイルがそろっているので、コピーが必要なものはありません。`r`n同じファイルも全部上書きして、コピーし直しますか？", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($J.Running -and -not $J.Cancel -and $r -eq [System.Windows.Forms.DialogResult]::Yes) {
+                    $J.Over = $true
+                    foreach ($st in $J.Steps) { $st.ScanArgs = $st.ScanOver; $st.Args = $st.ArgsOver }
+                    $J.ScanBytes = 0L; $J.ScanFiles = 0; $J.Extra = 0; $J.ExtraBytes = 0L; $J.ScanNeed = $false; $J.Index = -1
+                    & $addLog "全部上書きで、もう一度数えます…"
+                    $tm.Start(); return
+                }
+                if (-not $J.Running) { return }
+                $tm.Start()
+            }
+            & $addLog "コピーが必要なファイルはありません（コピー先はすでに最新です）"; & $finish 'nothing'; return
+        }
+        if ($J.ScanFiles -eq 0 -and $J.ScanNeed) {
+            # 一覧は読めなかったが、robocopy はコピーが必要と言っている → コピー元の大きさで進み具合を出す
+            $b = 0L; $n = 0
+            foreach ($st in $J.Steps) { $sr = $SizeMap[([string]$st.Item).ToLower()]; if ($sr) { $b += [int64]$sr[0]; $n += [int]$sr[1] } }
+            $J.Total = $b; $J.TotalFiles = $n
+            & $addLog "　（コピーする一覧を読み取れなかったので、コピー元の大きさで進み具合を出します）"
+        }
+        $tm.Stop()
+        try {
+            if ($J.ModeKey -eq 'sync' -and $J.Extra -gt 0) {
+                $r = $script:UiMsg.Show($f, ("同期すると、コピー先にしか無いファイル {0:N0} 件（{1}）を削除します。続けますか？" -f $J.Extra, (& $fmtGB $J.ExtraBytes)), $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { & $finish 'cancel'; return }
+            }
+            $dest = $J.Dest
+            if ($J.ModeKey -ne 'move' -and $dest -notmatch '^\\\\') {
+                try {
+                    $dv = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($dest))
+                    & $addLog ("{0} の空き：{1}（{2}）" -f $dv.Name, (& $fmtGB $dv.AvailableFreeSpace), $dv.DriveFormat)
+                    if ($J.Total -gt ($dv.AvailableFreeSpace - 256MB)) {
+                        $r = $script:UiMsg.Show($f, ("コピーするもの（{0}）に対して、{1} の空き（{2}）が足りないかもしれません。続けますか？" -f (& $fmtGB $J.Total), $dv.Name, (& $fmtGB $dv.AvailableFreeSpace)), $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                        if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { & $finish 'cancel'; return }
+                    }
+                } catch {}
+            }
+        } finally { if ($J.Running) { $tm.Start() } }
+        if (-not $J.Running) { return }
+        $J.Phase = 'copy'; $J.Index = -1; $J.CurLog = $J.Log; $J.LastLog = $J.Log; $J.LogPos = 0L; $J.LogRest = ''
+        $J.Started = Get-Date; $J.PausedTotal = 0.0; $J.Samples.Clear(); $J.HistMax = 0.0
+        [Array]::Clear($J.Bins, 0, $J.Bins.Length); [Array]::Clear($J.BinSet, 0, $J.BinSet.Length)
+        $verb = if ($J.ModeKey -eq 'move') { BL "移動中" "이동 중" } else { BL "コピー中" "복사 중" }
+        $lblHead.Text = (BL "{0:N0} 個の項目を{1}：{2} → {3}" "{0:N0}개 항목 {1}：{2} → {3}") -f $J.TotalFiles, $verb, $J.SrcText, $J.Dest
+        & $addLog ("--- {0}開始 ---" -f $verb)
+    }
+
+    $startVerify = {
+        $list = New-Object System.Collections.ArrayList
+        foreach ($c in $J.Copied) {
+            $st = $J.Steps[[int]$c[0]]
+            $src = ([string]$c[1]) -replace '^([A-Za-z]:\\)\.\\', '$1'
+            try {
+                if ($st.IsFile) { $dst = [System.IO.Path]::Combine($st.Dst, [System.IO.Path]::GetFileName($src)) }
+                else {
+                    $prefix = $st.SrcRoot + '\'
+                    $rel = if ($src.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { $src.Substring($prefix.Length) } else { [System.IO.Path]::GetFileName($src) }
+                    $dst = [System.IO.Path]::Combine($st.Dst, $rel)
+                }
+                [void]$list.Add(@($src, $dst, [int64]$c[2]))
+            } catch {}
+        }
+        $strict = ($J.Verify -eq 'strict' -and $J.ModeKey -ne 'move')
+        $J.V = [hashtable]::Synchronized(@{ Done = 0; Total = $list.Count; Bytes = 0L; Ng = (New-Object System.Collections.ArrayList); Cur = ''; Cancel = $false; Finished = $false; Hashed = 0 })
+        $word = if ($strict) { BL "厳密：中身もハッシュで比較" "엄밀：내용 해시 비교" } else { BL "簡易：有無とサイズ" "간이：유무와 크기" }
+        & $addLog ''; & $addLog ("--- ベリファイ（{0}）：{1:N0} ファイル ---" -f $word, $list.Count)
+        if ($J.Verify -eq 'strict' -and $J.ModeKey -eq 'move') { & $addLog "　移動モードは元が消えているので、有無とサイズで照合します" }
+        try {
+            $ps = [powershell]::Create()
+            [void]$ps.AddScript($script:FastCopyVerifyScript.ToString()).AddArgument($list).AddArgument($strict).AddArgument($J.V)
+            $J.VPs = $ps; $J.VH = $ps.BeginInvoke()
+            $J.Phase = 'verify'; $btnPause.Enabled = $false
+            $lblHead.Text = BL "コピーしたファイルを照合しています" "복사한 파일을 대조하고 있습니다"
+            [Array]::Clear($J.Bins, 0, $J.Bins.Length); [Array]::Clear($J.BinSet, 0, $J.BinSet.Length); $J.Pct = 0.0
+        } catch { & $addLog ("ベリファイを始められません：" + $_.Exception.Message); & $finish 'done' }
+    }
+    $verifyTick = {
+        $V = $J.V
+        $pct = if ($V.Total -gt 0) { 100.0 * $V.Done / $V.Total } else { 100.0 }
+        $J.Pct = $pct
+        $lblPct.Text = (BL "照合中 {0:N0}%" "대조 중 {0:N0}%") -f [math]::Floor($pct)
+        $lblName.Text = (BL "名前：" "이름：") + $(if ($V.Cur) { Split-Path ([string]$V.Cur) -Leaf } else { '' })
+        $lblRemain.Text = (BL "{0:N0} / {1:N0} ファイル・差異 {2} 件" "{0:N0} / {1:N0} 파일・차이 {2}건") -f $V.Done, $V.Total, $V.Ng.Count
+        $lblItems.Text = (BL "照合した量：{0}" "대조한 양：{0}") -f (& $fmtGB ([int64]$V.Bytes))
+        $pic.Invalidate()
+        if ($J.Cancel) { $V.Cancel = $true }
+        if (-not $J.VH.IsCompleted) { return }
+        try { [void]$J.VPs.EndInvoke($J.VH) } catch { & $addLog ("ベリファイでエラー：" + $_.Exception.Message) }
+        try { $J.VPs.Dispose() } catch {}
+        $J.VPs = $null
+        $ng = $V.Ng.Count
+        foreach ($x in @($V.Ng | Select-Object -First 50)) { & $addLog ("照合NG：" + $x) }
+        if ($ng -gt 50) { & $addLog ("　ほか {0} 件" -f ($ng - 50)) }
+        if ($J.Cancel) { & $addLog "ベリファイを中止しました" }
+        elseif ($ng -eq 0) { & $addLog ("ベリファイ：{0:N0} ファイルすべて一致しました{1}" -f $V.Done, $(if ($V.Hashed -gt 0) { '（中身もハッシュで一致）' } else { '' })) }
+        else { & $addLog ("ベリファイ：{0} 件で差がありました" -f $ng) }
+        & $finish $(if ($J.Cancel) { 'cancel' } else { 'done' })
+    }
+
+    $tick = {
+        if ($J.Phase -eq 'verify') { & $verifyTick; return }
+        if ($J.Proc) {
+            & $readLog
+            if ($J.Phase -eq 'copy') { & $updateProgress } else { & $updateScan }
+            if (-not $J.Proc.HasExited) { return }
+            Start-Sleep -Milliseconds 120; & $readLog
+            $code = $J.Proc.ExitCode; try { $J.Proc.Dispose() } catch {}; $J.Proc = $null
+            $st = $J.Steps[$J.Index]
+            if ($J.Phase -eq 'scan') {
+                # robocopy /L の終了コード：1 ＝ コピーが必要な物がある。一覧が読めなくてもこれで判断する
+                if (($code -band 1) -or $code -ge 8) { $J.ScanNeed = $true }
+                if ($code -ge 8 -and -not $J.Cancel) { & $addLog ("△ {0}：数えるときに読めない所がありました（robocopy コード {1}）" -f $st.Name, $code) }
+            } else {
+                $J.StepDone += $J.CurSize; $J.CurSize = 0L; $J.CurPct = 0.0
+                $J.Done += $J.StepDone; $J.StepDone = 0L
+                $ok = ($code -lt 8)
+                $detail = if ($ok) { "OK（{0} ファイル）" -f $J.StepFiles } else { "一部できませんでした（robocopy コード {0}。使用中・アクセスできないファイルの可能性）" -f $code }
+                [void]$J.Results.Add(@{ Name = $st.Name; Ok = $ok })
+                & $addLog ("{0} {1}：{2}" -f $(if ($ok) { '○' } else { '×' }), $st.Name, $detail)
+                & $updateProgress
+            }
+        }
+        if ($J.Cancel) { & $finish 'cancel'; return }
+        if ($J.Paused) { return }
+        $J.Index++
+        if ($J.Index -ge $J.Steps.Count) {
+            if ($J.Phase -eq 'scan') { & $afterScan; return }
+            $J.CopyEl = & $elapsed
+            if ($J.Verify -ne 'none' -and $J.Copied.Count -gt 0) { & $startVerify }
+            else { & $finish 'done' }
+            return
+        }
+        & $startStep
+    }
+    $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 400
+    $tm.Add_Tick({
+        if ($J.InTick) { return }
+        $J.InTick = $true
+        try { & $tick } catch { & $addLog ("内部エラー：" + $_.Exception.Message) } finally { $J.InTick = $false }
+    })
+
+    # ----- 開始（最初にコピーが必要な分を数えてからコピー） -----
+    $startJob = { param([bool]$estimateOnly)
+        $sources = @($lst.Items | ForEach-Object { [string]$_.Tag })
+        if (-not $sources.Count) { $script:UiMsg.Show($f, "コピー元を追加してください（ドラッグ＆ドロップでも追加できます）", $title) | Out-Null; return }
+        $dest = $cmbDst.Text.Trim().Trim('"')
+        if (-not $dest) { $script:UiMsg.Show($f, "コピー先を選んでください", $title) | Out-Null; return }
+        if ($dest -match '^[A-Za-z]:$') { $dest += '\' }
+        $modeKey = $script:FastCopyModes[$cmbMode.SelectedIndex].K
+        if (-not $estimateOnly) {
+            if ($modeKey -eq 'sync') {
+                $r = $script:UiMsg.Show($f, "同期モードは、コピー先にしか無いファイル・フォルダーを削除します。よろしいですか？（このあと削除される数を確認できます）", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            } elseif ($modeKey -eq 'move') {
+                $r = $script:UiMsg.Show($f, "移動モードは、コピーが終わったらコピー元を削除します。よろしいですか？", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            }
+        }
+
+        $copyFlags = if ($chkAcl.Checked) { '/COPY:DATS /DCOPY:T /R:1 /W:1 /XJ' } else { '/COPY:DAT /DCOPY:T /R:1 /W:1 /XJ' }
+        $sub = if ($chkSub.Checked) { '/E' } else { '/S' }
+        $mt = if ($chkFast.Checked) { '/MT:' + [int]$numMt.Value } else { '' }
+        $jf = if ($chkFast.Checked -and $chkJ.Checked) { '/J' } else { '' }
+        $xa = if ($chkHidden.Checked) { '/XA:SH' } else { '' }
+        $modeFlag = switch ($modeKey) {
+            'diff_new'   { '/XC /XN /XO' }
+            'diff_size'  { '' }
+            'diff_newer' { '/XO' }
+            'overwrite'  { '/IS /IT' }
+            'sync'       { '/MIR' }
+            'move'       { '/MOVE' }
+        }
+        $exItems = @($txtEx.Text -split '\s+' | Where-Object { $_ })
+        $xf = @(); $xd = @()
+        foreach ($e in $exItems) { if ($e -match '[\\/]' -or $e -notmatch '[.*?]') { $xd += $e } else { $xf += $e } }
+        $xfS = if ($xf.Count) { '/XF ' + (($xf | ForEach-Object { '"' + $_ + '"' }) -join ' ') } else { '' }
+        $xdS = if ($xd.Count) { '/XD ' + (($xd | ForEach-Object { '"' + $_.TrimEnd('\') + '"' }) -join ' ') } else { '' }
+
+        if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
+        $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+        $J.Log = Join-Path $script:LogDir ("fastcopy_{0}.log" -f $stamp)
+        $J.ScanLog = Join-Path $script:LogDir ("fastcopy_{0}_scan.log" -f $stamp)
+        $tail = '/FP /NDL /NJH /NJS /BYTES'
+        # 「全部上書きでやり直す」用のモード指定（移動・同期はそのまま、同じ物も対象にする）
+        $ovr = { param([string]$m) if ($modeKey -eq 'sync' -or $modeKey -eq 'move') { ($m + ' /IS /IT').Trim() } else { '/IS /IT' } }
+        $roboDst = if ($dest -match '^[A-Za-z]:\\?$') { $dest.Substring(0, 2) + '\.' } else { $dest.TrimEnd('\') }
+        $steps = New-Object System.Collections.ArrayList
+        foreach ($srcItem in $sources) {
+            if (-not (Test-Path -LiteralPath $srcItem)) { & $addLog ("－ ありません：" + $srcItem); continue }
+            if (Test-Path -LiteralPath $srcItem -PathType Leaf) {
+                $parent = Split-Path $srcItem -Parent; $leaf = Split-Path $srcItem -Leaf
+                $mf = switch ($modeKey) { 'move' { '/MOV' } 'sync' { '' } default { $modeFlag } }
+                # ルート直下のファイルは親が "H:\" になりクォートが壊れるので "H:\." にする
+                $roboParent = if ($parent -match '^[A-Za-z]:\\?$') { $parent.Substring(0, 2) + '\.' } else { $parent.TrimEnd('\') }
+                $base = '"{0}" "{1}" "{2}" {3} <<M>>' -f $roboParent, $roboDst, $leaf, $copyFlags
+                $scanT = ('{0} {1} {2} /L /NP {3} /UNILOG+:"{4}"' -f $base, $xfS, $xdS, $tail, $J.ScanLog)
+                $argT = ('{0} {1} {2} {3} {4} {5} /UNILOG+:"{6}"' -f $base, $mt, $jf, $xfS, $xdS, $tail, $J.Log)
+                [void]$steps.Add(@{
+                    Name = $leaf; Dst = $dest; IsFile = $true; Src = $parent; SrcRoot = $parent.TrimEnd('\'); Item = $srcItem
+                    ScanArgs = $scanT.Replace('<<M>>', $mf); Args = $argT.Replace('<<M>>', $mf)
+                    ScanOver = $scanT.Replace('<<M>>', (& $ovr $mf)); ArgsOver = $argT.Replace('<<M>>', (& $ovr $mf))
+                })
+            } else {
+                $srcTrim = $srcItem.TrimEnd('\')
+                $isDriveRoot = ($srcTrim -match '^[A-Za-z]:$')
+                # コピー先サブフォルダー名を安全に決める（ドライブ直下 H:\ は「Hドライブ」）
+                if ($isDriveRoot) { $leaf = $srcTrim.Substring(0, 1) + 'ドライブ' } else { $leaf = Split-Path $srcTrim -Leaf }
+                if (-not $leaf -or $leaf -match '^[A-Za-z]:') { $leaf = ($srcTrim -replace '[:\\/]', '_') }
+                $leaf = ($leaf -replace '[<>:"/\\|?*]', '_').Trim().TrimEnd('.')
+                if (-not $leaf) { $leaf = 'copy' }
+                $tgt = [System.IO.Path]::Combine($dest, $leaf)
+                # ドライブ直下はシステム領域・ゴミ箱などを除外（アクセス拒否でコケないように）
+                $xdRoot = ''
+                if ($isDriveRoot) {
+                    $rootEx = @('System Volume Information', '$RECYCLE.BIN', '$WinREAgent', 'found.000', 'Recovery', 'Config.Msi', 'MSOCache')
+                    $xdRoot = '/XD ' + (($rootEx | ForEach-Object { '"' + $srcTrim + '\' + $_ + '"' }) -join ' ')
+                }
+                # robocopy は "H:"（\なし）だとドライブのカレント位置を指すので、直下は "H:\." を渡す
+                $roboSrc = if ($isDriveRoot) { $srcTrim + '\.' } else { $srcTrim }
+                $base = '"{0}" "{1}" {2} {3} <<M>> {4}' -f $roboSrc, $tgt.TrimEnd('\'), $sub, $copyFlags, $xa
+                $scanT = ('{0} {1} {2} {3} /L /NP {4} /UNILOG+:"{5}"' -f $base, $xfS, $xdS, $xdRoot, $tail, $J.ScanLog)
+                $argT = ('{0} {1} {2} {3} {4} {5} {6} /UNILOG+:"{7}"' -f $base, $mt, $jf, $xfS, $xdS, $xdRoot, $tail, $J.Log)
+                [void]$steps.Add(@{
+                    Name = $leaf; Dst = $tgt; IsFile = $false; Src = $srcItem; SrcRoot = $srcTrim; Item = $srcItem
+                    ScanArgs = $scanT.Replace('<<M>>', $modeFlag); Args = $argT.Replace('<<M>>', $modeFlag)
+                    ScanOver = $scanT.Replace('<<M>>', (& $ovr $modeFlag)); ArgsOver = $argT.Replace('<<M>>', (& $ovr $modeFlag))
+                })
+            }
+        }
+        if (-not $steps.Count) { & $addLog "コピーする物がありません"; return }
+        # 自分自身への再帰を防ぐ
+        foreach ($st in $steps) {
+            if (-not $st.IsFile -and ($st.Dst.TrimEnd('\') + '\').StartsWith($st.SrcRoot + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $script:UiMsg.Show($f, ("コピー先がコピー元「{0}」の中にあります。別の場所を選んでください。" -f $st.Name), $title) | Out-Null; return
+            }
+        }
+        & $saveCfg
+
+        $tb.Clear()
+        $J.Steps = @($steps); $J.Index = -1; $J.Phase = 'scan'; $J.ScanNeed = $false; $J.Over = $false; $J.CopyEl = 0.0; $J.ModeKey = $modeKey; $J.Dest = $dest
+        $J.Done = 0L; $J.StepDone = 0L; $J.Files = 0; $J.CurSize = 0L; $J.CurPct = 0.0; $J.CurFile = ''
+        $J.ScanBytes = 0L; $J.ScanFiles = 0; $J.Extra = 0; $J.ExtraBytes = 0L; $J.Total = 0L; $J.TotalFiles = 0
+        $J.Errors = 0; $J.ErrSeen.Clear(); $J.Cancel = $false; $J.Paused = $false; $J.PausedAt = $null; $J.PausedTotal = 0.0
+        $J.CurLog = $J.ScanLog; $J.LastLog = ''; $J.LogPos = 0L; $J.LogRest = ''
+        $J.Results.Clear(); $J.Copied.Clear(); $J.V = $null
+        $J.Verify = @('none', 'quick', 'strict')[[math]::Max(0, $cmbVerify.SelectedIndex)]
+        $J.Low = [bool]$chkLow.Checked
+        $J.Samples.Clear(); $J.HistMax = 0.0; $J.Pct = 0.0; $J.Spd = 0.0
+        [Array]::Clear($J.Bins, 0, $J.Bins.Length); [Array]::Clear($J.BinSet, 0, $J.BinSet.Length)
+        $J.SrcText = (@($steps | ForEach-Object { $_.Name }) -join '、')
+        if ($J.SrcText.Length -gt 60) { $J.SrcText = $J.SrcText.Substring(0, 60) + '…' }
+        $lblPct.ForeColor = [System.Drawing.Color]::FromArgb(20, 60, 120)
+        $lblHead.Text = (BL "{0}：{1} → {2}" "{0}：{1} → {2}") -f $(if ($isKo) { $script:FastCopyModes[$cmbMode.SelectedIndex].Ko } else { $script:FastCopyModes[$cmbMode.SelectedIndex].Ja }), $J.SrcText, $dest
+        $J.Running = $true; $J.Started = Get-Date
+        & $setUi $true
+        & $addLog ("=== {0}：{1} → {2} ===" -f $script:FastCopyModes[$cmbMode.SelectedIndex].Ja, $J.SrcText, $dest)
+        & $addLog "コピーが必要なファイルの数と量を先に数えています…"
+        $pic.Invalidate()
+        $tm.Start()
+    }
+    $runSafe = { param([bool]$est)
+        try { & $startJob $est } catch {
+            try { if ($J.Proc -and -not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {}
+            $J.Running = $false; try { $tm.Stop() } catch {}
+            & $setUi $false
+            $script:UiMsg.Show($f, ("開始できませんでした：" + $_.Exception.Message), $title) | Out-Null
+        }
+    }
+    $btnRun.Add_Click({ & $runSafe $false })
+    $btnStop.Add_Click({
+        $J.Cancel = $true
+        if ($J.Proc) { try { if ($J.Paused -and $script:FastCopyNativeOk) { [void](([type]'PCInfoToolNative.ProcCtl')::Resume($J.Proc)) } } catch {}; try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {} }
+        if ($J.V) { $J.V.Cancel = $true }
+        $J.Paused = $false
+    })
+    $btnPause.Add_Click({
+        if (-not $J.Running -or -not $script:FastCopyNativeOk) { return }
+        $pc = [type]'PCInfoToolNative.ProcCtl'
+        if (-not $J.Paused) {
+            if ($J.Proc) { [void]$pc::Suspend($J.Proc) }
+            $J.Paused = $true; $J.PausedAt = Get-Date; $btnPause.Text = BL "再開" "재개"
+            & $addLog "一時停止しました"
+        } else {
+            if ($J.Proc) { [void]$pc::Resume($J.Proc) }
+            if ($J.PausedAt) { $J.PausedTotal += ((Get-Date) - $J.PausedAt).TotalSeconds }
+            $J.Paused = $false; $J.PausedAt = $null; $J.Samples.Clear(); $btnPause.Text = BL "一時停止" "일시정지"
+            & $addLog "再開しました"
+        }
+        if ($J.Phase -eq 'copy') { & $updateProgress } else { $pic.Invalidate() }
+    })
+    $btnLog.Add_Click({
+        if ($J.LastLog -and (Test-Path -LiteralPath $J.LastLog)) { try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $J.LastLog + '"') } catch {} }
+    })
+
+    # ----- ドラッグ＆ドロップ -----
+    $f.Add_Shown({
+        $native = $false
+        if (Initialize-FastCopyNative) {
+            try {
+                $dForm = New-Object -TypeName 'PCInfoToolNative.FileDrop' -ArgumentList $f
+                $dList = New-Object -TypeName 'PCInfoToolNative.FileDrop' -ArgumentList $lst
+                $dDst = New-Object -TypeName 'PCInfoToolNative.FileDrop' -ArgumentList $cmbDst
+                $J.Drops = @($dForm, $dList, $dDst)
+                $dForm.add_Dropped({ param($s, $e) if (-not $J.Running) { & $addSources $s.Files } })
+                $dList.add_Dropped({ param($s, $e) if (-not $J.Running) { & $addSources $s.Files } })
+                $dDst.add_Dropped({ param($s, $e) if (-not $J.Running) { & $setDestFrom $s.Files } })
+                $native = $true
+            } catch { $native = $false }
+        }
+        if (-not $native) {
+            # 予備（管理者でないときはこちらでも動く）
+            $lst.AllowDrop = $true; $cmbDst.AllowDrop = $true
+            $onEnter = { param($s, $e) if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy } }
+            $lst.Add_DragEnter($onEnter); $cmbDst.Add_DragEnter($onEnter)
+            $lst.Add_DragDrop({ param($s, $e) if (-not $J.Running) { & $addSources ($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)) } })
+            $cmbDst.Add_DragDrop({ param($s, $e) if (-not $J.Running) { & $setDestFrom ($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)) } })
+        }
+        & $updateTotals
+        if ($cmbDst.Items.Count -gt 0 -and -not $cmbDst.Text) { $cmbDst.Text = [string]$cmbDst.Items[0] }
+        & $updateDestInfo
+        $lblPct.Text = BL "準備できました" "준비됨"
+        $lblName.Text = BL "上の「目安」は全部コピーした場合の時間です。差分モードでコピー先に同じ物があれば、もっと早く終わります。" "위의 「예상」은 전부 복사할 때의 시간입니다. 차분 모드에서 대상에 같은 것이 있으면 더 빨리 끝납니다."
+    })
+    $chkFast.Add_CheckedChanged({ if (-not $J.Running) { & $updateTotals } })
+    # 終了予定の時刻がずれないよう、待っている間は 30 秒ごとに出し直す
+    $tmIdle = New-Object System.Windows.Forms.Timer; $tmIdle.Interval = 30000
+    $tmIdle.Add_Tick({ if (-not $J.Running) { & $updateTotals } })
+    $tmIdle.Start()
+    $f.Add_FormClosing({ param($s, $e)
+        if ($J.Running) {
+            $r = $script:UiMsg.Show($f, "コピーの途中です。中止して閉じますか？", $title, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
+            $J.Cancel = $true
+            if ($J.Proc) { try { if ($J.Paused -and $script:FastCopyNativeOk) { [void](([type]'PCInfoToolNative.ProcCtl')::Resume($J.Proc)) } } catch {}; try { if (-not $J.Proc.HasExited) { $J.Proc.Kill() } } catch {} }
+            if ($J.VPs) { try { $J.V.Cancel = $true; $J.VPs.Stop() } catch {} }
+        }
+        $tm.Stop(); $tmSz.Stop(); $tmDst.Stop(); $tmIdle.Stop()
+        if ($SZ.PS) { try { $SZ.PS.Stop(); $SZ.PS.Dispose() } catch {}; $SZ.PS = $null }
+    })
+    Set-UiLangTree $f
+    [void]$f.ShowDialog($script:MainForm)
+    $tm.Dispose(); $tmSz.Dispose(); $tmDst.Dispose(); $tmIdle.Dispose(); $tip.Dispose()
+    foreach ($o in @($brDone, $brSpd, $brDoneP, $brSpdP, $penGrid, $penLine, $penBorder, $fntGraph)) { try { $o.Dispose() } catch {} }
+    $f.Dispose()
+}
+
+# =====================================================
+# パスワード移行の補助（手動エクスポート）（v1.33.2）
+# =====================================================
+# ブラウザーの保存パスワードは、Windows の本人確認を通さないと書き出せない仕組みになっている。
+# ツールはその関門を通さない（通せない）。人が本人確認を通して書き出す手間を減らすだけ：
+#   ・各ブラウザーのパスワード管理ページをワンクリックで開く（本人確認とエクスポートは技術者が行う）
+#   ・書き出した CSV（平文）を、移行用フォルダーにまとめる／新しいPCで取り込むページを開く
+# CSV は平文なので、取り扱い注意・作業後は必ず消す、を画面でも強く出す。
+$script:BrowserPwdPage = @{
+    Edge    = 'edge://settings/passwords'
+    Chrome  = 'chrome://password-manager/passwords'
+    Brave   = 'brave://settings/passwords'
+    Vivaldi = 'vivaldi://settings'
+    Firefox = 'about:logins'
+}
+function Get-BrowserExe([string]$Name) {
+    $cands = @(); $app = ''
+    switch ($Name) {
+        'Edge'    { $app = 'msedge.exe'; $cands = @("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") }
+        'Chrome'  { $app = 'chrome.exe'; $cands = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") }
+        'Brave'   { $app = 'brave.exe'; $cands = @("$env:ProgramFiles\BraveSoftware\Brave-Browser\Application\brave.exe", "${env:ProgramFiles(x86)}\BraveSoftware\Brave-Browser\Application\brave.exe", "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe") }
+        'Vivaldi' { $app = 'vivaldi.exe'; $cands = @("$env:LOCALAPPDATA\Vivaldi\Application\vivaldi.exe", "$env:ProgramFiles\Vivaldi\Application\vivaldi.exe") }
+        'Firefox' { $app = 'firefox.exe'; $cands = @("$env:ProgramFiles\Mozilla Firefox\firefox.exe", "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe") }
+    }
+    foreach ($c in $cands) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+    foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\')) {
+        try { $r = (Get-ItemProperty -Path ($root + $app) -ErrorAction Stop).'(default)'; if ($r -and (Test-Path -LiteralPath $r)) { return $r } } catch {}
+    }
+    return $null
+}
+# メニューの場所（ディープリンクが効かないブラウザー用の案内）
+$script:BrowserPwdHint = @{
+    Edge    = '［…］→ 設定 → プロファイル → パスワード →［…］→ パスワードのエクスポート'
+    Chrome  = '［⋮］→ パスワードと自動入力 → Google パスワード マネージャー → 設定 → パスワードをエクスポート'
+    Brave   = '［≡］→ 設定 → パスワード → ［…］→ パスワードをエクスポート'
+    Vivaldi = '設定 → プライバシー → パスワード → エクスポート'
+    Firefox = 'about:logins →［…］→ ログイン情報をエクスポート'
+}
+
+function Show-PasswordHelperForm {
+    $installed = @()
+    foreach ($b in @('Edge', 'Chrome', 'Brave', 'Vivaldi', 'Firefox')) { if (Get-BrowserExe $b) { $installed += $b } }
+
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = BL "パスワード移行の補助（手動エクスポート）" "비밀번호 이전 보조（수동 내보내기）"
+    $f.ClientSize = New-Object System.Drawing.Size(640, 600)
+    $f.StartPosition = 'CenterParent'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5); $f.BackColor = [System.Drawing.Color]::White
+
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Location = New-Object System.Drawing.Point(16, 12); $intro.Size = New-Object System.Drawing.Size(608, 62)
+    $intro.Text = BL "ブラウザーの本人確認（Windows の確認画面）は、ご自身で通してください。ツールはパスワード管理ページを開くのと、書き出した CSV の受け渡しだけ手伝います。`r`n※ CSV にはパスワードが平文で入ります。取り込み後は必ず削除してください。" "브라우저의 본인 확인（Windows 확인 화면）은 직접 통과하세요. 도구는 비밀번호 관리 페이지를 열고, 내보낸 CSV를 옮기는 것만 돕습니다.`r`n※ CSV에는 비밀번호가 평문으로 들어갑니다. 가져온 후 반드시 삭제하세요."
+    $intro.ForeColor = [System.Drawing.Color]::FromArgb(180, 83, 9)
+    $f.Controls.Add($intro)
+
+    $rbExp = New-Object System.Windows.Forms.RadioButton
+    $rbExp.Text = BL "① CSV を書き出す（旧PC）" "① CSV 내보내기（이전 PC）"
+    $rbExp.Location = New-Object System.Drawing.Point(16, 80); $rbExp.Size = New-Object System.Drawing.Size(300, 26); $rbExp.Checked = $true
+    $rbExp.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
+    $rbImp = New-Object System.Windows.Forms.RadioButton
+    $rbImp.Text = BL "② CSV を取り込む（新PC）" "② CSV 가져오기（새 PC）"
+    $rbImp.Location = New-Object System.Drawing.Point(330, 80); $rbImp.Size = New-Object System.Drawing.Size(300, 26)
+    $rbImp.Font = $rbExp.Font
+    $f.Controls.AddRange(@($rbExp, $rbImp))
+
+    $lblBrowsers = New-Object System.Windows.Forms.Label
+    $lblBrowsers.Location = New-Object System.Drawing.Point(16, 112); $lblBrowsers.Size = New-Object System.Drawing.Size(608, 20)
+    $lblBrowsers.Text = BL "対象のブラウザー" "대상 브라우저"
+    $f.Controls.Add($lblBrowsers)
+    $clb = New-Object System.Windows.Forms.CheckedListBox
+    $clb.Location = New-Object System.Drawing.Point(16, 134); $clb.Size = New-Object System.Drawing.Size(608, 92)
+    $clb.CheckOnClick = $true; $clb.MultiColumn = $true; $clb.ColumnWidth = 300
+    if ($installed.Count) { foreach ($b in $installed) { $idx = $clb.Items.Add($b); $clb.SetItemChecked($idx, $true) } }
+    else { [void]$clb.Items.Add((BL "（対応ブラウザーが見つかりません）" "（지원 브라우저를 찾을 수 없습니다）")) }
+    $f.Controls.Add($clb)
+
+    $lblPath = New-Object System.Windows.Forms.Label
+    $lblPath.Location = New-Object System.Drawing.Point(16, 236); $lblPath.Size = New-Object System.Drawing.Size(110, 22)
+    $txtPath = New-Object System.Windows.Forms.TextBox
+    $txtPath.Location = New-Object System.Drawing.Point(130, 232); $txtPath.Size = New-Object System.Drawing.Size(400, 26)
+    $txtPath.Text = Join-Path ([Environment]::GetFolderPath('Desktop')) ("PCInfoTool_パスワードCSV_{0}" -f (Get-Date -Format 'yyyyMMdd'))
+    $btnBrowse = New-Object System.Windows.Forms.Button
+    $btnBrowse.Location = New-Object System.Drawing.Point(536, 230); $btnBrowse.Size = New-Object System.Drawing.Size(88, 30); $btnBrowse.Text = BL "参照…" "찾아보기…"
+    $f.Controls.AddRange(@($lblPath, $txtPath, $btnBrowse))
+
+    $lblStep = New-Object System.Windows.Forms.Label
+    $lblStep.Location = New-Object System.Drawing.Point(16, 266); $lblStep.Size = New-Object System.Drawing.Size(608, 40)
+    $lblStep.ForeColor = [System.Drawing.Color]::FromArgb(82, 96, 109)
+    $f.Controls.Add($lblStep)
+
+    $btn1 = New-Object System.Windows.Forms.Button
+    $btn1.Location = New-Object System.Drawing.Point(16, 310); $btn1.Size = New-Object System.Drawing.Size(300, 38)
+    $btn1.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btn1.ForeColor = [System.Drawing.Color]::White; $btn1.FlatStyle = 'Flat'
+    $btn2 = New-Object System.Windows.Forms.Button
+    $btn2.Location = New-Object System.Drawing.Point(324, 310); $btn2.Size = New-Object System.Drawing.Size(300, 38)
+    $f.Controls.AddRange(@($btn1, $btn2))
+
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = 'Vertical'; $tb.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 250)
+    $tb.Location = New-Object System.Drawing.Point(16, 356); $tb.Size = New-Object System.Drawing.Size(608, 148)
+    $f.Controls.Add($tb)
+    $addLog = { param($t) $tb.AppendText((UiText ([string]$t)) + "`r`n") }
+
+    $btnDel = New-Object System.Windows.Forms.Button
+    $btnDel.Location = New-Object System.Drawing.Point(16, 554); $btnDel.Size = New-Object System.Drawing.Size(300, 34)
+    $btnDel.Text = BL "このフォルダーの CSV を削除（作業後に）" "이 폴더의 CSV 삭제（작업 후）"
+    $btnDel.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Location = New-Object System.Drawing.Point(524, 554); $btnClose.Size = New-Object System.Drawing.Size(100, 34); $btnClose.Text = BL "閉じる" "닫기"
+    $btnClose.Add_Click({ $f.Close() })
+    $f.Controls.AddRange(@($btnDel, $btnClose))
+
+    $checked = { @(for ($i = 0; $i -lt $clb.Items.Count; $i++) { if ($clb.GetItemChecked($i)) { [string]$clb.Items[$i] } }) | Where-Object { $installed -contains $_ } }
+
+    $sync = {
+        if ($rbExp.Checked) {
+            $lblPath.Text = BL "保存先" "저장 위치"
+            $btn1.Text = BL "① パスワード画面を開く" "① 비밀번호 화면 열기"
+            $btn2.Text = BL "② 書き出した CSV をまとめる" "② 내보낸 CSV 모으기"
+            $lblStep.Text = BL "開いた画面で「パスワードのエクスポート」→ 本人確認 → CSV を保存（デスクトップ等）→［②］で保存先にまとめます。" "열린 화면에서 '비밀번호 내보내기' → 본인 확인 → CSV 저장 → [②]로 저장 위치에 모읍니다."
+        } else {
+            $lblPath.Text = BL "CSVの場所" "CSV 위치"
+            $btn1.Text = BL "① 取り込み画面を開く" "① 가져오기 화면 열기"
+            $btn2.Text = BL "② CSV のフォルダーを開く" "② CSV 폴더 열기"
+            $lblStep.Text = BL "開いた画面で「パスワードのインポート」→ CSV を選びます。Firefox はプロファイル移行で引き継ぐため CSV 取り込みは不要です。" "열린 화면에서 '비밀번호 가져오기' → CSV 선택. Firefox는 프로필 이전으로 인계되므로 CSV 가져오기는 불필요합니다."
+        }
+    }
+    & $sync
+    $rbExp.Add_CheckedChanged({ & $sync })
+    $btnBrowse.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        try { $fb.SelectedPath = $txtPath.Text } catch {}
+        if ($fb.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { $txtPath.Text = $fb.SelectedPath }
+    })
+
+    $openPages = {
+        $bs = & $checked
+        if (-not $bs.Count) { $script:UiMsg.Show($f, "ブラウザーを選んでください", (BL "パスワード補助" "비밀번호 보조")) | Out-Null; return }
+        foreach ($b in $bs) {
+            $exe = Get-BrowserExe $b
+            if (-not $exe) { & $addLog ("－ {0}：見つかりません" -f $b); continue }
+            try { Start-Process -FilePath $exe -ArgumentList $script:BrowserPwdPage[$b]; & $addLog ("○ {0} を開きました（{1}）" -f $b, $script:BrowserPwdHint[$b]) } catch { & $addLog ("× {0}：開けませんでした（{1}）" -f $b, $_.Exception.Message) }
+            Start-Sleep -Milliseconds 400
+        }
+        & $addLog (BL "画面の指示にしたがって、本人確認を通してください。" "화면 안내에 따라 본인 확인을 통과하세요.")
+    }
+
+    $btn1.Add_Click({
+        if ($rbExp.Checked) {
+            try { New-Item -ItemType Directory -Path $txtPath.Text -Force | Out-Null; Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $txtPath.Text + '"') } catch {}
+        }
+        & $openPages
+    })
+    $btn2.Add_Click({
+        if ($rbExp.Checked) {
+            $dst = $txtPath.Text.Trim()
+            try { New-Item -ItemType Directory -Path $dst -Force | Out-Null } catch { $script:UiMsg.Show($f, "保存先を作れません：" + $_.Exception.Message, (BL "パスワード補助" "비밀번호 보조")) | Out-Null; return }
+            $od = New-Object System.Windows.Forms.OpenFileDialog
+            $od.Title = UiText "書き出した CSV を選んでください（複数可）"
+            $od.Filter = UiText "CSV ファイル (*.csv)|*.csv"
+            $od.Multiselect = $true
+            try { $od.InitialDirectory = [Environment]::GetFolderPath('Desktop') } catch {}
+            if ($od.ShowDialog($f) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $n = 0
+            foreach ($file in $od.FileNames) {
+                try {
+                    $base = [System.IO.Path]::GetFileNameWithoutExtension($file)
+                    $to = Join-Path $dst ("{0}_{1}.csv" -f $base, (Get-Date -Format 'HHmmss'))
+                    Move-Item -LiteralPath $file -Destination $to -Force
+                    $n++; & $addLog ("○ 取り込み：" + (Split-Path $to -Leaf))
+                } catch { & $addLog ("× " + (Split-Path $file -Leaf) + "：" + $_.Exception.Message) }
+            }
+            if ($n) { & $addLog ((BL "CSV {0} 件を保存先にまとめました。USB などに入れたら、必ず元のデスクトップ等から消してください。" "CSV {0}개를 저장 위치에 모았습니다. USB 등에 옮긴 후 반드시 원본을 삭제하세요.") -f $n); Update-Status ("パスワードCSV {0} 件をまとめました（取り扱い注意）" -f $n) "Warn" }
+        } else {
+            $p = $txtPath.Text.Trim()
+            if ($p -and (Test-Path -LiteralPath $p)) { try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $p + '"') } catch {} }
+            else { $script:UiMsg.Show($f, "CSV のフォルダーを選んでください", (BL "パスワード補助" "비밀번호 보조")) | Out-Null }
+        }
+    })
+    $btnDel.Add_Click({
+        $p = $txtPath.Text.Trim()
+        if (-not $p -or -not (Test-Path -LiteralPath $p)) { $script:UiMsg.Show($f, "フォルダーがありません", (BL "パスワード補助" "비밀번호 보조")) | Out-Null; return }
+        $csvs = @(Get-ChildItem -LiteralPath $p -Filter '*.csv' -File -ErrorAction SilentlyContinue)
+        if (-not $csvs.Count) { & $addLog "削除する CSV はありません"; return }
+        $r = $script:UiMsg.Show($f, ("このフォルダーの CSV {0} 件を削除します。よろしいですか？" -f $csvs.Count), (BL "パスワード補助" "비밀번호 보조"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $n = 0; foreach ($c in $csvs) { try { Remove-Item -LiteralPath $c.FullName -Force; $n++ } catch {} }
+        & $addLog ("CSV {0} 件を削除しました" -f $n)
+    })
+    Set-UiLangTree $f
+    [void]$f.ShowDialog($script:MainForm)
+    $f.Dispose()
+}
+
+function Show-DataMigrationForm {
+    $isKo = ($script:CurrentLang -eq 'ko')
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = BL "データ移行の手伝い" "데이터 이전 도우미"
+    $f.ClientSize = New-Object System.Drawing.Size(780, 640)
+    $f.StartPosition = 'CenterParent'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5)
+    $f.BackColor = [System.Drawing.Color]::White
+
+    $rbExport = New-Object System.Windows.Forms.RadioButton
+    $rbExport.Text = BL "① このPCのデータを書き出す（古いPCで）" "① 이 PC의 데이터 내보내기（이전 PC에서）"
+    $rbExport.Location = New-Object System.Drawing.Point(16, 12); $rbExport.Size = New-Object System.Drawing.Size(370, 26); $rbExport.Checked = $true
+    $rbExport.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
+    $rbImport = New-Object System.Windows.Forms.RadioButton
+    $rbImport.Text = BL "② 書き出したデータをこのPCへ戻す（新しいPCで）" "② 내보낸 데이터를 이 PC로 가져오기（새 PC에서）"
+    $rbImport.Location = New-Object System.Drawing.Point(392, 12); $rbImport.Size = New-Object System.Drawing.Size(380, 26)
+    $rbImport.Font = $rbExport.Font
+    $f.Controls.AddRange(@($rbExport, $rbImport))
+
+    $lblUser = New-Object System.Windows.Forms.Label
+    $lblUser.Location = New-Object System.Drawing.Point(16, 50); $lblUser.Size = New-Object System.Drawing.Size(110, 22)
+    $lblUser.Text = BL "ユーザー" "사용자"
+    $cmbUser = New-Object System.Windows.Forms.ComboBox
+    $cmbUser.DropDownStyle = 'DropDownList'
+    $cmbUser.Location = New-Object System.Drawing.Point(130, 46); $cmbUser.Size = New-Object System.Drawing.Size(634, 26)
+    foreach ($p in (Get-MigrationProfiles)) { [void]$cmbUser.Items.Add($p) }
+    if ($cmbUser.Items.Count) { $cmbUser.SelectedIndex = 0 }
+    $f.Controls.AddRange(@($lblUser, $cmbUser))
+
+    $lblPath = New-Object System.Windows.Forms.Label
+    $lblPath.Location = New-Object System.Drawing.Point(16, 84); $lblPath.Size = New-Object System.Drawing.Size(110, 22)
+    $txtPath = New-Object System.Windows.Forms.TextBox
+    $txtPath.Location = New-Object System.Drawing.Point(130, 80); $txtPath.Size = New-Object System.Drawing.Size(530, 26)
+    $btnBrowse = New-Object System.Windows.Forms.Button
+    $btnBrowse.Location = New-Object System.Drawing.Point(666, 78); $btnBrowse.Size = New-Object System.Drawing.Size(98, 30)
+    $btnBrowse.Text = BL "参照…" "찾아보기…"
+    $f.Controls.AddRange(@($lblPath, $txtPath, $btnBrowse))
+
+    $lblItems = New-Object System.Windows.Forms.Label
+    $lblItems.Location = New-Object System.Drawing.Point(16, 116); $lblItems.Size = New-Object System.Drawing.Size(748, 20)
+    $f.Controls.Add($lblItems)
+    $clb = New-Object System.Windows.Forms.CheckedListBox
+    $clb.Location = New-Object System.Drawing.Point(16, 138); $clb.Size = New-Object System.Drawing.Size(748, 150)
+    $clb.CheckOnClick = $true; $clb.MultiColumn = $true; $clb.ColumnWidth = 372
+    $f.Controls.Add($clb)
+
+    # v1.33.3：FastCopy のように速く（robocopy の多重コピー /MT と、大きいファイルのバッファなし I/O /J）
+    $chkFast = New-Object System.Windows.Forms.CheckBox
+    $chkFast.Location = New-Object System.Drawing.Point(16, 294); $chkFast.Size = New-Object System.Drawing.Size(748, 22)
+    $chkFast.Text = BL "コピーを高速化（複数同時コピー・大きいファイルはバッファなし。遅い/不安定なUSBで問題が出たら外す）" "복사 고속화（동시 복사・큰 파일은 버퍼 없음. 느리거나 불안정한 USB에서 문제가 나면 해제）"
+    $chkFast.Checked = $true
+    $f.Controls.Add($chkFast)
+
+    $chkKey = New-Object System.Windows.Forms.CheckBox
+    $chkKey.Location = New-Object System.Drawing.Point(16, 322); $chkKey.Size = New-Object System.Drawing.Size(748, 24)
+    $chkKey.Text = BL "Wi-Fi のパスワードも書き出す（書き出したUSBなどにパスワードが平文で残ります。作業後は消してください）" "Wi-Fi 비밀번호도 내보내기（USB 등에 비밀번호가 평문으로 남습니다. 작업 후 삭제하세요）"
+    $f.Controls.Add($chkKey)
+
+    $lblNote = New-Object System.Windows.Forms.Label
+    $lblNote.Location = New-Object System.Drawing.Point(16, 348); $lblNote.Size = New-Object System.Drawing.Size(748, 36)
+    $lblNote.ForeColor = [System.Drawing.Color]::FromArgb(82, 96, 109)
+    $lblNote.Text = BL "※ アプリ本体・ブラウザーやメールのパスワードは移せません（ブラウザーの同期やアカウントのサインインで戻します）。OneDrive の中身は、新しいPCで同じアカウントにサインインすれば戻ります。" "※ 앱 자체・브라우저와 메일의 비밀번호는 이전할 수 없습니다（브라우저 동기화나 계정 로그인으로 복원）. OneDrive는 새 PC에서 같은 계정으로 로그인하면 복원됩니다."
+    $f.Controls.Add($lblNote)
+
+    $pb = New-Object System.Windows.Forms.ProgressBar
+    $pb.Location = New-Object System.Drawing.Point(16, 390); $pb.Size = New-Object System.Drawing.Size(748, 18); $pb.Maximum = 1000
+    $f.Controls.Add($pb)
+    $lblState = New-Object System.Windows.Forms.Label
+    $lblState.Location = New-Object System.Drawing.Point(16, 412); $lblState.Size = New-Object System.Drawing.Size(748, 22)
+    $lblState.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $f.Controls.Add($lblState)
+    $tbLog = New-Object System.Windows.Forms.TextBox
+    $tbLog.Multiline = $true; $tbLog.ReadOnly = $true; $tbLog.ScrollBars = 'Vertical'; $tbLog.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 250)
+    $tbLog.Location = New-Object System.Drawing.Point(16, 438); $tbLog.Size = New-Object System.Drawing.Size(748, 146)
+    $f.Controls.Add($tbLog)
+
+    $btnStart = New-Object System.Windows.Forms.Button
+    $btnStart.Location = New-Object System.Drawing.Point(16, 594); $btnStart.Size = New-Object System.Drawing.Size(170, 36)
+    $btnStart.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnStart.ForeColor = [System.Drawing.Color]::White; $btnStart.FlatStyle = 'Flat'
+    $btnStop = New-Object System.Windows.Forms.Button
+    $btnStop.Location = New-Object System.Drawing.Point(192, 594); $btnStop.Size = New-Object System.Drawing.Size(100, 36)
+    $btnStop.Text = BL "中止" "중지"; $btnStop.Enabled = $false
+    $btnOpen = New-Object System.Windows.Forms.Button
+    $btnOpen.Location = New-Object System.Drawing.Point(298, 594); $btnOpen.Size = New-Object System.Drawing.Size(150, 36)
+    $btnOpen.Text = BL "フォルダーを開く" "폴더 열기"; $btnOpen.Enabled = $false
+    $btnPwd = New-Object System.Windows.Forms.Button
+    $btnPwd.Location = New-Object System.Drawing.Point(454, 594); $btnPwd.Size = New-Object System.Drawing.Size(200, 36)
+    $btnPwd.Text = BL "パスワード移行の補助" "비밀번호 이전 보조"
+    $btnPwd.Add_Click({ try { Show-PasswordHelperForm } catch { $script:UiMsg.Show($f, "パスワード補助でエラー：" + $_.Exception.Message, (BL "パスワード補助" "비밀번호 보조")) | Out-Null } })
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Location = New-Object System.Drawing.Point(664, 594); $btnClose.Size = New-Object System.Drawing.Size(100, 36)
+    $btnClose.Text = BL "閉じる" "닫기"
+    $btnClose.Add_Click({ $f.Close() })
+    $f.Controls.AddRange(@($btnStart, $btnStop, $btnOpen, $btnPwd, $btnClose))
+
+    $M = @{ Running = $false; Steps = @(); Index = -1; Proc = $null; Log = ''; LogPos = 0L; LogRest = ''; Done = 0L; Total = 0L; Files = 0; Errors = 0
+            StepDone = 0L; Results = New-Object System.Collections.ArrayList; Cancel = $false; Root = ''; Mode = 'export'; Manifest = $null; Started = $null; ProfilePath = ''; Fast = $true }
+    $addLog = { param($t) $tbLog.AppendText((UiText ([string]$t)) + "`r`n") }
+    $script:MigCandMsgShown = $false
+    $script:MigExtra = @{}
+
+    $fillItems = {
+        $clb.Items.Clear()
+        $script:MigShown = @()
+        if ($rbExport.Checked) {
+            $lblPath.Text = BL "保存先" "저장 위치"
+            $lblItems.Text = BL "書き出すもの" "내보낼 항목"
+            $btnStart.Text = BL "書き出しを始める" "내보내기 시작"
+            $chkKey.Visible = $true
+            foreach ($it in $script:MigItems) {
+                $idx = $clb.Items.Add($(if ($isKo) { $it.LK } else { $it.L }))
+                $clb.SetItemChecked($idx, [bool]$it.Def)
+                $script:MigShown += $it.K
+            }
+            # v1.33.1：C 直下・別ドライブのバックアップ候補を出す（既定はチェックなし）
+            $script:MigExtra = @{}
+            $cands = @(Get-MigrationExtraCandidates '')
+            foreach ($c in $cands) {
+                $idx = $clb.Items.Add(($(if ($isKo) { '[확인] ' } else { '【要確認】 ' }) + $c.Label))
+                $clb.SetItemChecked($idx, $false)
+                $script:MigShown += 'extra'
+                $script:MigExtra[$idx] = $c
+            }
+            if ($cands.Count -and -not $script:MigCandMsgShown) {
+                $script:MigCandMsgShown = $true
+                $names = (@($cands) | ForEach-Object { '・' + $_.Label }) -join "`n"
+                $script:UiMsg.Show($f, ((BL "バックアップの候補になりそうな場所が見つかりました。必要なら下の一覧でチェックを入れてください：" "백업 후보가 될 수 있는 위치를 찾았습니다. 필요하면 아래 목록에서 체크하세요：") + "`n`n" + $names), (BL "データ移行" "데이터 이전"), [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+            }
+        } else {
+            $lblPath.Text = BL "移行データ" "이전 데이터"
+            $lblItems.Text = BL "戻すもの（移行データのフォルダーを選ぶと表示されます）" "가져올 항목（이전 데이터 폴더를 선택하면 표시됩니다）"
+            $btnStart.Text = BL "このPCへ戻す" "이 PC로 가져오기"
+            $chkKey.Visible = $false
+            $src = $txtPath.Text.Trim()
+            if ($src -and (Test-Path -LiteralPath $src)) {
+                foreach ($it in $script:MigItems) {
+                    if (-not (Test-Path -LiteralPath (Join-Path $src $it.Sub))) { continue }
+                    $idx = $clb.Items.Add($(if ($isKo) { $it.LK } else { $it.L }))
+                    $clb.SetItemChecked($idx, $true)
+                    $script:MigShown += $it.K
+                }
+                if (Test-Path -LiteralPath (Join-Path $src 'その他')) {
+                    $idx = $clb.Items.Add($(if ($isKo) { '기타 데이터（C 직하・다른 드라이브）' } else { 'その他のデータ（C直下・別ドライブ）' }))
+                    $clb.SetItemChecked($idx, $true); $script:MigShown += 'other'
+                }
+                $mf = Join-Path $src 'manifest.json'
+                if (Test-Path -LiteralPath $mf) {
+                    try { $M.Manifest = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json; & $addLog ("移行データ：{0} の {1}（{2}）" -f $M.Manifest.pc, $M.Manifest.user, $M.Manifest.created) } catch {}
+                }
+                if ($clb.Items.Count -eq 0) { & $addLog "このフォルダーには移行データが見つかりません（PCInfoTool_移行_… のフォルダーを選んでください）" }
+            }
+        }
+    }
+    & $fillItems
+    $rbExport.Add_CheckedChanged({ if (-not $M.Running) { $txtPath.Text = ''; & $fillItems } })
+    $btnBrowse.Add_Click({
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        $fb.Description = if ($rbExport.Checked) { UiText "書き出し先（USBメモリ・外付けディスク・共有フォルダーなど）を選んでください" } else { UiText "書き出したフォルダー（PCInfoTool_移行_…）を選んでください" }
+        if ($fb.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { $txtPath.Text = $fb.SelectedPath; if ($rbImport.Checked) { & $fillItems } }
+    })
+    $txtPath.Add_Leave({ if ($rbImport.Checked -and -not $M.Running) { & $fillItems } })
+
+    # robocopy のログ（UTF-16）を、前回の続きから読んでコピーしたバイト数を足す
+    $readLog = {
+        if (-not $M.Log -or -not (Test-Path -LiteralPath $M.Log)) { return }
+        $fs = $null
+        try {
+            $fs = [System.IO.File]::Open($M.Log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            if ($fs.Length -le $M.LogPos) { return }
+            $fs.Position = $M.LogPos
+            $len = [int][math]::Min($fs.Length - $M.LogPos, 4MB)
+            $len -= ($len % 2)
+            if ($len -le 0) { return }
+            $buf = New-Object byte[] $len
+            $n = $fs.Read($buf, 0, $len)
+            $n -= ($n % 2)
+            $M.LogPos += $n
+            $text = $M.LogRest + [System.Text.Encoding]::Unicode.GetString($buf, 0, $n)
+            $cut = $text.LastIndexOf("`n")
+            if ($cut -lt 0) { $M.LogRest = $text; return }
+            $M.LogRest = $text.Substring($cut + 1)
+            $text = $text.Substring(0, $cut)
+            foreach ($m in [regex]::Matches($text, '(?m)^\t[^\t\r\n]*\t+\s*(\d+)\t')) { $M.StepDone += [int64]$m.Groups[1].Value; $M.Files++ }
+            $M.Errors += [regex]::Matches($text, '\(0x[0-9A-Fa-f]{8}\)').Count
+        } catch {} finally { if ($fs) { $fs.Dispose() } }
+    }
+
+    $fmtGB = { param([int64]$b) if ($b -ge 1GB) { "{0:N1} GB" -f ($b / 1GB) } else { "{0:N0} MB" -f ($b / 1MB) } }
+
+    $finish = {
+        param([string]$How)
+        $tm.Stop()
+        $M.Running = $false
+        $okN = @($M.Results | Where-Object { $_.Ok }).Count
+        $ngN = @($M.Results | Where-Object { -not $_.Ok }).Count
+        $mins = [math]::Round(((Get-Date) - $M.Started).TotalMinutes, 1)
+        if ($M.Mode -eq 'export' -and $M.Root) {
+            try {
+                $man = [ordered]@{
+                    tool = "PCInfoTool v$($script:AppVersion)"; created = (Get-Date -Format 'yyyy/MM/dd HH:mm'); pc = $env:COMPUTERNAME
+                    user = (Split-Path $M.ProfilePath -Leaf); profile = $M.ProfilePath; finished = $How
+                    items = @($M.Results | ForEach-Object { [ordered]@{ key = $_.Key; label = $_.Label; ok = $_.Ok; detail = $_.Detail } })
+                }
+                Write-Utf8Bom (Join-Path $M.Root 'manifest.json') ($man | ConvertTo-Json -Depth 5)
+            } catch {}
+        }
+        $pb.Value = if ($How -eq 'done') { 1000 } else { $pb.Value }
+        $word = if ($How -eq 'done') { BL "完了" "완료" } else { BL "中止しました" "중지했습니다" }
+        $lblState.Text = "$word：" + ((BL "{0} 件うまくいきました / {1} 件 問題あり（{2} 分）" "{0}건 성공 / {1}건 문제（{2}분）") -f $okN, $ngN, $mins)
+        $lblState.ForeColor = if ($ngN -eq 0 -and $How -eq 'done') { [System.Drawing.Color]::FromArgb(46, 125, 50) } else { [System.Drawing.Color]::FromArgb(180, 83, 9) }
+        & $addLog ""
+        & $addLog ("=== {0}（{1} 件OK / {2} 件問題あり・{3}・{4} 分） ===" -f $(if ($How -eq 'done') { '完了' } else { '中止' }), $okN, $ngN, (& $fmtGB $M.Done), $mins)
+        $kind = if ($M.Mode -eq 'export') { 'データ移行（書き出し）' } else { 'データ移行（戻す）' }
+        Update-Status ("{0}：{1} 件OK / {2} 件問題あり（{3}）" -f $kind, $okN, $ngN, $M.Root) $(if ($ngN -eq 0 -and $How -eq 'done') { 'OK' } else { 'Warn' })
+        $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true; $btnBrowse.Enabled = $true; $btnPwd.Enabled = $true
+        $rbExport.Enabled = $true; $rbImport.Enabled = $true; $clb.Enabled = $true; $cmbUser.Enabled = $true; $txtPath.Enabled = $true; $chkFast.Enabled = $true
+        $btnOpen.Enabled = [bool]$M.Root
+    }
+
+    $tm = New-Object System.Windows.Forms.Timer
+    $tm.Interval = 400
+    $tm.Add_Tick({
+        if ($M.Proc) {
+            & $readLog
+            $cur = $M.Done + $M.StepDone
+            if ($M.Total -gt 0) { $pb.Value = [int][math]::Min(1000, 1000.0 * $cur / $M.Total) }
+            $st = $M.Steps[$M.Index]
+            $lblState.Text = ("({0}/{1}) {2}：{3}・{4} ファイル" -f ($M.Index + 1), $M.Steps.Count, (UiText $st.Label), (& $fmtGB $cur), $M.Files)
+            if (-not $M.Proc.HasExited) { return }
+            Start-Sleep -Milliseconds 200
+            & $readLog
+            $code = $M.Proc.ExitCode
+            $M.Proc.Dispose(); $M.Proc = $null
+            $M.Done += $M.StepDone
+            $ok = ($code -lt 8)
+            $detail = if ($ok) { "OK（{0}）" -f (& $fmtGB $M.StepDone) } else { "一部コピーできませんでした（robocopy コード {0}・エラー {1} 件。使用中のファイルやアクセスできないファイルの可能性）" -f $code, $M.Errors }
+            [void]$M.Results.Add(@{ Key = $st.Key; Label = $st.Label; Ok = $ok; Detail = $detail })
+            & $addLog ("{0} {1}：{2}" -f $(if ($ok) { '○' } else { '×' }), $st.Label, $detail)
+        }
+        if ($M.Cancel) { & $finish 'cancel'; return }
+        $M.Index++
+        if ($M.Index -ge $M.Steps.Count) { & $finish 'done'; return }
+        $st = $M.Steps[$M.Index]
+        $lblState.Text = ("({0}/{1}) {2}" -f ($M.Index + 1), $M.Steps.Count, (UiText $st.Label))
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($st.Kind -eq 'robo') {
+            try {
+                New-Item -ItemType Directory -Path $st.Dst -Force | Out-Null
+                $M.StepDone = 0L; $M.Errors = 0
+                $files = if ($st.Files) { $st.Files } else { '' }
+                $extra = if ($M.Mode -eq 'import') { '/XO' } else { '' }
+                # v1.33.1：基本ユーザーデータは隠し・システム属性を対象外（/XA でファイル、/XD で隠しフォルダー）。ドライブ全体はシステム領域を外す
+                $xa = if ($st.ExcludeHidden) { '/XA:OSH' } else { '/XA:O' }
+                $xdDirs = New-Object System.Collections.ArrayList
+                if ($st.DriveRoot) { foreach ($nm in @('$RECYCLE.BIN', 'System Volume Information', 'found.000', '$WinREAgent', '$SysReset', 'Recovery')) { [void]$xdDirs.Add((Join-Path $st.Src $nm)) } }
+                if ($st.ExcludeHidden) {
+                    try { foreach ($hd in @(Get-ChildItem -LiteralPath $st.Src -Directory -Force -ErrorAction SilentlyContinue | Where-Object { (($_.Attributes -band [System.IO.FileAttributes]::Hidden) -ne 0) -or (($_.Attributes -band [System.IO.FileAttributes]::System) -ne 0) })) { [void]$xdDirs.Add($hd.FullName) } } catch {}
+                }
+                $xd = if ($xdDirs.Count) { '/XD ' + ((@($xdDirs) | ForEach-Object { '"' + $_.TrimEnd('\') + '"' }) -join ' ') } else { '' }
+                # v1.33.3：高速化。/MT＝複数ファイルを同時にコピー、/J＝大きいファイルはバッファなしI/O（動画・OneDrive・ドライブ全体・PST）
+                $mt = if ($M.Fast) { '/MT:16' } else { '' }
+                $big = ($st.Key -in @('videos', 'music', 'onedrive', 'extra', 'other')) -or ($st.Label -match 'PST')
+                $jf = if ($M.Fast -and $big) { '/J' } else { '' }
+                # robocopy は "D:"（\なし）だとドライブのカレント位置を指すので、ドライブ直下は "D:\." を渡す
+                $roboSrc = if ($st.Src -match '^[A-Za-z]:\\?$') { $st.Src.Substring(0, 2) + '\.' } else { $st.Src.TrimEnd('\') }
+                $a = '"{0}" "{1}" {2} /E /COPY:DAT /DCOPY:T /R:1 /W:1 /XJ {3} /XX {4} {5} {6} {7} /NP /NDL /NJH /BYTES /XF desktop.ini Thumbs.db ~$* *.tmp /UNILOG+:"{8}"' -f $roboSrc, $st.Dst.TrimEnd('\'), $files, $xa, $extra, $xd, $mt, $jf, $M.Log
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+                $psi.Arguments = $a
+                $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+                $M.Proc = [System.Diagnostics.Process]::Start($psi)
+            } catch {
+                [void]$M.Results.Add(@{ Key = $st.Key; Label = $st.Label; Ok = $false; Detail = "始められませんでした：" + $_.Exception.Message })
+                & $addLog ("× {0}：始められませんでした：{1}" -f $st.Label, $_.Exception.Message)
+            }
+        } else {
+            try {
+                $r = & $st.Action $st.Args
+                [void]$M.Results.Add(@{ Key = $st.Key; Label = $st.Label; Ok = $true; Detail = [string]$r })
+                & $addLog ("○ {0}：{1}" -f $st.Label, $r)
+            } catch {
+                [void]$M.Results.Add(@{ Key = $st.Key; Label = $st.Label; Ok = $false; Detail = $_.Exception.Message })
+                & $addLog ("× {0}：{1}" -f $st.Label, $_.Exception.Message)
+            }
+        }
+    })
+
+    # 使用中だと写せないアプリを閉じてもらう。戻り値：$true＝続ける
+    $askClose = {
+        param([string[]]$ProcNames, [string]$AppName)
+        $running = @(Get-Process -Name $ProcNames -ErrorAction SilentlyContinue)
+        if (-not $running.Count) { return $true }
+        $r = $script:UiMsg.Show($f, "$AppName が開いています。開いたままだと、うまく写せないことがあります。`n`n［はい］$AppName を閉じて続ける`n［いいえ］このまま続ける`n［キャンセル］やめる", (BL "データ移行" "데이터 이전"), [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($r -eq [System.Windows.Forms.DialogResult]::Cancel) { return $false }
+        if ($r -eq [System.Windows.Forms.DialogResult]::Yes) {
+            foreach ($p in $running) { try { $p.CloseMainWindow() | Out-Null } catch {} }
+            Start-Sleep -Seconds 2
+            Get-Process -Name $ProcNames -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        return $true
+    }
+
+    $btnStart.Add_Click({
+        $prof = [string]$cmbUser.SelectedItem
+        if (-not $prof) { return }
+        $path = $txtPath.Text.Trim()
+        if (-not $path) { $script:UiMsg.Show($f, $(if ($rbExport.Checked) { "保存先を選んでください" } else { "移行データのフォルダーを選んでください" }), (BL "データ移行" "데이터 이전")) | Out-Null; return }
+        $sel = @(); $selExtra = New-Object System.Collections.ArrayList
+        for ($i = 0; $i -lt $clb.Items.Count; $i++) {
+            if (-not $clb.GetItemChecked($i)) { continue }
+            $k = $script:MigShown[$i]
+            if ($k -eq 'extra') { if ($script:MigExtra.ContainsKey($i)) { [void]$selExtra.Add($script:MigExtra[$i]) } } else { $sel += $k }
+        }
+        if (-not $sel.Count -and -not $selExtra.Count) { $script:UiMsg.Show($f, "項目を1つ以上選んでください", (BL "データ移行" "데이터 이전")) | Out-Null; return }
+        $folders = Get-MigrationFolders $prof
+        $steps = New-Object System.Collections.ArrayList
+        $item = { param($k) $script:MigItems | Where-Object { $_.K -eq $k } | Select-Object -First 1 }
+        $M.Results.Clear(); $M.Index = -1; $M.Done = 0L; $M.Files = 0; $M.Cancel = $false; $M.LogPos = 0L; $M.LogRest = ''; $M.ProfilePath = $prof; $M.Fast = [bool]$chkFast.Checked
+        $tbLog.Clear(); $M.Total = 0L
+
+        if ($rbExport.Checked) {
+            if (-not (Test-Path -LiteralPath $path)) { $script:UiMsg.Show($f, "保存先が見つかりません：$path", (BL "データ移行" "데이터 이전")) | Out-Null; return }
+            if ($sel -contains 'outlook') { if (-not (& $askClose @('OUTLOOK') 'Outlook')) { return } }
+            if ($sel -contains 'browser') { if (-not (& $askClose @('msedge', 'chrome', 'firefox', 'brave', 'vivaldi') 'ブラウザー（Edge・Chrome・Firefox など）')) { return } }
+            $M.Mode = 'export'
+            $M.Root = Join-Path $path ("PCInfoTool_移行_{0}_{1}" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmm'))
+            try { New-Item -ItemType Directory -Path $M.Root -Force | Out-Null } catch { $script:UiMsg.Show($f, "保存先にフォルダーを作れません：" + $_.Exception.Message, (BL "データ移行" "데이터 이전")) | Out-Null; return }
+            $M.Log = Join-Path $M.Root 'robocopy_log.txt'
+            $oneDirs = @(Get-ChildItem -LiteralPath $prof -Directory -Filter 'OneDrive*' -ErrorAction SilentlyContinue)
+            foreach ($k in $sel) {
+                $it = & $item $k
+                if ($it.Known) {
+                    $src = $folders[$it.Sub]
+                    if (-not $src -or -not (Test-Path -LiteralPath $src)) { & $addLog ("－ {0}：フォルダーがありません" -f $it.L); continue }
+                    if ($sel -contains 'onedrive' -and @($oneDirs | Where-Object { $src.StartsWith($_.FullName, [System.StringComparison]::OrdinalIgnoreCase) }).Count) {
+                        & $addLog ("－ {0}：OneDrive の中にあるので、OneDrive といっしょに写します" -f $it.L); continue
+                    }
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'robo'; Src = $src; Dst = (Join-Path $M.Root $it.Sub); ExcludeHidden = $true })
+                } elseif ($k -eq 'onedrive') {
+                    foreach ($od in $oneDirs) { [void]$steps.Add(@{ Key = $k; Label = "OneDrive（$($od.Name)）"; Kind = 'robo'; Src = $od.FullName; Dst = (Join-Path $M.Root ('OneDrive\' + $od.Name)) }) }
+                    if (-not $oneDirs.Count) { & $addLog "－ OneDrive：フォルダーがありません" }
+                } elseif ($k -eq 'outlook') {
+                    $sig = Join-Path $prof 'AppData\Roaming\Microsoft\Signatures'
+                    if (Test-Path -LiteralPath $sig) { [void]$steps.Add(@{ Key = $k; Label = 'Outlook の署名'; Kind = 'robo'; Src = $sig; Dst = (Join-Path $M.Root 'Outlook\Signatures') }) }
+                    $pstDir = Join-Path $prof 'AppData\Local\Microsoft\Outlook'
+                    if (@(Get-ChildItem -LiteralPath $pstDir -Filter '*.pst' -File -ErrorAction SilentlyContinue).Count) { [void]$steps.Add(@{ Key = $k; Label = 'Outlook の PST ファイル'; Kind = 'robo'; Src = $pstDir; Dst = (Join-Path $M.Root 'Outlook\PST'); Files = '*.pst' }) }
+                    if (-not (Test-Path -LiteralPath $sig) -and -not (Test-Path -LiteralPath $pstDir)) { & $addLog "－ Outlook：署名・PST はありません（ドキュメントの中の PST は、ドキュメントといっしょに写ります）" }
+                } elseif ($k -eq 'sticky') {
+                    $ls = Join-Path $prof $script:StickyRel
+                    if (Test-Path -LiteralPath $ls) { [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'robo'; Src = $ls; Dst = (Join-Path $M.Root $it.Sub); Files = 'plum.sqlite*' }) }
+                    else { & $addLog "－ 付箋：使われていません" }
+                } elseif ($k -eq 'browser') {
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'action'; Args = @($prof, (Join-Path $M.Root $it.Sub), $folders['Favorites']); Action = { param($a) Export-MigrationBrowser $a[0] $a[1] $a[2] } })
+                } elseif ($k -eq 'wifi') {
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'action'; Args = @((Join-Path $M.Root $it.Sub), [bool]$chkKey.Checked); Action = { param($a) Export-MigrationWifi $a[0] $a[1] } })
+                } elseif ($k -eq 'notes') {
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'action'; Args = @($prof, (Join-Path $M.Root $it.Sub)); Action = { param($a) Export-MigrationNotes $a[0] $a[1] } })
+                }
+            }
+            if ($oneDirs.Count -and $sel -notcontains 'onedrive') { & $addLog "※ このユーザーは OneDrive を使っています。中身は新しいPCで同じアカウントにサインインすれば戻ります（確実に残したいときは OneDrive にもチェック）" }
+            # v1.33.1：C 直下・別ドライブの候補（基本データと同じく隠し/システムは対象外。ドライブ全体はシステム領域を外す）
+            foreach ($c in $selExtra) {
+                [void]$steps.Add(@{ Key = 'extra'; Label = $c.Label; Kind = 'robo'; Src = $c.Src; Dst = (Join-Path $M.Root ('その他\' + $c.Sub)); ExcludeHidden = $true; DriveRoot = [bool]$c.IsDrive })
+            }
+        } else {
+            if (-not (Test-Path -LiteralPath $path)) { $script:UiMsg.Show($f, "移行データのフォルダーが見つかりません：$path", (BL "データ移行" "데이터 이전")) | Out-Null; return }
+            if ($sel -contains 'browser') { if (-not (& $askClose @('msedge', 'chrome', 'firefox', 'brave', 'vivaldi') 'ブラウザー（Edge・Chrome・Firefox など）')) { return } }
+            if ($sel -contains 'outlook') { if (-not (& $askClose @('OUTLOOK') 'Outlook')) { return } }
+            $M.Mode = 'import'
+            $M.Root = $path
+            $M.Log = Join-Path $script:LogDir ("migrate_{0}.log" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+            foreach ($k in $sel) {
+                if ($k -eq 'other') {
+                    foreach ($sub in @(Get-ChildItem -LiteralPath (Join-Path $path 'その他') -Directory -ErrorAction SilentlyContinue)) {
+                        [void]$steps.Add(@{ Key = 'other'; Label = ('その他：' + $sub.Name); Kind = 'robo'; Src = $sub.FullName; Dst = (Join-Path $folders['Desktop'] ('旧PCのその他データ\' + $sub.Name)) })
+                    }
+                    continue
+                }
+                $it = & $item $k
+                $src = Join-Path $path $it.Sub
+                if ($it.Known) {
+                    $dst = $folders[$it.Sub]
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'robo'; Src = $src; Dst = $dst; ExcludeHidden = $true })
+                } elseif ($k -eq 'onedrive') {
+                    [void]$steps.Add(@{ Key = $k; Label = 'OneDrive（移行したOneDrive フォルダーへ）'; Kind = 'robo'; Src = $src; Dst = (Join-Path $prof '移行したOneDrive') })
+                } elseif ($k -eq 'outlook') {
+                    if (Test-Path -LiteralPath (Join-Path $src 'Signatures')) { [void]$steps.Add(@{ Key = $k; Label = 'Outlook の署名'; Kind = 'robo'; Src = (Join-Path $src 'Signatures'); Dst = (Join-Path $prof 'AppData\Roaming\Microsoft\Signatures') }) }
+                    if (Test-Path -LiteralPath (Join-Path $src 'PST')) { [void]$steps.Add(@{ Key = $k; Label = 'Outlook の PST（ドキュメント\Outlook ファイル\移行したPST へ。Outlook で開いてください）'; Kind = 'robo'; Src = (Join-Path $src 'PST'); Dst = (Join-Path $folders['Documents'] 'Outlook ファイル\移行したPST') }) }
+                } elseif ($k -eq 'sticky') {
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'action'; Args = @($src, $prof); Action = { param($a) Import-MigrationSticky $a[0] $a[1] } })
+                } elseif ($k -eq 'browser') {
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'action'; Args = @($src, $prof, $folders['Favorites']); Action = { param($a) Import-MigrationBrowser $a[0] $a[1] $a[2] } })
+                } elseif ($k -eq 'wifi') {
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'action'; Args = @($src); Action = { param($a) Import-MigrationWifi $a[0] } })
+                } elseif ($k -eq 'notes') {
+                    [void]$steps.Add(@{ Key = $k; Label = $it.L; Kind = 'action'; Args = @($src, (Join-Path $folders['Desktop'] '旧PCの設定メモ')); Action = {
+                        param($a)
+                        New-Item -ItemType Directory -Path $a[1] -Force | Out-Null
+                        Copy-Item -Path (Join-Path $a[0] '*') -Destination $a[1] -Recurse -Force
+                        "デスクトップの「旧PCの設定メモ」に置きました（アプリ・プリンターの入れ直しに使ってください）"
+                    } })
+                }
+            }
+        }
+        if (-not $steps.Count) { & $addLog "写すものがありませんでした"; return }
+        # 写す元の中に書き出し先がある（デスクトップに書き出す等）と、自分自身を写し続けてしまう
+        if ($M.Mode -eq 'export') {
+            $inside = @($steps | Where-Object { $_.Kind -eq 'robo' -and ($M.Root + '\').StartsWith($_.Src.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase) })
+            if ($inside.Count) {
+                try { if (-not @(Get-ChildItem -LiteralPath $M.Root -Force -ErrorAction Stop).Count) { Remove-Item -LiteralPath $M.Root -Force -ErrorAction SilentlyContinue } } catch {}
+                $M.Root = ''
+                $script:UiMsg.Show($f, ("保存先が「{0}」の中にあります。USBメモリや外付けディスクなど、別の場所を選んでください。" -f $inside[0].Label), (BL "データ移行" "데이터 이전")) | Out-Null
+                return
+            }
+        }
+
+        # 大きさを数えて、空き容量を確かめる
+        $btnStart.Enabled = $false; $btnClose.Enabled = $false
+        $lblState.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 51)
+        $lblState.Text = BL "大きさを数えています…" "용량을 계산하고 있습니다…"
+        [System.Windows.Forms.Application]::DoEvents()
+        $roboSrc = @($steps | Where-Object { $_.Kind -eq 'robo' } | ForEach-Object { $_.Src })
+        $sz = Get-FolderSizeLimited -Paths $roboSrc -Seconds 60 -SkipOffline
+        $M.Total = [int64]$sz.MB * 1MB
+        $sizeText = (& $fmtGB $M.Total) + $(if ($sz.Partial) { BL "以上" "이상" } else { '' })
+        & $addLog ("写す量：約 {0}（{1} 項目）" -f $sizeText, $steps.Count)
+        try {
+            $target = if ($M.Mode -eq 'export') { $M.Root } else { $prof }
+            if ($target -notmatch '^\\\\') {
+                $dv = New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($target))
+                & $addLog ("{0} の空き：{1}（{2}）" -f $dv.Name, (& $fmtGB $dv.AvailableFreeSpace), $dv.DriveFormat)
+                if ($dv.DriveFormat -match 'FAT' -and $dv.DriveFormat -notmatch 'exFAT') { & $addLog "※ FAT32 の場所には 4GB を超えるファイル（動画・PST など）を写せません。NTFS か exFAT の場所を使ってください" }
+                if ($M.Total -gt ($dv.AvailableFreeSpace - 512MB)) {
+                    $r = $script:UiMsg.Show($f, ("空き容量が足りない可能性があります。`n写す量：約 {0} / 空き：{1}`n`nこのまま続けますか？" -f $sizeText, (& $fmtGB $dv.AvailableFreeSpace)), (BL "データ移行" "데이터 이전"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                    if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $btnStart.Enabled = $true; $btnClose.Enabled = $true; $lblState.Text = ''; return }
+                }
+            }
+        } catch {}
+
+        $M.Steps = @($steps)
+        $M.Running = $true; $M.Started = Get-Date
+        $pb.Value = 0
+        $btnStop.Enabled = $true; $btnBrowse.Enabled = $false; $btnOpen.Enabled = $false; $btnPwd.Enabled = $false
+        $rbExport.Enabled = $false; $rbImport.Enabled = $false; $clb.Enabled = $false; $cmbUser.Enabled = $false; $txtPath.Enabled = $false; $chkFast.Enabled = $false
+        if ($M.Fast) { & $addLog "高速コピー 有効（同時16・大きいファイルはバッファなし）" }
+        & $addLog ("=== {0}：{1} ===" -f $(if ($M.Mode -eq 'export') { '書き出し' } else { '戻す' }), $M.Root)
+        $tm.Start()
+    })
+    $btnStop.Add_Click({
+        $M.Cancel = $true
+        if ($M.Proc) { try { if (-not $M.Proc.HasExited) { $M.Proc.Kill() } } catch {} }
+    })
+    $btnOpen.Add_Click({
+        $p = if ($M.Mode -eq 'export') { $M.Root } else { [string]$cmbUser.SelectedItem }
+        try { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $p + '"') } catch {}
+    })
+    $f.Add_FormClosing({
+        param($s, $e)
+        if ($M.Running) {
+            $r = $script:UiMsg.Show($f, "コピーの途中です。中止して閉じますか？", (BL "データ移行" "데이터 이전"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
+            $M.Cancel = $true
+            if ($M.Proc) { try { if (-not $M.Proc.HasExited) { $M.Proc.Kill() } } catch {} }
+        }
+        $tm.Stop()
+    })
+    Set-UiLangTree $f
+    [void]$f.ShowDialog($script:MainForm)
+    $tm.Dispose()
+    $f.Dispose()
 }
 
 # ----- v1.18.0：Wi-Fi の電波診断（Windows 標準の netsh の結果を読む） -----
@@ -6525,6 +9129,41 @@ function Invoke-WeeklyNetScan {
     if ($Status) { & $Status ("ネットワークの定期スキャン：" + $(if ($r) { $r } else { '終わりました' })) "Info" }
 }
 
+# v1.32.0：回線の速さ（下り・上り）。Cloudflare の速度測定（speed.cloudflare.com）を使う。
+#   下りは最大 50MB・上りは最大 20MB、それぞれ 8 秒で打ち切る。別のランスペースで動かす（画面を止めない）
+$script:NetSpeedScript = {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $res = @{}
+    # 下り：最初の返事が来てから数える（往復の待ち時間は含めない）
+    try {
+        $req = [Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__down?bytes=50000000')
+        $req.Timeout = 15000; $req.ReadWriteTimeout = 15000; $req.UserAgent = 'PCInfoTool'
+        $resp = $req.GetResponse(); $st = $resp.GetResponseStream()
+        $buf = New-Object byte[] 1048576
+        $total = 0; $sw = [Diagnostics.Stopwatch]::StartNew()
+        while ($sw.Elapsed.TotalSeconds -lt 8) { $n = $st.Read($buf, 0, $buf.Length); if ($n -le 0) { break }; $total += $n }
+        $sec = $sw.Elapsed.TotalSeconds
+        $resp.Close()
+        $res.DownMbps = [math]::Round($total * 8 / 1e6 / [math]::Max($sec, 0.001), 1); $res.DownMB = [math]::Round($total / 1MB, 1)
+    } catch { $res.DownErr = $_.Exception.Message }
+    # 上り：送り終わって返事が来るまで
+    try {
+        $req = [Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__up')
+        $req.Method = 'POST'; $req.ContentType = 'application/octet-stream'; $req.UserAgent = 'PCInfoTool'
+        $req.Timeout = 20000; $req.ReadWriteTimeout = 20000
+        $req.AllowWriteStreamBuffering = $false; $req.SendChunked = $true
+        $buf = New-Object byte[] 1048576; (New-Object Random).NextBytes($buf)
+        $total = 0; $sw = [Diagnostics.Stopwatch]::StartNew()
+        $rs = $req.GetRequestStream()
+        while ($sw.Elapsed.TotalSeconds -lt 8 -and $total -lt 20MB) { $rs.Write($buf, 0, $buf.Length); $total += $buf.Length }
+        $rs.Close()
+        $resp = $req.GetResponse(); $resp.Close()
+        $sec = $sw.Elapsed.TotalSeconds
+        $res.UpMbps = [math]::Round($total * 8 / 1e6 / [math]::Max($sec, 0.001), 1); $res.UpMB = [math]::Round($total / 1MB, 1)
+    } catch { $res.UpErr = $_.Exception.Message }
+    [pscustomobject]$res
+}
+
 function Show-NetworkToolForm {
     param([switch]$Auto)   # v1.18.0：-Auto … 画面を出さずに機器スキャンだけして台帳へ送り、閉じる（週1回の自動スキャン）
     $nets = @(Get-LocalNetworks)
@@ -6659,7 +9298,14 @@ function Show-NetworkToolForm {
     $lblVerdict.Location = New-Object System.Drawing.Point(144, 10)
     $lblVerdict.Size = New-Object System.Drawing.Size(716, 44)
     $pgTest.Controls.Add($lblVerdict)
-    $lvTest = New-ListView 12 60 852 214 @(@('項目', 230), @('結果', 230), @('詳細', 370))
+    $chkSpeed = New-Object System.Windows.Forms.CheckBox
+    $chkSpeed.Text = "回線速度も測る"
+    $chkSpeed.Location = New-Object System.Drawing.Point(14, 42); $chkSpeed.Size = New-Object System.Drawing.Size(128, 18)
+    $chkSpeed.Checked = $true
+    $tipSpeed = New-Object System.Windows.Forms.ToolTip
+    $tipSpeed.SetToolTip($chkSpeed, (UiText "Cloudflare の速度測定サーバーと、下り最大 50MB・上り最大 20MB をやりとりします（約20秒）"))
+    $pgTest.Controls.Add($chkSpeed)
+    $lvTest = New-ListView 12 62 852 212 @(@('項目', 200), @('結果', 190), @('速さ', 110), @('詳細', 330))
     $pgTest.Controls.Add($lvTest)
 
     $lblPing = New-Object System.Windows.Forms.Label
@@ -7062,14 +9708,24 @@ function Show-NetworkToolForm {
     if ($nets.Count -gt 0) { $cmbNet.SelectedIndex = 0 } else { Update-NetInfo; $btnTest.Enabled = $true; $btnScan.Enabled = $false }
 
     # ===== ネットワークテストの中身 =====
+    $fontSpeed = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
     function Set-TestRow($Item, [string]$State, [string]$Result, [string]$Detail) {
+        $Item.UseItemStyleForSubItems = $false
         $Item.SubItems[1].Text = UiText $Result
-        $Item.SubItems[2].Text = UiText $Detail
-        $Item.ForeColor = switch ($State) { 'ok' { $clrOk } 'warn' { $clrWarnC } 'ng' { $clrNg } default { [System.Drawing.Color]::Black } }
+        $Item.SubItems[3].Text = UiText $Detail
+        $c = switch ($State) { 'ok' { $clrOk } 'warn' { $clrWarnC } 'ng' { $clrNg } default { [System.Drawing.Color]::Black } }
+        foreach ($k in @(0, 1, 3)) { $Item.SubItems[$k].ForeColor = $c }
+    }
+    # v1.32.0：「速さ」の列（◎速い・○普通・△やや遅い・×遅い）
+    function Set-TestSpeed($Item, [string]$Key) {
+        $Item.UseItemStyleForSubItems = $false
+        $Item.SubItems[2].Text = Get-RatingText $Key
+        $Item.SubItems[2].Font = $fontSpeed
+        $Item.SubItems[2].ForeColor = Get-RatingColor $Key
     }
     function Add-TestRow([string]$Key, [string]$Label) {
         $it = New-Object System.Windows.Forms.ListViewItem((UiText $Label))
-        [void]$it.SubItems.Add((UiText "確認中…")); [void]$it.SubItems.Add("")
+        [void]$it.SubItems.Add((UiText "確認中…")); [void]$it.SubItems.Add(""); [void]$it.SubItems.Add("")
         [void]$lvTest.Items.Add($it)
         $NS.Tests[$Key] = @{ Item = $it; State = '' }
         return $it
@@ -7095,6 +9751,13 @@ function Show-NetworkToolForm {
                     $NS.Tests[$a.Key].Avg = $avg
                 }
                 Set-TestRow $a.Item $st $res $det
+                if ($a.Times.Count) {
+                    # 応答の速さの目安（ms）：ルーター 5/20/50、DNS 10/40/100、インターネット 20/50/100
+                    $th = switch -Wildcard ($a.Key) { 'gw' { @(5, 20, 50) } 'dns' { @(10, 40, 100) } default { @(20, 50, 100) } }
+                    $sk = Get-SpeedRating $avg $th -LowerIsBetter
+                    $NS.Tests[$a.Key].Speed = $sk
+                    Set-TestSpeed $a.Item $sk
+                }
                 $NS.Tests[$a.Key].State = $st
             }
             $job.Agg = $agg
@@ -7124,6 +9787,63 @@ function Show-NetworkToolForm {
         }
         $lblVerdict.Text = $msg
         $lblVerdict.ForeColor = switch ($st) { 'ok' { $clrOk } 'warn' { $clrWarnC } default { $clrNg } }
+        $NS.VerdictState = $st
+        # v1.32.0：インターネットに出られたら、続けて回線の速さを測る
+        if ($chkSpeed.Checked -and $web -eq 'ok' -and -not $NS.Auto) { Start-NetSpeed; return }
+        $btnTest.Enabled = $true
+        $NS.Busy = ''
+    }
+
+    function Start-NetSpeed {
+        $itD = Add-TestRow 'down' "回線の速さ（下り）"
+        $itU = Add-TestRow 'up' "回線の速さ（上り）"
+        $itD.SubItems[1].Text = UiText "測っています…（約20秒）"; $itU.SubItems[1].Text = UiText "下りのあとで測ります"
+        $lblVerdict.Text = $lblVerdict.Text + (UiText "　／ 回線の速さを測っています…")
+        try { $NS.SpeedJob = Start-TimedJob -Script $script:NetSpeedScript } catch { $NS.SpeedJob = $null }
+        if (-not $NS.SpeedJob) { Complete-NetSpeed $null; return }
+        $NS.SpeedTimer = New-Object System.Windows.Forms.Timer
+        $NS.SpeedTimer.Interval = 300
+        $NS.SpeedTimer.Add_Tick({
+            $jb = $NS.SpeedJob
+            if (-not $jb) { $NS.SpeedTimer.Stop(); return }
+            $el = ((Get-Date) - $jb.Started).TotalSeconds
+            if (-not $jb.Handle.IsCompleted -and $el -lt 45) { return }
+            $NS.SpeedTimer.Stop()
+            $r = Receive-TimedJob -Job $jb -Seconds 45 -Default $null -Name "回線の速さ"
+            $NS.SpeedJob = $null
+            Complete-NetSpeed $r
+        })
+        $NS.SpeedTimer.Start()
+    }
+
+    function Complete-NetSpeed($R) {
+        $itD = $NS.Tests['down'].Item; $itU = $NS.Tests['up'].Item
+        $parts = New-Object System.Collections.ArrayList
+        $slow = $false
+        if ($R -and $null -ne $R.DownMbps) {
+            $dk = Get-SpeedRating ([double]$R.DownMbps) @(10, 30, 100)
+            Set-TestRow $itD 'ok' ("{0} Mbps" -f $R.DownMbps) ("{0} MB 受信（目安：動画・会議 10〜30 Mbps、ふつうの業務なら 30 Mbps 以上で快適）" -f $R.DownMB)
+            Set-TestSpeed $itD $dk
+            [void]$parts.Add(("下り {0} Mbps（{1}）" -f $R.DownMbps, (Get-RatingTextJa $dk)))
+            if ($dk -eq 'slow' -or $dk -eq 'slowish') { $slow = $true }
+        } else { Set-TestRow $itD 'warn' "測れませんでした" $(if ($R) { [string]$R.DownErr } else { "時間切れ" }) }
+        if ($R -and $null -ne $R.UpMbps) {
+            $uk = Get-SpeedRating ([double]$R.UpMbps) @(3, 10, 50)
+            Set-TestRow $itU 'ok' ("{0} Mbps" -f $R.UpMbps) ("{0} MB 送信（目安：ビデオ会議は 3 Mbps 以上、クラウドへの保存が多いなら 10 Mbps 以上）" -f $R.UpMB)
+            Set-TestSpeed $itU $uk
+            [void]$parts.Add(("上り {0} Mbps（{1}）" -f $R.UpMbps, (Get-RatingTextJa $uk)))
+            if ($uk -eq 'slow') { $slow = $true }
+        } else { Set-TestRow $itU 'warn' "測れませんでした" $(if ($R) { [string]$R.UpErr } else { "時間切れ" }) }
+        $msg = $lblVerdict.Text.Replace((UiText "　／ 回線の速さを測っています…"), "")
+        if ($parts.Count) {
+            $msg += (UiText ("`n回線の速さ：" + ($parts -join "・")))
+            if ($slow) {
+                $hint = if ($NS.Net -and $NS.Net.Wireless) { "遅めです。Wi-Fi のときは、ルーターの近くや有線でも測ると、Wi-Fi のせいか回線のせいかがわかります" } else { "遅めです。時間帯（夜）を変える・ほかの PC の通信を止めて測り直し、それでも遅ければ回線・プロバイダー・ルーターを確認" }
+                $msg += (UiText ("。" + $hint))
+                if ($NS.VerdictState -eq 'ok') { $lblVerdict.ForeColor = $clrWarnC }
+            }
+        }
+        $lblVerdict.Text = $msg
         $btnTest.Enabled = $true
         $NS.Busy = ''
     }
@@ -7137,6 +9857,14 @@ function Show-NetworkToolForm {
         if ($n) {
             $kind = if ($n.Wireless) { "Wi-Fi" } else { "有線" }
             Set-TestRow $it 'ok' ("{0}（{1}）" -f $kind, $(if ($n.SpeedMbps -gt 0) { "$($n.SpeedMbps)Mbps" } else { "-" })) ("{0}  IP {1}/{2}" -f $n.Name, $n.IP, $n.Prefix)
+            if ($n.SpeedMbps -gt 0) {
+                # つながりの速さ：有線は 1000Mbps が普通。100Mbps 以下はケーブル（CAT5e 以上）・ハブ・ポートを疑う
+                $lk = if ($n.Wireless) { Get-SpeedRating $n.SpeedMbps @(50, 150, 400) } else { Get-SpeedRating $n.SpeedMbps @(100, 1000, 2500) }
+                if (-not $n.Wireless -and $n.SpeedMbps -ge 1000 -and $n.SpeedMbps -lt 2500) { $lk = 'normal' }
+                Set-TestSpeed $it $lk
+                $NS.Tests['nic'].Speed = $lk
+                if (-not $n.Wireless -and $n.SpeedMbps -le 100) { $it.SubItems[3].Text = UiText ("{0}  IP {1}/{2}　※100Mbps 以下でつながっています。ケーブル（CAT5e 以上）・ハブ・ポートを確認" -f $n.Name, $n.IP, $n.Prefix) }
+            }
             if ($n.IP -like '169.254.*') { Set-TestRow $it 'ng' "NG（IPアドレスが取れていません）" "DHCP から IP が配られていません" }
         } else { Set-TestRow $it 'ng' "NG（見つかりません）" "LANケーブル・Wi-Fi の接続を確認してください" }
         Start-PingSeries 'gw' "ルーター（ゲートウェイ）" $(if ($n) { $n.Gateway } else { "" })
@@ -7152,14 +9880,22 @@ function Show-NetworkToolForm {
                 param($j)
                 $r = Get-TaskResult $j
                 $v4 = @($r | Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork })
-                if ($v4.Count) { Set-TestRow $j.Item 'ok' "OK" ("www.google.com → " + $v4[0].ToString()); $NS.Tests['resolve'].State = 'ok' }
+                if ($v4.Count) {
+                    $ms = [int]((Get-Date) - $j.Started).TotalMilliseconds
+                    Set-TestRow $j.Item 'ok' ("OK（{0}ms）" -f $ms) ("www.google.com → " + $v4[0].ToString()); $NS.Tests['resolve'].State = 'ok'
+                    Set-TestSpeed $j.Item (Get-SpeedRating $ms @(50, 150, 500) -LowerIsBetter)
+                }
                 else { Set-TestRow $j.Item 'ng' "NG（名前を引けません）" "DNSサーバーに問い合わせられない・答えがない"; $NS.Tests['resolve'].State = 'ng' }
             }
         }
         $itW = Add-TestRow 'web' "Web（https://www.google.com）"
         $wj = New-HttpJob "https://www.google.com/generate_204" 10000 {
             param($j)
-            if ($null -ne (Get-TaskResult $j)) { Set-TestRow $j.Item 'ok' "OK" "https で外に出られます"; $NS.Tests['web'].State = 'ok' }
+            if ($null -ne (Get-TaskResult $j)) {
+                $ms = [int]((Get-Date) - $j.Started).TotalMilliseconds
+                Set-TestRow $j.Item 'ok' ("OK（{0}ms）" -f $ms) "https で外に出られます"; $NS.Tests['web'].State = 'ok'
+                Set-TestSpeed $j.Item (Get-SpeedRating $ms @(300, 800, 2000) -LowerIsBetter)
+            }
             else {
                 $why = if ($j.TimedOut) { "時間切れ" } elseif ($j.Task -and $j.Task.Exception) { $j.Task.Exception.GetBaseException().Message } else { "" }
                 Set-TestRow $j.Item 'ng' "NG" $why; $NS.Tests['web'].State = 'ng'
@@ -7803,7 +10539,7 @@ function Show-NetworkToolForm {
         $lines = @(("ネットワークテスト（{0}  {1}）" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy/MM/dd HH:mm')))
         $lines += $lblNetInfo.Text
         $lines += "判定：" + $lblVerdict.Text
-        foreach ($it in $lvTest.Items) { $lines += ("{0}：{1}　{2}" -f $it.SubItems[0].Text, $it.SubItems[1].Text, $it.SubItems[2].Text) }
+        foreach ($it in $lvTest.Items) { $lines += ("{0}：{1}　{2}　{3}" -f $it.SubItems[0].Text, $it.SubItems[1].Text, $it.SubItems[2].Text, $it.SubItems[3].Text) }
         if ($txtPingOut.Text) { $lines += ""; $lines += $txtPingOut.Text.TrimEnd() }
         try { [System.Windows.Forms.Clipboard]::SetText(($lines -join "`r`n")) } catch {}
     })
@@ -7873,6 +10609,7 @@ function Show-NetworkToolForm {
             if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
         }
         Stop-OutRec
+        if ($NS.SpeedTimer) { try { $NS.SpeedTimer.Stop() } catch {} }
         $WF.Timer.Stop()
         if ($WF.Bmp) { try { $picWifi.Image = $null; $WF.Bmp.Dispose() } catch {} }
         if ($OR.Bmp) { try { $picOut.Image = $null; $OR.Bmp.Dispose() } catch {} }
@@ -7900,11 +10637,1723 @@ function Show-NetworkToolForm {
 }
 
 # =====================================================
+# 負荷テスト（ベンチマーク）（v1.29.0）
+# =====================================================
+# OCCT のように CPU・メモリ・ディスクに高い負荷をかけて、ハードウェアの切り分けに使う。
+#   ・CPU：全コアで決まった計算をくり返し、毎回の答えが最初と同じか照合する（違えば CPU・電源・マザーボードの不安定）
+#   ・メモリ：空きメモリの約6割に模様を書き、読み戻して照合する（違えばメモリ故障の疑い）
+#   ・ディスク：キャッシュを通さずに約1GB 書いて読み、速さと中身を照合する。4KB のランダム読み込みも測る
+#   ・テスト中は CPU の速さ（熱で下がっていないか）・温度（取れるPCだけ）・WHEA（ハードウェアエラー）を見る
+#   ・テスト中に PC が落ちたら、次の起動で「最後まで終わっていない」と出し、PC管理へも送る
+# 計算は C#（Add-Type）で行う。起動を遅くしないよう、この画面を開いたときだけコンパイルする。
+$script:BenchMarkerPath = Join-Path $script:ConfigDir 'bench_running.json'
+$script:BenchLastPath   = Join-Path $script:ConfigDir 'bench_last.txt'
+
+function BL([string]$Ja, [string]$Ko) { if ($script:CurrentLang -eq 'ko') { return $Ko } return $Ja }
+
+$script:BenchSource = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+public static class EngrowStress {
+    public static volatile bool StopFlag;
+    static long cpuOps, cpuErr, memPasses, memErr, memAlloc;
+    public static string FirstCpuError = "";
+    public static string FirstMemError = "";
+    static Thread[] workers = new Thread[0];
+
+    public static long CpuOps { get { return Interlocked.Read(ref cpuOps); } }
+    public static long CpuErrors { get { return Interlocked.Read(ref cpuErr); } }
+    public static long MemPasses { get { return Interlocked.Read(ref memPasses); } }
+    public static long MemErrors { get { return Interlocked.Read(ref memErr); } }
+    public static long MemAllocated { get { return Interlocked.Read(ref memAlloc); } }
+    public static int AliveCount { get { int n = 0; foreach (Thread t in workers) { if (t.IsAlive) n++; } return n; } }
+
+    // v1.35.0：wide＝メモリを広く調べるモード（模様を7種類に増やす：乱数・反転・市松・市松反転・1ビット歩き・0ビット歩き・番地）
+    static bool memWide;
+    public static void Start(int cpuThreads, int memThreads, long memTotalBytes) { Start(cpuThreads, memThreads, memTotalBytes, false); }
+    public static void Start(int cpuThreads, int memThreads, long memTotalBytes, bool wide) {
+        memWide = wide;
+        StopFlag = false;
+        cpuOps = 0; cpuErr = 0; memPasses = 0; memErr = 0; memAlloc = 0;
+        FirstCpuError = ""; FirstMemError = "";
+        List<Thread> list = new List<Thread>();
+        if (memThreads > 0 && memTotalBytes > 0) {
+            long per = memTotalBytes / memThreads;
+            for (int i = 0; i < memThreads; i++) {
+                Thread t = new Thread(MemWorker);
+                t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal;
+                list.Add(t); t.Start(new long[] { per, i });
+            }
+        }
+        for (int i = 0; i < cpuThreads; i++) {
+            Thread t = new Thread(CpuWorker);
+            t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal;
+            list.Add(t); t.Start(i);
+        }
+        workers = list.ToArray();
+    }
+
+    public static void Stop() {
+        StopFlag = true;
+        foreach (Thread t in workers) { try { t.Join(15000); } catch { } }
+        if (diskThread != null) { try { diskThread.Join(15000); } catch { } }
+        workers = new Thread[0];
+        GC.Collect();
+    }
+
+    static ulong Val(int kind, ulong seed, long idx, int id) {
+        switch (kind) {
+            case 0: return Pat(seed, idx);
+            case 1: return ~Pat(seed, idx);
+            case 2: return (idx & 1) == 0 ? 0xAAAAAAAAAAAAAAAAUL : 0x5555555555555555UL;
+            case 3: return (idx & 1) == 0 ? 0x5555555555555555UL : 0xAAAAAAAAAAAAAAAAUL;
+            case 4: return 1UL << (int)(idx & 63);
+            case 5: return ~(1UL << (int)(idx & 63));
+            default: return (ulong)idx ^ ((ulong)id << 56) ^ 0x0F0F0F0F00000000UL;
+        }
+    }
+
+    public static ulong Pat(ulong seed, long idx) {
+        ulong v = seed ^ (ulong)idx;
+        v *= 0x9E3779B97F4A7C15UL; v ^= v >> 31;
+        v *= 0xBF58476D1CE4E5B9UL; v ^= v >> 29;
+        return v;
+    }
+
+    // 整数と小数の計算を混ぜた決まった仕事。同じ seed なら毎回同じ答えになるはず
+    static double CpuBlock(int seed) {
+        ulong x = (ulong)(seed + 1) * 0x9E3779B97F4A7C15UL;
+        double a = 1.0 + seed * 0.001, b = 0.25;
+        long acc = 0;
+        for (int i = 0; i < 300000; i++) {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            acc += (long)(x % 1000003UL) * (i & 7);
+            a = Math.Sqrt(a * 1.0000003 + (double)(x & 0xFFFF) * 1e-7) + b * 0.001;
+            b = Math.Sin(a) * 0.5 + 0.5;
+        }
+        return a + b + (double)(acc & 0xFFFFFFFL) + (double)(x & 0xFFFFFUL);
+    }
+
+    static void CpuWorker(object o) {
+        int id = (int)o;
+        const int N = 8;
+        long[] expect = new long[N];
+        for (int s = 0; s < N; s++) expect[s] = BitConverter.DoubleToInt64Bits(CpuBlock(id * 31 + s));
+        long k = 0;
+        while (!StopFlag) {
+            int s = (int)(k % N);
+            long r = BitConverter.DoubleToInt64Bits(CpuBlock(id * 31 + s));
+            if (r != expect[s]) {
+                if (Interlocked.Increment(ref cpuErr) == 1) FirstCpuError = "thread " + id + " / block " + s;
+            }
+            Interlocked.Increment(ref cpuOps);
+            k++;
+        }
+    }
+
+    static void MemWorker(object o) {
+        long[] arg = (long[])o;
+        long bytes = arg[0]; int id = (int)arg[1];
+        const int chunkLongs = 4 * 1024 * 1024;   // 32MB ずつ
+        int chunks = (int)Math.Max(1, bytes / (chunkLongs * 8L));
+        List<long[]> bufs = new List<long[]>();
+        try {
+            for (int c = 0; c < chunks && !StopFlag; c++) {
+                bufs.Add(new long[chunkLongs]);
+                Interlocked.Add(ref memAlloc, chunkLongs * 8L);
+            }
+        } catch (OutOfMemoryException) { }
+        ulong pass = 0;
+        while (!StopFlag && bufs.Count > 0) {
+            ulong seed = ((pass + 1) * 0xD1B54A32D192ED03UL) ^ (ulong)id;
+            // 通常：1回おきに全ビットを反転させた模様。広く調べるモード：7種類の模様を順番に
+            int kind = memWide ? (int)(pass % 7) : ((pass & 1) == 1 ? 1 : 0);
+            for (int c = 0; c < bufs.Count && !StopFlag; c++) {
+                long[] a = bufs[c]; long baseIdx = (long)c * chunkLongs;
+                for (int i = 0; i < chunkLongs; i++) { a[i] = (long)Val(kind, seed, baseIdx + i, id); }
+            }
+            if (StopFlag) break;
+            for (int c = 0; c < bufs.Count && !StopFlag; c++) {
+                long[] a = bufs[c]; long baseIdx = (long)c * chunkLongs;
+                for (int i = 0; i < chunkLongs; i++) {
+                    ulong v = Val(kind, seed, baseIdx + i, id);
+                    if (a[i] != (long)v) {
+                        if (Interlocked.Increment(ref memErr) == 1)
+                            FirstMemError = "worker " + id + " / " + (((long)c * chunkLongs + i) * 8 / 1048576) + "MB / bits 0x" + (((ulong)a[i]) ^ v).ToString("X16");
+                    }
+                }
+            }
+            if (!StopFlag) Interlocked.Increment(ref memPasses);
+            pass++;
+        }
+        bufs.Clear();
+    }
+
+    // ----- ディスク（キャッシュを通さない読み書き） -----
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool WriteFile(SafeFileHandle h, IntPtr buf, uint n, out uint done, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ReadFile(SafeFileHandle h, IntPtr buf, uint n, out uint done, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFilePointerEx(SafeFileHandle h, long dist, out long newPos, uint method);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr VirtualAlloc(IntPtr addr, UIntPtr size, uint type, uint protect);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool VirtualFree(IntPtr addr, UIntPtr size, uint type);
+
+    public static volatile int DiskPhase;   // 0 なし 1 書き込み 2 読み込み 3 ランダム 4 終わり 5 エラー
+    public static long DiskDone, DiskTotal, DiskErrors;
+    public static double DiskWriteMBs, DiskReadMBs, DiskRandIops;
+    public static string DiskMessage = "";
+
+    static Thread diskThread;
+    public static void StartDisk(string path, long size) {
+        if (diskThread != null && diskThread.IsAlive) { StopFlag = true; diskThread.Join(30000); }
+        StopFlag = false;
+        DiskPhase = 1; DiskDone = 0; DiskTotal = size; DiskErrors = 0;
+        DiskWriteMBs = 0; DiskReadMBs = 0; DiskRandIops = 0; DiskMessage = "";
+        diskThread = new Thread(DiskWorker);
+        diskThread.IsBackground = true;
+        diskThread.Start(new object[] { path, size });
+    }
+
+    static void FillBlock(long[] p, long b) {
+        ulong seed = 0xA0761D6478BD642FUL ^ (ulong)b;
+        for (int i = 0; i < p.Length; i++) p[i] = (long)Pat(seed, i);
+    }
+
+    static void DiskWorker(object o) {
+        object[] a = (object[])o;
+        string path = (string)a[0]; long size = (long)a[1];
+        const int BLK = 4 * 1024 * 1024; int longs = BLK / 8;
+        const uint GR = 0x80000000, GW = 0x40000000, CREATE_ALWAYS = 2, OPEN_EXISTING = 3;
+        const uint NO_BUFFERING = 0x20000000, WRITE_THROUGH = 0x80000000;
+        long blocks = size / BLK; size = blocks * BLK; DiskTotal = size;
+        IntPtr buf = IntPtr.Zero;
+        long[] pat = new long[longs]; long[] got = new long[longs];
+        try {
+            buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)(uint)BLK, 0x3000, 0x04);
+            if (buf == IntPtr.Zero) throw new Exception("VirtualAlloc " + Marshal.GetLastWin32Error());
+            Stopwatch sw = new Stopwatch();
+            uint done;
+            using (SafeFileHandle h = CreateFile(path, GW, 0, IntPtr.Zero, CREATE_ALWAYS, NO_BUFFERING | WRITE_THROUGH, IntPtr.Zero)) {
+                if (h.IsInvalid) throw new Exception("CreateFile(write) " + Marshal.GetLastWin32Error());
+                for (long b = 0; b < blocks && !StopFlag; b++) {
+                    FillBlock(pat, b); Marshal.Copy(pat, 0, buf, longs);
+                    sw.Start();
+                    bool ok = WriteFile(h, buf, (uint)BLK, out done, IntPtr.Zero);
+                    sw.Stop();
+                    if (!ok || done != BLK) throw new Exception("WriteFile " + Marshal.GetLastWin32Error());
+                    DiskDone = (b + 1) * (long)BLK;
+                }
+            }
+            if (StopFlag) { DiskPhase = 4; return; }
+            DiskWriteMBs = size / 1048576.0 / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+            DiskPhase = 2; DiskDone = 0; sw.Reset();
+            using (SafeFileHandle h = CreateFile(path, GR, 0, IntPtr.Zero, OPEN_EXISTING, NO_BUFFERING, IntPtr.Zero)) {
+                if (h.IsInvalid) throw new Exception("CreateFile(read) " + Marshal.GetLastWin32Error());
+                for (long b = 0; b < blocks && !StopFlag; b++) {
+                    sw.Start();
+                    bool ok = ReadFile(h, buf, (uint)BLK, out done, IntPtr.Zero);
+                    sw.Stop();
+                    if (!ok || done != BLK) throw new Exception("ReadFile " + Marshal.GetLastWin32Error());
+                    Marshal.Copy(buf, got, 0, longs);
+                    FillBlock(pat, b);
+                    for (int i = 0; i < longs; i++) { if (got[i] != pat[i]) { DiskErrors++; break; } }
+                    DiskDone = (b + 1) * (long)BLK;
+                }
+                if (StopFlag) { DiskPhase = 4; return; }
+                DiskReadMBs = size / 1048576.0 / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+                // 4KB のランダム読み込み（体感の重さに効く）を8秒
+                DiskPhase = 3;
+                Random rnd = new Random(12345);
+                long pages = size / 4096; long ops = 0; long np;
+                sw.Reset(); sw.Start();
+                while (sw.ElapsedMilliseconds < 8000 && !StopFlag) {
+                    long off = (long)(rnd.NextDouble() * pages) * 4096;
+                    SetFilePointerEx(h, off, out np, 0);
+                    if (!ReadFile(h, buf, 4096, out done, IntPtr.Zero)) throw new Exception("ReadFile(4K) " + Marshal.GetLastWin32Error());
+                    ops++;
+                }
+                sw.Stop();
+                DiskRandIops = ops / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+            }
+            DiskPhase = 4;
+        } catch (Exception ex) {
+            DiskMessage = ex.Message; DiskPhase = 5;
+        } finally {
+            if (buf != IntPtr.Zero) VirtualFree(buf, UIntPtr.Zero, 0x8000);
+            try { System.IO.File.Delete(path); } catch { }
+        }
+    }
+}
+'@
+
+# v1.31.0：GPU テスト。Edge（WebGL）で重い描画をくり返し、決まった絵を描いて照合する。
+#   ツールの中に 127.0.0.1 だけで待つ小さな受け口（TcpListener）を作り、ページを渡して、毎秒の結果を受け取る。
+#   外への通信はしない。Edge は専用のプロファイルで開くので、お客様の Edge（タブ・ログイン）には触らない
+$script:GpuTestHtml = @'
+<!doctype html>
+<html><head><meta charset="utf-8"><title>PCInfoTool GPU</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#o{position:fixed;left:14px;top:12px;color:#fff;font:15px "Yu Gothic UI","Malgun Gothic",sans-serif;background:rgba(0,0,0,.6);padding:10px 14px;border-radius:8px;white-space:pre-wrap;max-width:calc(100% - 60px);line-height:1.6}
+</style></head>
+<body><canvas id="c"></canvas><div id="o">...</div>
+<script>
+(function () {
+  var KO = __KO__;
+  function L(ja, ko) { return KO ? ko : ja; }
+  var c = document.getElementById('c'), o = document.getElementById('o');
+  var st = { f: 0, fps: 0, e: 0, v: 0, p: 2, lost: 0, err: '' }, R = '';
+  function send(extra) {
+    var q = 'f=' + st.f + '&fps=' + st.fps + '&e=' + st.e + '&v=' + st.v + '&p=' + st.p + '&lost=' + st.lost + '&err=' + st.err + (R ? '&r=' + encodeURIComponent(R) : '') + (extra || '');
+    try { fetch('/s?' + q, { cache: 'no-store' }).catch(function () {}); } catch (x) {}
+  }
+  var gl = null;
+  try { gl = c.getContext('webgl', { antialias: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' }); } catch (x) {}
+  if (!gl) {
+    st.err = 'nogl'; o.textContent = L('WebGL が使えません（GPU テストはできません）', 'WebGL을 사용할 수 없습니다（GPU 테스트 불가）');
+    send(''); setInterval(function () { send(''); }, 1000); return;
+  }
+  var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  var renderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); R = renderer;
+  var vs = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  // 重い計算（反復する複素数の式）。同じ入力なら毎回同じ色になるはず
+  var fs = 'precision highp float;uniform vec2 r;uniform float t;uniform float n;' +
+    'void main(){vec2 uv=(gl_FragCoord.xy*2.-r)/min(r.x,r.y);vec3 col=vec3(0.);vec2 z=uv*1.3;' +
+    'vec2 k=vec2(.355+.05*sin(t*.31),.355+.05*cos(t*.27));' +
+    'for(int i=0;i<256;i++){if(float(i)>=n)break;z=vec2(z.x*z.x-z.y*z.y,2.*z.x*z.y)+k;float d=dot(z,z);' +
+    'col+=vec3(.5+.5*sin(float(i)*.11+t),.5+.5*sin(float(i)*.07+1.7),.5+.5*cos(float(i)*.05+t*.5))/(1.+d*8.);if(d>16.){z=z/d;}}' +
+    'gl_FragColor=vec4(clamp(col/n*6.,0.,1.),1.);}';
+  function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  var prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { st.err = 'shader'; send(''); setInterval(function () { send(''); }, 1000); return; }
+  gl.useProgram(prog);
+  var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  var ap = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+  var uR = gl.getUniformLocation(prog, 'r'), uT = gl.getUniformLocation(prog, 't'), uN = gl.getUniformLocation(prog, 'n');
+  // 照合用の小さな画面（256x256）
+  var VS = 256, tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, VS, VS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  var ref = null, px = new Uint8Array(VS * VS * 4);
+  function verify() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, VS, VS);
+    gl.uniform2f(uR, VS, VS); gl.uniform1f(uT, 1.2345); gl.uniform1f(uN, 256);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, VS, VS, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ref) { ref = new Uint8Array(px); }
+    else {
+      var bad = 0;
+      for (var i = 0; i < px.length; i++) { var d = px[i] - ref[i]; if (d > 8 || d < -8) { bad++; } }
+      if (bad > 0) { st.e++; }
+    }
+    st.v++;
+  }
+  var t0 = performance.now(), fc = 0, lastF = t0, lastV = 0;
+  function frame(now) {
+    if (gl.isContextLost()) { return; }
+    var w = Math.max(1, Math.floor(c.clientWidth * (window.devicePixelRatio || 1))), h = Math.max(1, Math.floor(c.clientHeight * (window.devicePixelRatio || 1)));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(uR, w, h); gl.uniform1f(uT, (now - t0) / 1000); gl.uniform1f(uN, 128);
+    for (var k = 0; k < st.p; k++) { gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    st.f++; fc++;
+    if (now - lastF >= 1000) {
+      st.fps = Math.round(fc * 1000 / (now - lastF)); fc = 0; lastF = now;
+      // 30〜45 fps くらいになるよう、1フレームで描く回数を変えて負荷を上げる
+      if (st.fps > 45 && st.p < 64) { st.p++; } else if (st.fps < 25 && st.p > 1) { st.p--; }
+    }
+    if (now - lastV >= 2000) { lastV = now; verify(); }
+    var sec = Math.floor((now - t0) / 1000);
+    o.textContent = L('PCInfoTool GPU 負荷テスト（閉じずにそのままにしてください）', 'PCInfoTool GPU 부하 테스트（닫지 말고 그대로 두세요）') + '\n' +
+      renderer + '\n' + L('経過 ', '경과 ') + sec + L(' 秒　', '초　') + st.fps + ' fps × ' + st.p + '\n' +
+      L('照合 ', '대조 ') + st.v + L(' 回・違い ', '회・오류 ') + st.e;
+    requestAnimationFrame(frame);
+  }
+  c.addEventListener('webglcontextlost', function (ev) {
+    ev.preventDefault(); st.lost++; send('');
+    o.textContent = L('GPU のドライバーがリセットされました（テスト失敗）', 'GPU 드라이버가 재설정되었습니다（테스트 실패）');
+  }, false);
+  window.addEventListener('beforeunload', function () { try { navigator.sendBeacon('/s?closed=1'); } catch (x) {} });
+  send('');
+  setInterval(function () { send(''); }, 1000);   // 描画が止まっても知らせは続ける（止まったことがわかるように）
+  requestAnimationFrame(frame);
+})();
+</script></body></html>
+
+'@
+
+function Get-EdgePath {
+    foreach ($p in @((Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'), (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'))) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    }
+    return $null
+}
+
+function Get-NvidiaSmiPath {
+    foreach ($p in @((Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'), (Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'))) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    }
+    return $null
+}
+
+# nvidia-smi で温度・クロック・使用率・名前を読む（2秒で打ち切り）。読めなければ $null
+function Read-NvidiaSmi([string]$Exe) {
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Exe
+        $psi.Arguments = '--query-gpu=temperature.gpu,clocks.gr,utilization.gpu,name --format=csv,noheader,nounits'
+        $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.CreateNoWindow = $true
+        $pr = [System.Diagnostics.Process]::Start($psi)
+        $out = $pr.StandardOutput.ReadToEndAsync()
+        if (-not $pr.WaitForExit(2000)) { try { $pr.Kill() } catch {}; return $null }
+        $line = (([string]$out.Result) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 1)
+        $v = @($line -split ',' | ForEach-Object { $_.Trim() })
+        if ($v.Count -lt 4) { return $null }
+        return @{ Temp = [int]$v[0]; Clock = [int]$v[1]; Util = [int]$v[2]; Name = $v[3] }
+    } catch { return $null }
+}
+
+# v1.35.0：LibreHardwareMonitor／OpenHardwareMonitor が動いていれば、ファンの回転数と電圧を読む。
+#   ツールはドライバーを入れない。センサーの値はマザーボード任せなので、電圧は「参考」として扱う。
+$script:HwMonNs = ''
+function Get-HwMonSensors([switch]$Redetect) {
+    if ($Redetect) { $script:HwMonNs = '' }
+    if ($script:HwMonNs -eq 'none') { return $null }
+    $cands = if ($script:HwMonNs) { @($script:HwMonNs) } else { @('root/LibreHardwareMonitor', 'root/OpenHardwareMonitor') }
+    foreach ($ns in $cands) {
+        try {
+            $r = @(Get-CimInstance -Namespace $ns -ClassName Sensor -Filter "SensorType='Voltage' OR SensorType='Fan'" -OperationTimeoutSec 3 -ErrorAction Stop)
+            $script:HwMonNs = $ns
+            return , $r
+        } catch {}
+    }
+    if (-not $script:HwMonNs) { $script:HwMonNs = 'none' }
+    return $null
+}
+
+# v1.35.0：負荷テストの履歴（前回との比較用）。PC ごとに最新 30 回
+$script:BenchHistPath = Join-Path $script:ConfigDir 'bench_history.json'
+function Read-BenchHistory {
+    try {
+        if (Test-Path -LiteralPath $script:BenchHistPath) {
+            $j = Get-Content -LiteralPath $script:BenchHistPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            return @($j | Where-Object { $_ })
+        }
+    } catch {}
+    return @()
+}
+function Save-BenchHistory($Entry) {
+    try {
+        $all = New-Object System.Collections.ArrayList
+        foreach ($e in (Read-BenchHistory)) { [void]$all.Add($e) }
+        [void]$all.Add([PSCustomObject]$Entry)
+        while ($all.Count -gt 30) { $all.RemoveAt(0) }
+        if (-not (Test-Path -LiteralPath $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
+        ConvertTo-Json -InputObject @($all) -Depth 4 | Out-File -FilePath $script:BenchHistPath -Encoding UTF8 -Force
+    } catch {}
+}
+# 前回（途中で止めていないもの）
+function Get-BenchPrevious {
+    $h = @(Read-BenchHistory | Where-Object { -not $_.Stopped })
+    if ($h.Count) { return $h[$h.Count - 1] }
+    return $null
+}
+function Format-BenchPrevious($P) {
+    if (-not $P) { return (BL "前回の負荷テストの記録はありません（今回の結果が次回の比べる元になります）" "이전 부하 테스트 기록이 없습니다") }
+    $parts = @()
+    if ($null -ne $P.TempMax) { $parts += ((BL "最高温度 {0}℃" "최고 온도 {0}℃") -f $P.TempMax) }
+    if ($null -ne $P.PerfTail) { $parts += ((BL "CPU の速さ {0:N0}%" "CPU 속도 {0:N0}%") -f [double]$P.PerfTail) }
+    if ($null -ne $P.DiskR) { $parts += ((BL "ディスク読み {0:N0} MB/s" "디스크 읽기 {0:N0} MB/s") -f [double]$P.DiskR) }
+    $parts += ((BL "気になる点 {0} 件" "확인할 점 {0}건") -f [int]$P.Issues)
+    return ((BL "前回（{0}・{1} 分）：" "이전（{0}・{1}분）：") -f $P.Date, $P.Min) + ($parts -join '・')
+}
+
+# v1.35.0：結果の HTML レポート（お客様に渡せる形。グラフつき）
+function ConvertTo-BenchSvg($Full, [int]$Width = 900, [int]$Height = 240) {
+    $pts = @($Full)
+    if ($pts.Count -lt 2) { return '' }
+    $maxT = [math]::Max(1.0, [double]$pts[$pts.Count - 1][0])
+    $gx = 40; $gy = 10; $gw = $Width - 50; $gh = $Height - 40
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append(('<svg xmlns="http://www.w3.org/2000/svg" width="{0}" height="{1}" viewBox="0 0 {0} {1}" style="max-width:100%;height:auto;background:#fff">' -f $Width, $Height))
+    foreach ($v in @(0, 20, 40, 60, 80, 100, 120)) {
+        $y = $gy + $gh - [int]($v / 120 * $gh)
+        [void]$sb.Append(('<line x1="{0}" y1="{1}" x2="{2}" y2="{1}" stroke="#e5e8eb"/><text x="4" y="{3}" font-size="11" fill="#888">{4}</text>' -f $gx, $y, ($gx + $gw), ($y + 4), $v))
+    }
+    $series = @(@(1, '#9aa1a8', 'CPU 使用率 %'), @(2, '#1e6ec8', 'CPU の速さ %'), @(3, '#b22222', '温度 ℃'), @(4, '#e67800', 'GPU 温度 ℃'))
+    $lx = $gx
+    foreach ($sr in $series) {
+        $coords = New-Object System.Collections.ArrayList
+        foreach ($p in $pts) {
+            if ($null -eq $p[$sr[0]]) { continue }
+            $x = $gx + [int]($gw * [double]$p[0] / $maxT)
+            $y = $gy + $gh - [int]([math]::Min(120, [math]::Max(0, [double]$p[$sr[0]])) / 120 * $gh)
+            [void]$coords.Add(("{0},{1}" -f $x, $y))
+        }
+        if ($coords.Count -ge 2) {
+            [void]$sb.Append(('<polyline fill="none" stroke="{0}" stroke-width="2" points="{1}"/>' -f $sr[1], ($coords -join ' ')))
+            [void]$sb.Append(('<rect x="{0}" y="{1}" width="12" height="4" fill="{2}"/><text x="{3}" y="{4}" font-size="12" fill="#333">{5}</text>' -f $lx, ($Height - 14), $sr[1], ($lx + 16), ($Height - 9), $sr[2]))
+            $lx += 130
+        }
+    }
+    [void]$sb.Append(('<text x="{0}" y="{1}" font-size="11" fill="#888" text-anchor="end">{2} 分</text>' -f ($gx + $gw), ($Height - 9), [math]::Round($maxT / 60, 1)))
+    [void]$sb.Append('</svg>')
+    return $sb.ToString()
+}
+
+function New-BenchReport($D) {
+    $enc = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
+    $ok = (@($D.Issues).Count -eq 0)
+    $li = { param($arr) (@($arr) | ForEach-Object { '<li>' + (& $enc $_) + '</li>' }) -join '' }
+    $hwRows = ''
+    foreach ($r in @($D.HwRows)) { $hwRows += ('<tr><td>{0}</td><td>{1}</td></tr>' -f (& $enc $r[0]), (& $enc $r[1])) }
+    $banner = if ($ok) { '✔ 問題は見つかりませんでした' } else { ('✖ 気になる点が {0} 件あります' -f @($D.Issues).Count) }
+    if ($D.Stopped) { $banner += '（途中で止めたので参考）' }
+    $html = @"
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>負荷テストの結果 $(& $enc $D.Pc)</title>
+<style>
+body{font-family:"Yu Gothic UI","Meiryo",sans-serif;margin:24px auto;max-width:980px;color:#222;line-height:1.6}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;border-left:5px solid #1e6ec8;padding-left:8px;margin-top:26px}
+.meta{color:#555;font-size:13px}.banner{font-size:18px;font-weight:bold;padding:12px 16px;border-radius:8px;margin:16px 0}
+.ok{background:#e8f5e9;color:#1b5e20}.ng{background:#fdecea;color:#b71c1c}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #d9dee3;padding:6px 10px;text-align:left;vertical-align:top}th{background:#f3f5f7;width:30%}
+ul{margin:6px 0 0 0;padding-left:22px}.note{color:#666;font-size:12px;margin-top:20px}
+@media print{body{margin:0}}
+</style></head><body>
+<h1>負荷テストの結果</h1>
+<div class="meta">$(& $enc $D.Pc)　｜　$(& $enc $D.Date)　｜　テスト：$(& $enc $D.Tests)　｜　負荷をかけた時間：$(& $enc $D.Minutes) 分</div>
+<div class="banner $(if ($ok) { 'ok' } else { 'ng' })">$(& $enc $banner)</div>
+<h2>このPC</h2>
+<table><tr><th>CPU</th><td>$(& $enc $D.Cpu)</td></tr><tr><th>メモリ</th><td>$(& $enc $D.Mem)</td></tr><tr><th>Windows</th><td>$(& $enc $D.Os)</td></tr></table>
+$(if (-not $ok) { '<h2>気になる点</h2><ul>' + (& $li $D.Issues) + '</ul>' })
+<h2>結果の詳しい数字</h2><ul>$(& $li $D.Detail)</ul>
+$(if (@($D.Compare).Count) { '<h2>前回との比較</h2><ul>' + (& $li $D.Compare) + '</ul>' })
+$(if ($D.Svg) { '<h2>テスト中の様子</h2>' + $D.Svg })
+$(if ($hwRows) { '<h2>ファン・電源</h2><table>' + $hwRows + '</table>' })
+<div class="note">温度・電圧・ファンはパソコンのセンサーの値です（機種によっては取れない・誤差があります）。この結果は、このテストの時間と負荷の範囲で安定していたかを示すもので、故障しないことを保証するものではありません。<br>PC情報取得ツール v$(& $enc $script:AppVersion)</div>
+</body></html>
+"@
+    $path = Join-Path $script:LogDir ("bench_report_{0}_{1}.html" -f ($env:COMPUTERNAME -replace '[^A-Za-z0-9_-]', '_'), $D.Stamp)
+    try {
+        if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
+        [System.IO.File]::WriteAllText($path, $html, (New-Object System.Text.UTF8Encoding($true)))
+        return $path
+    } catch { return $null }
+}
+
+function Initialize-BenchEngine {
+    if ('EngrowStress' -as [type]) { return $true }
+    try { Add-Type -TypeDefinition $script:BenchSource -Language CSharp -ErrorAction Stop; return $true } catch { $script:BenchInitError = $_.Exception.Message; return $false }
+}
+
+# 指定ドライブの種類（HDD / SSD / NVMe）。わからなければ空
+function Get-DriveMediaKind([string]$Letter) {
+    try {
+        $ns = 'root/Microsoft/Windows/Storage'
+        $part = Get-CimInstance -Namespace $ns -ClassName MSFT_Partition -Filter ("DriveLetter='" + $Letter.Substring(0, 1) + "'") -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+        if (-not $part) { return '' }
+        $pd = Get-CimInstance -Namespace $ns -ClassName MSFT_PhysicalDisk -Filter ("DeviceId='" + [int]$part.DiskNumber + "'") -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+        if (-not $pd) { return '' }
+        if ([int]$pd.BusType -eq 17) { return 'NVMe' }
+        switch ([int]$pd.MediaType) { 3 { return 'HDD' } 4 { return 'SSD' } }
+    } catch {}
+    return ''
+}
+
+# 前回の負荷テストが途中で終わっていたら（テスト中に PC が落ちた）知らせる。起動のたびに呼ぶ
+function Test-BenchInterrupted {
+    if (-not (Test-Path -LiteralPath $script:BenchMarkerPath)) { return $null }
+    $msg = $null
+    try {
+        $m = Get-Content -LiteralPath $script:BenchMarkerPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $st = [datetime]$m.Start
+        $kp = 0; $bsod = 0
+        try { $kp = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $st } -ErrorAction Stop).Count } catch {}
+        try { $bsod = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1001; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; StartTime = $st } -ErrorAction Stop).Count } catch {}
+        $msg = "負荷テスト（" + $st.ToString('yyyy/MM/dd HH:mm') + "・" + [string]$m.Tests + "）が最後まで終わっていません。テスト中に PC が落ちた・再起動した可能性"
+        if ($bsod -gt 0) { $msg += "（ブルースクリーンの記録あり）" }
+        elseif ($kp -gt 0) { $msg += "（予期しない電源断 Kernel-Power 41 の記録あり）" }
+        $msg += "。電源ユニット・熱・CPU やメモリの不安定を疑う"
+        [System.IO.File]::WriteAllText($script:BenchLastPath, $msg, (New-Object System.Text.UTF8Encoding($true)))
+    } catch {}
+    try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
+    return $msg
+}
+
+# v1.34.0：CPU 温度の取り方を見直し。
+#   これまでの MSAcpi_ThermalZoneTemperature は「ACPI の温度ゾーン」（マザーボード付近）で、CPU そのものの温度ではない。
+#   値が固まって動かない PC も多く、「温度が違う」の原因になっていた。次の順で取る：
+#     1) LibreHardwareMonitor / OpenHardwareMonitor が動いていれば、その CPU Package（実際の CPU の温度）
+#     2) Windows の Thermal Zone Information カウンター（ACPI。こまめに更新される・熱による制限も分かる）
+#     3) 従来の MSAcpi_ThermalZoneTemperature
+#   2) 3) は「PC内部の温度（参考）」として出し、CPU の温度とは書かない。ドライバーを入れて CPU を直接読むことはしない（ウイルス対策に止められるため）。
+function Get-CpuTemperature([string]$Source = '') {
+    foreach ($s in @(@('lhm', 'root/LibreHardwareMonitor', 'LibreHardwareMonitor'), @('ohm', 'root/OpenHardwareMonitor', 'OpenHardwareMonitor'))) {
+        if ($Source -and $Source -ne $s[0]) { continue }
+        try {
+            $sens = @(Get-CimInstance -Namespace $s[1] -ClassName Sensor -Filter "SensorType='Temperature'" -OperationTimeoutSec 3 -ErrorAction Stop | Where-Object { ([string]$_.Parent + [string]$_.Identifier) -match 'cpu' })
+            if ($sens.Count) {
+                $pick = $sens | Where-Object { $_.Name -match 'Package|Tctl|Tdie|Core Max|CPU Cores' } | Select-Object -First 1
+                if (-not $pick) { $pick = $sens | Sort-Object { [double]$_.Value } -Descending | Select-Object -First 1 }
+                $v = [double]$pick.Value
+                if ($v -gt 5 -and $v -lt 125) { return @{ Value = [math]::Round($v, 0); Source = $s[0]; Accurate = $true; Label = ($s[2] + '：' + $pick.Name); Throttle = $false } }
+            }
+        } catch {}
+        if ($Source) { return $null }
+    }
+    if (-not $Source -or $Source -eq 'perf') {
+        try {
+            $z = @(Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -OperationTimeoutSec 3 -ErrorAction Stop)
+            $vals = @(); $thr = $false
+            foreach ($x in $z) {
+                $k = if ([double]$x.HighPrecisionTemperature -gt 0) { [double]$x.HighPrecisionTemperature / 10 } else { [double]$x.Temperature }
+                $c = $k - 273.15
+                if ($c -gt 5 -and $c -lt 125) { $vals += $c }
+                if ([int]$x.ThrottleReasons -ne 0) { $thr = $true }
+                if ($null -ne $x.PercentPassiveLimit -and [int]$x.PercentPassiveLimit -gt 0 -and [int]$x.PercentPassiveLimit -lt 100) { $thr = $true }
+            }
+            if ($vals.Count) { return @{ Value = [math]::Round(($vals | Measure-Object -Maximum).Maximum, 0); Source = 'perf'; Accurate = $false; Label = 'ACPI'; Throttle = $thr } }
+        } catch {}
+        if ($Source) { return $null }
+    }
+    try {
+        $z = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -OperationTimeoutSec 3 -ErrorAction Stop)
+        $v = ($z | ForEach-Object { [double]$_.CurrentTemperature / 10 - 273.15 } | Where-Object { $_ -gt 5 -and $_ -lt 125 } | Measure-Object -Maximum).Maximum
+        if ($null -ne $v) { return @{ Value = [math]::Round($v, 0); Source = 'acpi'; Accurate = $false; Label = 'ACPI'; Throttle = $false } }
+    } catch {}
+    return $null
+}
+
+# v1.32.0：「速い・遅い」「温度」の目安。負荷テストとネットワーク診断で同じ言い方・同じ色にする
+#   Th は境目3つ。高いほど良いもの（MB/s・Mbps）は [遅い|やや遅い|普通] の上限、
+#   低いほど良いもの（ms）は -LowerIsBetter で [速い|普通|やや遅い] の上限
+function Get-SpeedRating([double]$Value, [double[]]$Th, [switch]$LowerIsBetter) {
+    if ($LowerIsBetter) {
+        if ($Value -le $Th[0]) { return 'fast' }; if ($Value -le $Th[1]) { return 'normal' }; if ($Value -le $Th[2]) { return 'slowish' }; return 'slow'
+    }
+    if ($Value -lt $Th[0]) { return 'slow' }; if ($Value -lt $Th[1]) { return 'slowish' }; if ($Value -lt $Th[2]) { return 'normal' }; return 'fast'
+}
+function Get-RatingText([string]$Key) {
+    switch ($Key) {
+        'fast'    { return (BL "◎ 速い" "◎ 빠름") }
+        'normal'  { return (BL "○ 普通" "○ 보통") }
+        'slowish' { return (BL "△ やや遅い" "△ 약간 느림") }
+        'slow'    { return (BL "× 遅い" "× 느림") }
+        'ok'      { return (BL "✔ 正常" "✔ 정상") }
+        'warn'    { return (BL "⚠ 注意" "⚠ 주의") }
+        'ng'      { return (BL "✖ 異常" "✖ 이상") }
+    }
+    return ''
+}
+# ログ・PC管理へ送る文（日本語のまま）
+function Get-RatingTextJa([string]$Key) {
+    switch ($Key) { 'fast' { return '速い' } 'normal' { return '普通' } 'slowish' { return 'やや遅い' } 'slow' { return '遅い' } }
+    return ''
+}
+function Get-RatingColor([string]$Key) {
+    switch ($Key) {
+        'fast'    { return [System.Drawing.Color]::FromArgb(27, 94, 32) }
+        'normal'  { return [System.Drawing.Color]::FromArgb(46, 125, 50) }
+        'ok'      { return [System.Drawing.Color]::FromArgb(46, 125, 50) }
+        'slowish' { return [System.Drawing.Color]::FromArgb(200, 110, 0) }
+        'warn'    { return [System.Drawing.Color]::FromArgb(200, 110, 0) }
+        'slow'    { return [System.Drawing.Color]::Firebrick }
+        'ng'      { return [System.Drawing.Color]::Firebrick }
+    }
+    return [System.Drawing.Color]::Black
+}
+# 温度の目安：CPU は 70℃ からやや高い・85℃ から高い。GPU は 75℃ / 85℃
+function Get-TempRating([double]$T, [int]$Warn = 70, [int]$Hot = 85) {
+    if ($T -ge $Hot) { return @{ Key = 'ng'; Text = (BL "✖ 高い" "✖ 높음"); Ja = '高い' } }
+    if ($T -ge $Warn) { return @{ Key = 'warn'; Text = (BL "⚠ やや高い" "⚠ 약간 높음"); Ja = 'やや高い' } }
+    return @{ Key = 'ok'; Text = (BL "✔ 正常" "✔ 정상"); Ja = '正常' }
+}
+# ディスクの読み込みの速さを、種類ごとの目安と比べる
+function Get-DiskSpeedInfo([string]$Kind, [double]$ReadMBs) {
+    switch ($Kind) {
+        'HDD'  { $th = @(40, 80, 150);    $name = 'HDD';      $ref = '100〜200' }
+        'SSD'  { $th = @(150, 350, 500);  $name = 'SATA SSD'; $ref = '450〜550' }
+        'NVMe' { $th = @(400, 1000, 2500); $name = 'NVMe SSD'; $ref = '1500〜7000' }
+        default { $th = @(80, 200, 500);  $name = '';         $ref = 'HDD 100〜200・SATA SSD 450〜550・NVMe 1500〜' }
+    }
+    $key = Get-SpeedRating $ReadMBs $th
+    return @{ Key = $key; Name = $name; Ref = $ref }
+}
+
+function Show-BenchmarkForm {
+    if (-not (Initialize-BenchEngine)) {
+        $script:UiMsg.Show($script:MainForm, (BL "負荷テストの部品を用意できませんでした：" "부하 테스트 구성 요소를 준비하지 못했습니다：") + [string]$script:BenchInitError, (BL "負荷テスト" "부하 테스트"), 'OK', 'Error') | Out-Null
+        return
+    }
+    $clrOk = [System.Drawing.Color]::FromArgb(46, 125, 50)
+    $clrWarnC = [System.Drawing.Color]::FromArgb(200, 110, 0)
+    $clrNg = [System.Drawing.Color]::Firebrick
+    $clrNote = [System.Drawing.Color]::FromArgb(110, 118, 126)
+
+    # ----- PC の情報（最初に1回） -----
+    $B = @{
+        State = 'idle'; Start = $null; StressStart = $null; StressSec = 600; Tests = @(); Stopped = $false
+        BaseMHz = 0; CpuName = ''; Cores = [Environment]::ProcessorCount
+        PcTime = $null; PcPerf = $null; UseCim = $false; Usage = $null; Perf = $null
+        PerfSamples = New-Object System.Collections.ArrayList; PerfMax = 0
+        TempOk = $false; Temp = $null; TempMax = $null; Whea = 0; Tick = 0
+        DiskPath = ''; DiskLetter = ''; DiskKind = ''; DiskDoneOk = $false; MemBytes = 0; Lines = New-Object System.Collections.ArrayList
+        Tdr = 0
+        # v1.35.0：電源チェック・メモリ広域・ファン／電圧・AC・テスト全体の記録（レポート用）
+        Psu = $false; Wide = $false; GpuStartAt = $null; GpuDelay = 0; PostFrom = 0
+        PerfPre = (New-Object System.Collections.ArrayList); PerfPost = (New-Object System.Collections.ArrayList)
+        Fans = @{}; Volt = @{}; HwOk = $false; AcStart = $null; AcLost = $false; BattStart = $null; BattEnd = $null
+        Full = (New-Object System.Collections.ArrayList); ReportPath = $null; Prev = (Get-BenchPrevious)
+    }
+    # GPU テストの状態
+    $G = @{
+        On = $false; Listener = $null; Port = 0; Edge = (Get-EdgePath); Smi = (Get-NvidiaSmiPath); Profile = (Join-Path $env:TEMP 'PCInfoTool_gpu_profile')
+        Seen = $null; Frames = 0; Fps = 0; Errors = 0; Verifies = 0; Passes = 0; Lost = 0; Err = ''; Closed = $false; Renderer = ''
+        FpsSum = 0.0; FpsN = 0; ScoreSum = 0.0; LastFrames = 0; LastFrameChange = $null; Stalled = $false
+        SmiTemp = $null; SmiTempMax = $null; SmiClockMax = 0; SmiUtil = $null; SmiName = ''; Html = $null; StartedAt = $null
+    }
+    try {
+        $cpu = Get-CimInstance Win32_Processor -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
+        $B.BaseMHz = [int]$cpu.MaxClockSpeed
+        $B.CpuName = ([string]$cpu.Name).Trim()
+    } catch {}
+    try { $B.PcTime = New-Object System.Diagnostics.PerformanceCounter('Processor', '% Processor Time', '_Total'); [void]$B.PcTime.NextValue() } catch { $B.PcTime = $null }
+    try { $B.PcPerf = New-Object System.Diagnostics.PerformanceCounter('Processor Information', '% Processor Performance', '_Total'); [void]$B.PcPerf.NextValue() } catch { $B.PcPerf = $null }
+    if (-not $B.PcTime -or -not $B.PcPerf) { $B.UseCim = $true }
+    # v1.34.0：温度は Get-CpuTemperature で。取れた所（LibreHardwareMonitor／ACPI）を覚えて、以降はそこだけ読む
+    $B.TempSrc = ''; $B.TempAccurate = $false; $B.TempLabel = ''; $B.TempSeen = @{}; $B.Throttle = $false
+    $getTemp = {
+        $r = Get-CpuTemperature $B.TempSrc
+        if (-not $r) { return $null }
+        if (-not $B.TempSrc) { $B.TempSrc = $r.Source; $B.TempAccurate = [bool]$r.Accurate; $B.TempLabel = [string]$r.Label }
+        if ($r.Throttle -and $B.State -eq 'stress') { $B.Throttle = $true }
+        if ($B.State -eq 'stress') { $B.TempSeen[[string]$r.Value] = $true }
+        return $r.Value
+    }
+    $B.Temp = & $getTemp
+    $B.TempOk = ($null -ne $B.Temp)
+    $tempRowName = { if ($B.TempAccurate) { BL "CPU 温度" "CPU 온도" } else { BL "PC内部の温度（参考）" "PC 내부 온도（참고）" } }
+    $onBattery = $false
+    try { $onBattery = [bool](@(Get-CimInstance Win32_Battery -OperationTimeoutSec 3 -ErrorAction Stop) | Where-Object { [int]$_.BatteryStatus -eq 1 }) } catch {}
+
+    # ----- 画面 -----
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = BL "負荷テスト（ハードウェアの切り分け）" "부하 테스트（하드웨어 문제 구분）"
+    $f.ClientSize = New-Object System.Drawing.Size(980, 684)
+    $f.StartPosition = "CenterScreen"
+    $f.FormBorderStyle = "FixedDialog"
+    $f.MaximizeBox = $false
+    $f.MinimizeBox = $false
+    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9)
+    if ($script:MainForm -and -not $script:MainForm.IsDisposed) { $f.Owner = $script:MainForm }
+
+    $lblIntro = New-Object System.Windows.Forms.Label
+    $lblIntro.Text = BL ("PC に高い負荷をかけて、落ちる・計算違い・熱による速度低下・ハードウェアエラーが出ないかを見ます。`n" + "CPU：" + $B.CpuName + "（" + $B.Cores + " スレッド）　ほかのアプリは閉じてから始めてください。") `
+                        ("PC에 높은 부하를 걸어 꺼짐・계산 오류・열로 인한 속도 저하・하드웨어 오류가 나오는지 봅니다.`n" + "CPU：" + $B.CpuName + "（" + $B.Cores + " 스레드）　다른 앱은 닫고 시작하세요.")
+    $lblIntro.Location = New-Object System.Drawing.Point(12, 10)
+    $lblIntro.Size = New-Object System.Drawing.Size(956, 40)
+    $f.Controls.Add($lblIntro)
+
+    $grp = New-Object System.Windows.Forms.GroupBox
+    $grp.Text = BL "テストする内容" "테스트 항목"
+    $grp.Location = New-Object System.Drawing.Point(10, 52)
+    $grp.Size = New-Object System.Drawing.Size(960, 100)
+    $f.Controls.Add($grp)
+    $chkCpu = New-Object System.Windows.Forms.CheckBox
+    $chkCpu.Text = BL "CPU（全コアで計算して答え合わせ）" "CPU（모든 코어로 계산하고 결과 대조）"
+    $chkCpu.Location = New-Object System.Drawing.Point(14, 22); $chkCpu.Size = New-Object System.Drawing.Size(330, 22); $chkCpu.Checked = $true
+    $grp.Controls.Add($chkCpu)
+    $chkMem = New-Object System.Windows.Forms.CheckBox
+    $chkMem.Text = BL "メモリ（空きの約6割に書いて読み戻し照合）" "메모리（여유 공간의 약 60%에 쓰고 다시 읽어 대조）"
+    $chkMem.Location = New-Object System.Drawing.Point(14, 46); $chkMem.Size = New-Object System.Drawing.Size(330, 22); $chkMem.Checked = $true
+    $grp.Controls.Add($chkMem)
+    $chkDisk = New-Object System.Windows.Forms.CheckBox
+    $chkDisk.Text = BL "ディスク（速さと照合・最初に1回）" "디스크（속도와 대조・처음에 1회）"
+    $chkDisk.Location = New-Object System.Drawing.Point(14, 70); $chkDisk.Size = New-Object System.Drawing.Size(240, 22); $chkDisk.Checked = $true
+    $grp.Controls.Add($chkDisk)
+    $cmbDrive = New-Object System.Windows.Forms.ComboBox
+    $cmbDrive.DropDownStyle = 'DropDownList'
+    $cmbDrive.Location = New-Object System.Drawing.Point(256, 68); $cmbDrive.Size = New-Object System.Drawing.Size(200, 24)
+    $driveList = New-Object System.Collections.ArrayList
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            if ($d.DriveType -ne [System.IO.DriveType]::Fixed -or -not $d.IsReady) { continue }
+            $freeGB = [math]::Round($d.AvailableFreeSpace / 1GB, 1)
+            [void]$driveList.Add(@{ Letter = $d.Name.Substring(0, 2); Free = $d.AvailableFreeSpace })
+            [void]$cmbDrive.Items.Add(("{0}（{1} {2} GB）" -f $d.Name.Substring(0, 2), (BL "空き" "여유"), $freeGB))
+        } catch {}
+    }
+    for ($i = 0; $i -lt $driveList.Count; $i++) { if ($driveList[$i].Letter -ieq $env:SystemDrive) { $cmbDrive.SelectedIndex = $i } }
+    if ($cmbDrive.SelectedIndex -lt 0 -and $cmbDrive.Items.Count -gt 0) { $cmbDrive.SelectedIndex = 0 }
+    if ($cmbDrive.Items.Count -eq 0) { $chkDisk.Checked = $false; $chkDisk.Enabled = $false }
+    $grp.Controls.Add($cmbDrive)
+    $lblDur = New-Object System.Windows.Forms.Label
+    $lblDur.Text = BL "負荷をかける時間" "부하 시간"
+    $lblDur.Location = New-Object System.Drawing.Point(790, 22); $lblDur.Size = New-Object System.Drawing.Size(150, 20)
+    $grp.Controls.Add($lblDur)
+    $cmbDur = New-Object System.Windows.Forms.ComboBox
+    $cmbDur.DropDownStyle = 'DropDownList'
+    $cmbDur.Location = New-Object System.Drawing.Point(790, 44); $cmbDur.Size = New-Object System.Drawing.Size(150, 24)
+    $durMin = @(1, 5, 10, 30, 60)
+    foreach ($m in $durMin) { [void]$cmbDur.Items.Add(("{0} {1}" -f $m, (BL "分" "분"))) }
+    $cmbDur.SelectedIndex = 2
+    $grp.Controls.Add($cmbDur)
+    $chkGpu = New-Object System.Windows.Forms.CheckBox
+    $chkGpu.Text = BL "GPU（Edge を全画面で開いて描画）" "GPU（Edge를 전체 화면으로 열어 그리기）"
+    $chkGpu.Location = New-Object System.Drawing.Point(370, 22); $chkGpu.Size = New-Object System.Drawing.Size(250, 22)
+    $chkGpu.Checked = $false   # 画面いっぱいに Edge が開くので、選んだときだけ
+    if (-not $G.Edge) { $chkGpu.Enabled = $false; $chkGpu.Text = BL "GPU（Edge が無い）" "GPU（Edge 없음）" }
+    $grp.Controls.Add($chkGpu)
+    # v1.35.0：電源チェック（CPU・メモリ・GPU を同時に全力。途中から GPU を足して CPU の速さが落ちないか見る）
+    $chkPsu = New-Object System.Windows.Forms.CheckBox
+    $chkPsu.Text = BL "電源チェック（CPU・メモリ・GPU を同時に全力）" "전원 점검（CPU・메모리・GPU 동시에 최대）"
+    $chkPsu.Location = New-Object System.Drawing.Point(370, 46); $chkPsu.Size = New-Object System.Drawing.Size(410, 22)
+    $grp.Controls.Add($chkPsu)
+    $chkPsu.Add_CheckedChanged({ if ($chkPsu.Checked) { $chkCpu.Checked = $true; $chkMem.Checked = $true; if ($G.Edge) { $chkGpu.Checked = $true } } })
+    # v1.35.0：メモリを広く調べる（空きの約85%・模様7種類）
+    $chkWide = New-Object System.Windows.Forms.CheckBox
+    $chkWide.Text = BL "メモリを広く調べる（空きの約85%・模様7種類。PC が重くなります）" "메모리 넓게 검사（여유의 약 85%・패턴 7종. PC가 느려집니다）"
+    $chkWide.Location = New-Object System.Drawing.Point(370, 70); $chkWide.Size = New-Object System.Drawing.Size(410, 22)
+    $grp.Controls.Add($chkWide)
+    $chkWide.Add_CheckedChanged({ if ($chkWide.Checked) { $chkMem.Checked = $true } })
+    $tipB = New-Object System.Windows.Forms.ToolTip
+    $tipB.SetToolTip($chkPsu, (BL "最初は CPU とメモリだけ、少ししてから GPU も足します。GPU を足したとたんに落ちる・CPU の速さが下がるなら、電源ユニット・AC アダプターの容量不足を疑います。" "처음에는 CPU와 메모리만, 잠시 후 GPU를 추가합니다. GPU 추가 시 꺼지거나 CPU 속도가 떨어지면 전원 부족을 의심합니다."))
+    $tipB.SetToolTip($chkWide, (BL "通常（空きの約6割・模様2種類）より深く調べます。30分以上がおすすめ。" "보통보다 깊게 검사합니다. 30분 이상 권장."))
+
+    $btnStart = New-Object System.Windows.Forms.Button
+    $btnStart.Text = BL "開始" "시작"
+    $btnStart.Location = New-Object System.Drawing.Point(10, 160); $btnStart.Size = New-Object System.Drawing.Size(140, 34)
+    $btnStart.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnStart.ForeColor = [System.Drawing.Color]::White; $btnStart.FlatStyle = 'Flat' 
+    $btnStart.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
+    $f.Controls.Add($btnStart)
+    $btnStop = New-Object System.Windows.Forms.Button
+    $btnStop.Text = BL "止める" "중지"
+    $btnStop.Location = New-Object System.Drawing.Point(158, 160); $btnStop.Size = New-Object System.Drawing.Size(100, 34); $btnStop.Enabled = $false
+    $f.Controls.Add($btnStop)
+    $lblPower = New-Object System.Windows.Forms.Label
+    $lblPower.ForeColor = $clrWarnC
+    $lblPower.Location = New-Object System.Drawing.Point(268, 162); $lblPower.Size = New-Object System.Drawing.Size(700, 32)
+    if ($onBattery) { $lblPower.Text = BL "バッテリーで動いています。電源をつないでから始めてください（電源の切り分けにならないため）" "배터리로 작동 중입니다. 전원을 연결한 뒤 시작하세요" }
+    $f.Controls.Add($lblPower)
+
+    $bar = New-Object System.Windows.Forms.ProgressBar
+    $bar.Location = New-Object System.Drawing.Point(10, 200); $bar.Size = New-Object System.Drawing.Size(960, 18); $bar.Maximum = 1000
+    $f.Controls.Add($bar)
+    $lblPhase = New-Object System.Windows.Forms.Label
+    $lblPhase.Location = New-Object System.Drawing.Point(10, 222); $lblPhase.Size = New-Object System.Drawing.Size(960, 22)
+    $lblPhase.ForeColor = $clrNote
+    $lblPhase.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
+    $lblPhase.Text = BL "「開始」を押すと始まります。途中で「止める」を押せばすぐ止まります" "「시작」을 누르면 시작합니다. 도중에「중지」를 누르면 바로 멈춥니다"
+    $f.Controls.Add($lblPhase)
+
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HeaderStyle = 'Nonclickable'
+    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(600, 258)
+    $lv.GridLines = $true
+    [void]$lv.Columns.Add((BL "項目" "항목"), 160)
+    [void]$lv.Columns.Add((BL "値" "값"), 330)
+    [void]$lv.Columns.Add((BL "判定" "판정"), 100)
+    $rowNames = @(
+        (BL "経過時間" "경과 시간"), (BL "CPU 使用率" "CPU 사용률"), (BL "CPU の速さ" "CPU 속도"), (BL "温度（参考）" "온도（참고）"),
+        (BL "CPU の答え合わせ" "CPU 결과 대조"), (BL "メモリの照合" "메모리 대조"), (BL "ディスク" "디스크"), (BL "ハードウェアエラー（WHEA）" "하드웨어 오류（WHEA）"),
+        (BL "GPU の描画と照合" "GPU 그리기와 대조"), (BL "GPU 温度・使用率（NVIDIA）" "GPU 온도・사용률（NVIDIA）"),
+        (BL "ファン（回転数）" "팬（회전수）"), (BL "電源（電圧・給電）" "전원（전압・급전）")
+    )
+    foreach ($n in $rowNames) { $it = New-Object System.Windows.Forms.ListViewItem($n); [void]$it.SubItems.Add('-'); [void]$it.SubItems.Add(''); [void]$lv.Items.Add($it) }
+    $f.Controls.Add($lv)
+    $fontJudge = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
+    # $Judge に判定のキー（fast・normal・slowish・slow・ok・warn・ng）か、表示する文字を渡すと「判定」の列も変える
+    function Set-Row([int]$I, [string]$Text, $Color, $Judge = $null, $JudgeColor = $null) {
+        $lv.Items[$I].UseItemStyleForSubItems = $false
+        $lv.Items[$I].SubItems[1].Text = $Text
+        $lv.Items[$I].SubItems[1].ForeColor = if ($Color) { $Color } else { [System.Drawing.Color]::Black }
+        if ($null -ne $Judge) {
+            $jt = Get-RatingText ([string]$Judge)
+            if (-not $jt) { $jt = [string]$Judge }
+            $lv.Items[$I].SubItems[2].Text = $jt
+            $lv.Items[$I].SubItems[2].Font = $fontJudge
+            $lv.Items[$I].SubItems[2].ForeColor = if ($JudgeColor) { $JudgeColor } else { Get-RatingColor ([string]$Judge) }
+        }
+    }
+    $lv.Items[3].Text = & $tempRowName
+    if (-not $B.TempOk) { Set-Row 3 (BL "このPCでは取れません（LibreHardwareMonitor を起動しておくと読めます）" "이 PC에서는 가져올 수 없습니다（LibreHardwareMonitor 실행 시 읽을 수 있음）") $clrNote }
+    elseif (-not $B.TempAccurate) { Set-Row 3 (("{0} ℃（" -f $B.Temp) + (BL "マザーボード付近の値。CPU の温度は LibreHardwareMonitor を起動しておくと読めます" "메인보드 부근 값. CPU 온도는 LibreHardwareMonitor 실행 시 읽음") + "）") $clrNote }
+
+    # 結果の帯（大きく色で：緑＝問題なし、赤＝気になる点あり）
+    $lblBanner = New-Object System.Windows.Forms.Label
+    $lblBanner.Location = New-Object System.Drawing.Point(10, 514); $lblBanner.Size = New-Object System.Drawing.Size(600, 32)
+    $lblBanner.Font = New-Object System.Drawing.Font("Yu Gothic UI", 12, [System.Drawing.FontStyle]::Bold)
+    $lblBanner.TextAlign = 'MiddleLeft'; $lblBanner.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 0)
+    $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(240, 243, 246); $lblBanner.ForeColor = $clrNote
+    $lblBanner.Text = BL "結果はここに出ます" "결과는 여기에 표시됩니다"
+    $f.Controls.Add($lblBanner)
+    function Set-Banner([string]$Text, [string]$Kind) {
+        $lblBanner.Text = $Text
+        switch ($Kind) {
+            'ok'   { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(232, 245, 233); $lblBanner.ForeColor = [System.Drawing.Color]::FromArgb(27, 94, 32) }
+            'ng'   { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(253, 236, 234); $lblBanner.ForeColor = [System.Drawing.Color]::Firebrick }
+            'run'  { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(227, 239, 252); $lblBanner.ForeColor = [System.Drawing.Color]::FromArgb(21, 87, 160) }
+            default { $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(240, 243, 246); $lblBanner.ForeColor = $clrNote }
+        }
+    }
+
+    # 右：温度・CPU の速さのゲージと、直近2分のグラフ
+    $picGauge = New-Object System.Windows.Forms.PictureBox
+    $picGauge.Location = New-Object System.Drawing.Point(620, 250); $picGauge.Size = New-Object System.Drawing.Size(350, 150)
+    $picGauge.BorderStyle = 'FixedSingle'; $picGauge.BackColor = [System.Drawing.Color]::White
+    $f.Controls.Add($picGauge)
+    $picGraph = New-Object System.Windows.Forms.PictureBox
+    $picGraph.Location = New-Object System.Drawing.Point(620, 406); $picGraph.Size = New-Object System.Drawing.Size(350, 190)
+    $picGraph.BorderStyle = 'FixedSingle'; $picGraph.BackColor = [System.Drawing.Color]::White
+    $f.Controls.Add($picGraph)
+    $H = @{ Usage = New-Object System.Collections.ArrayList; Perf = New-Object System.Collections.ArrayList; Temp = New-Object System.Collections.ArrayList; GpuTemp = New-Object System.Collections.ArrayList; Max = 120 }
+
+    $txtResult = New-Object System.Windows.Forms.TextBox
+    $txtResult.Multiline = $true; $txtResult.ReadOnly = $true; $txtResult.ScrollBars = 'Vertical'
+    $txtResult.BackColor = [System.Drawing.Color]::White
+    $txtResult.Location = New-Object System.Drawing.Point(10, 550); $txtResult.Size = New-Object System.Drawing.Size(600, 90)
+    $txtResult.Text = BL "メモ：GPU は Edge を画面いっぱいに開いて描画します（テスト中はそのままにしてください）。CPU の温度・ファンの回転数・電圧は、LibreHardwareMonitor を起動しておくと読めます。メモリ全体を細かく調べるときは「メモリ診断」（Windows 標準）も使ってください。" "메모: GPU는 Edge를 화면 가득 열어 그립니다. CPU 온도・팬 회전수・전압은 LibreHardwareMonitor를 실행해 두면 읽을 수 있습니다."
+    $f.Controls.Add($txtResult)
+
+    $btnLogs = New-Object System.Windows.Forms.Button
+    $btnLogs.Text = BL "ログフォルダー" "로그 폴더"
+    $btnLogs.Location = New-Object System.Drawing.Point(10, 646); $btnLogs.Size = New-Object System.Drawing.Size(130, 30)
+    $btnLogs.Add_Click({ try { Start-Process -FilePath "explorer.exe" -ArgumentList "`"$($script:LogDir)`"" } catch {} })
+    $f.Controls.Add($btnLogs)
+    # v1.35.0：結果の HTML レポート（お客様に渡せる形）
+    $btnReport = New-Object System.Windows.Forms.Button
+    $btnReport.Text = BL "レポートを開く" "보고서 열기"
+    $btnReport.Location = New-Object System.Drawing.Point(146, 646); $btnReport.Size = New-Object System.Drawing.Size(150, 30); $btnReport.Enabled = $false
+    $btnReport.Add_Click({ if ($B.ReportPath -and (Test-Path -LiteralPath $B.ReportPath)) { try { Start-Process -FilePath $B.ReportPath } catch {} } })
+    $f.Controls.Add($btnReport)
+    # v1.35.0：前回の結果
+    $lblPrev = New-Object System.Windows.Forms.Label
+    $lblPrev.Location = New-Object System.Drawing.Point(620, 600); $lblPrev.Size = New-Object System.Drawing.Size(350, 42)
+    $lblPrev.ForeColor = $clrNote; $lblPrev.Text = Format-BenchPrevious $B.Prev
+    $f.Controls.Add($lblPrev)
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = BL "閉じる" "닫기"
+    $btnClose.Location = New-Object System.Drawing.Point(860, 646); $btnClose.Size = New-Object System.Drawing.Size(110, 30)
+    $btnClose.Add_Click({ $f.Close() })
+    $f.Controls.Add($btnClose)
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 1000
+    # GPU テストのページからの知らせを受け取る（速めに回す）
+    $gpuTimer = New-Object System.Windows.Forms.Timer
+    $gpuTimer.Interval = 200
+    $gpuTimer.Add_Tick({ try { Invoke-GpuServerPoll } catch {} })
+
+    function Format-Elapsed([double]$Sec) { $t = [TimeSpan]::FromSeconds([math]::Max(0, $Sec)); return ('{0:00}:{1:00}:{2:00}' -f [int][math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds) }
+
+    # ----- ゲージ（横棒）：目盛りの範囲・注意と危険の境目・いまの値 -----
+    function Draw-OneGauge($Gr, [int]$Y, [string]$Label, $Value, [double]$Min, [double]$Max, [double]$WarnAt, [double]$BadAt, [bool]$HighIsBad, [string]$ValueText, [string]$JudgeText, $JudgeColor) {
+        $fL = New-Object System.Drawing.Font("Yu Gothic UI", 9, [System.Drawing.FontStyle]::Bold)
+        $fS = New-Object System.Drawing.Font("Yu Gothic UI", 8)
+        $Gr.DrawString($Label, $fL, [System.Drawing.Brushes]::Black, 8, $Y)
+        $x0 = 10; $w = 328; $by = $Y + 20; $bh = 14
+        # 背景の帯（緑・黄・赤のうすい色）
+        $toX = { param($v) $x0 + [int]([math]::Max(0, [math]::Min(1, ($v - $Min) / ($Max - $Min))) * $w) }
+        $cG = [System.Drawing.Color]::FromArgb(220, 237, 221); $cY = [System.Drawing.Color]::FromArgb(255, 241, 214); $cR = [System.Drawing.Color]::FromArgb(250, 222, 219)
+        $xw = & $toX $WarnAt; $xb = & $toX $BadAt
+        if ($HighIsBad) { $segs = @(@($x0, $xw, $cG), @($xw, $xb, $cY), @($xb, ($x0 + $w), $cR)) }
+        else { $segs = @(@($x0, $xb, $cR), @($xb, $xw, $cY), @($xw, ($x0 + $w), $cG)) }
+        foreach ($sg in $segs) { $br = New-Object System.Drawing.SolidBrush($sg[2]); $Gr.FillRectangle($br, $sg[0], $by, [math]::Max(0, $sg[1] - $sg[0]), $bh); $br.Dispose() }
+        if ($null -ne $Value) {
+            $xv = & $toX ([double]$Value)
+            $br = New-Object System.Drawing.SolidBrush($JudgeColor)
+            $Gr.FillRectangle($br, $x0, $by + 3, [math]::Max(2, $xv - $x0), $bh - 6)
+            $Gr.FillPolygon($br, [System.Drawing.Point[]]@((New-Object System.Drawing.Point($xv, ($by - 1))), (New-Object System.Drawing.Point(($xv - 5), ($by - 7))), (New-Object System.Drawing.Point(($xv + 5), ($by - 7)))))
+            $br.Dispose()
+        }
+        $Gr.DrawRectangle([System.Drawing.Pens]::Silver, $x0, $by, $w, $bh)
+        # 右上に値と判定
+        $txt = $ValueText + "  " + $JudgeText
+        $sz = $Gr.MeasureString($txt, $fL)
+        $br2 = New-Object System.Drawing.SolidBrush($(if ($null -ne $Value) { $JudgeColor } else { [System.Drawing.Color]::Gray }))
+        $Gr.DrawString($txt, $fL, $br2, (342 - $sz.Width), $Y)
+        $br2.Dispose()
+        # 境目の数字
+        $Gr.DrawString(([string][int]$WarnAt), $fS, [System.Drawing.Brushes]::Gray, ($xw - 8), ($by + $bh))
+        $Gr.DrawString(([string][int]$BadAt), $fS, [System.Drawing.Brushes]::Gray, ($xb - 8), ($by + $bh))
+        $fL.Dispose(); $fS.Dispose()
+    }
+
+    function Update-Visuals {
+        # --- ゲージ ---
+        $bmp = New-Object System.Drawing.Bitmap(350, 150)
+        $gr = [System.Drawing.Graphics]::FromImage($bmp)
+        $gr.SmoothingMode = 'AntiAlias'; $gr.TextRenderingHint = 'ClearTypeGridFit'; $gr.Clear([System.Drawing.Color]::White)
+        if ($B.TempOk -and $null -ne $B.Temp) {
+            $tr = Get-TempRating $B.Temp
+            Draw-OneGauge $gr 4 (& $tempRowName) $B.Temp 30 100 70 85 $true ("{0} ℃" -f $B.Temp) $tr.Text (Get-RatingColor $tr.Key)
+        } else {
+            Draw-OneGauge $gr 4 (BL "CPU 温度" "CPU 온도") $null 30 100 70 85 $true '' (BL "このPCでは取れません" "가져올 수 없음") $null
+        }
+        if ($null -ne $G.SmiTemp) {
+            $gt = Get-TempRating $G.SmiTemp 75 85
+            Draw-OneGauge $gr 52 (BL "GPU 温度（NVIDIA）" "GPU 온도（NVIDIA）") $G.SmiTemp 30 100 75 85 $true ("{0} ℃" -f $G.SmiTemp) $gt.Text (Get-RatingColor $gt.Key)
+        } else {
+            Draw-OneGauge $gr 52 (BL "GPU 温度" "GPU 온도") $null 30 100 75 85 $true '' $(if ($G.Smi) { BL "GPU テスト中に表示" "GPU 테스트 중 표시" } else { BL "NVIDIA 以外は取れません" "NVIDIA 외 불가" }) $null
+        }
+        if ($null -ne $B.Perf -and $B.Perf -gt 0) {
+            $pk = Get-CpuSpeedKey $B.Perf
+            Draw-OneGauge $gr 100 (BL "CPU の速さ（定格に対して）" "CPU 속도（정격 대비）") ([math]::Min(130, $B.Perf)) 0 130 80 60 $false ("{0} %" -f $B.Perf) (Get-CpuSpeedText $pk) (Get-RatingColor $pk)
+        } else {
+            Draw-OneGauge $gr 100 (BL "CPU の速さ" "CPU 속도") $null 0 130 80 60 $false '' '-' $null
+        }
+        $gr.Dispose()
+        $old = $picGauge.Image; $picGauge.Image = $bmp; if ($old) { $old.Dispose() }
+
+        # --- グラフ（直近2分） ---
+        $bmp2 = New-Object System.Drawing.Bitmap(350, 190)
+        $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+        $g2.SmoothingMode = 'AntiAlias'; $g2.TextRenderingHint = 'ClearTypeGridFit'; $g2.Clear([System.Drawing.Color]::White)
+        $fS = New-Object System.Drawing.Font("Yu Gothic UI", 8)
+        $gx = 30; $gy = 32; $gw = 312; $gh = 134
+        $penGrid = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(230, 232, 235))
+        foreach ($v in @(0, 25, 50, 75, 100, 120)) {
+            $yy = $gy + $gh - [int]($v / 120 * $gh)
+            $g2.DrawLine($penGrid, $gx, $yy, $gx + $gw, $yy)
+            $g2.DrawString([string]$v, $fS, [System.Drawing.Brushes]::Gray, 2, $yy - 7)
+        }
+        $series = @(
+            @($H.Usage, [System.Drawing.Color]::FromArgb(150, 158, 166), (BL "CPU 使用率 %" "CPU 사용률 %")),
+            @($H.Perf, [System.Drawing.Color]::FromArgb(30, 110, 200), (BL "CPU の速さ %" "CPU 속도 %")),
+            @($H.Temp, [System.Drawing.Color]::Firebrick, (BL "CPU 温度 ℃" "CPU 온도 ℃")),
+            @($H.GpuTemp, [System.Drawing.Color]::FromArgb(230, 120, 0), (BL "GPU 温度 ℃" "GPU 온도 ℃"))
+        )
+        $lx = 4; $li = 0
+        foreach ($sr in $series) {
+            $data = $sr[0]
+            $pen = New-Object System.Drawing.Pen($sr[1], 2)
+            $pts = New-Object System.Collections.ArrayList
+            for ($i = 0; $i -lt $data.Count; $i++) {
+                if ($null -eq $data[$i]) { if ($pts.Count -ge 2) { $g2.DrawLines($pen, [System.Drawing.Point[]]$pts.ToArray()) }; $pts.Clear(); continue }
+                $xx = $gx + [int]($gw * ($i + ($H.Max - $data.Count)) / ($H.Max - 1))
+                $yy = $gy + $gh - [int]([math]::Min(120, [math]::Max(0, [double]$data[$i])) / 120 * $gh)
+                [void]$pts.Add((New-Object System.Drawing.Point($xx, $yy)))
+            }
+            if ($pts.Count -ge 2) { $g2.DrawLines($pen, [System.Drawing.Point[]]$pts.ToArray()) }
+            $pen.Dispose()
+            # 凡例
+            $br = New-Object System.Drawing.SolidBrush($sr[1])
+            # 凡例は2つずつ2段に並べる（横に4つだと入りきらない）
+            if ($li -eq 2) { $lx = 4 }
+            $ly = if ($li -ge 2) { 13 } else { 1 }
+            $g2.FillRectangle($br, $lx, $ly + 6, 10, 4)
+            $g2.DrawString($sr[2], $fS, [System.Drawing.Brushes]::Black, $lx + 12, $ly)
+            $lx += [int]$g2.MeasureString($sr[2], $fS).Width + 22
+            $li++
+            $br.Dispose()
+        }
+        $g2.DrawString((BL "← 2分前" "← 2분 전"), $fS, [System.Drawing.Brushes]::Gray, $gx, $gy + $gh + 4)
+        $g2.DrawString((BL "いま →" "현재 →"), $fS, [System.Drawing.Brushes]::Gray, $gx + $gw - 40, $gy + $gh + 4)
+        $penGrid.Dispose(); $fS.Dispose(); $g2.Dispose()
+        $old2 = $picGraph.Image; $picGraph.Image = $bmp2; if ($old2) { $old2.Dispose() }
+    }
+
+    function Add-History {
+        foreach ($pair in @(@($H.Usage, $B.Usage), @($H.Perf, $B.Perf), @($H.Temp, $(if ($B.TempOk) { $B.Temp } else { $null })), @($H.GpuTemp, $(if ($G.On) { $G.SmiTemp } else { $null })))) {
+            [void]$pair[0].Add($pair[1])
+            while ($pair[0].Count -gt $H.Max) { $pair[0].RemoveAt(0) }
+        }
+    }
+
+    # 負荷中の CPU の速さ（定格に対する %）の目安
+    function Get-CpuSpeedKey([double]$P) { if ($P -ge 95) { 'fast' } elseif ($P -ge 80) { 'normal' } elseif ($P -ge 60) { 'slowish' } else { 'slow' } }
+    function Get-CpuSpeedText([string]$K) {
+        switch ($K) { 'fast' { BL "◎ 全力" "◎ 최대" } 'normal' { BL "○ ほぼ全力" "○ 거의 최대" } 'slowish' { BL "△ やや低い" "△ 약간 낮음" } default { BL "× 低い" "× 낮음" } }
+    }
+
+    function Read-CpuSample {
+        $B.Usage = $null; $B.Perf = $null
+        if (-not $B.UseCim) {
+            try { $B.Usage = [math]::Round($B.PcTime.NextValue(), 0); $B.Perf = [math]::Round($B.PcPerf.NextValue(), 0) } catch { $B.UseCim = $true }
+        }
+        if ($B.UseCim -and ($B.Tick % 3 -eq 0)) {
+            try {
+                $c = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -OperationTimeoutSec 2 -ErrorAction Stop
+                $B.Usage = [int]$c.PercentProcessorTime; $B.Perf = [int]$c.PercentProcessorPerformance
+            } catch {}
+        }
+    }
+
+    function Update-Monitor {
+        $B.Tick++
+        $now = Get-Date
+        Set-Row 0 (Format-Elapsed ($now - $B.Start).TotalSeconds) $null
+        Read-CpuSample
+        if ($null -ne $B.Usage) {
+            if ($B.State -eq 'stress' -and ($chkCpu.Checked -or $chkMem.Checked)) {
+                $uk = if ($B.Usage -ge 90) { 'ok' } else { 'warn' }
+                Set-Row 1 ("{0} %" -f $B.Usage) $null $(if ($uk -eq 'ok') { BL "✔ 負荷中" "✔ 부하 중" } else { BL "⚠ 上がらない" "⚠ 오르지 않음" }) (Get-RatingColor $uk)
+            } else { Set-Row 1 ("{0} %" -f $B.Usage) $null '' }
+        }
+        if ($null -ne $B.Perf -and $B.Perf -gt 0) {
+            $mhz = if ($B.BaseMHz -gt 0) { " ≒ {0:N0} MHz" -f ($B.BaseMHz * $B.Perf / 100) } else { '' }
+            $col = $null
+            if ($B.State -eq 'stress' -and $B.PerfMax -gt 0 -and $B.Perf -lt $B.PerfMax * 0.75) { $col = $clrWarnC }
+            if ($B.State -eq 'stress' -and $chkCpu.Checked) {
+                $pk = Get-CpuSpeedKey $B.Perf
+                Set-Row 2 (("{0} %{1}（" -f $B.Perf, $mhz) + (BL "定格に対して" "정격 대비") + "）") $col (Get-CpuSpeedText $pk) (Get-RatingColor $pk)
+            } else {
+                Set-Row 2 (("{0} %{1}（" -f $B.Perf, $mhz) + (BL "定格に対して" "정격 대비") + "）") $col ''
+            }
+            # 負荷がかかってから20秒後から記録（立ち上がりは除く）
+            if ($B.State -eq 'stress' -and $B.StressStart -and ($now - $B.StressStart).TotalSeconds -ge 20 -and $chkCpu.Checked) {
+                [void]$B.PerfSamples.Add([double]$B.Perf)
+                if ($B.Perf -gt $B.PerfMax) { $B.PerfMax = [double]$B.Perf }
+            }
+        }
+        if ($B.TempOk -and ($B.Tick % 5 -eq 0)) {
+            $t = & $getTemp
+            if ($null -ne $t) {
+                $B.Temp = $t
+                if ($null -eq $B.TempMax -or $t -gt $B.TempMax) { $B.TempMax = $t }
+                $tr = Get-TempRating $t
+                $note = if ($B.TempAccurate) { '' } else { BL "・参考値" "・참고값" }
+                if ($B.Throttle) { $note += BL "・熱で性能を制限中" "・열로 성능 제한 중" }
+                Set-Row 3 (("{0} ℃（" -f $t) + (BL "最高" "최고") + (" {0} ℃{1}）" -f $B.TempMax, $note)) $null $tr.Text (Get-RatingColor $tr.Key)
+            }
+        }
+        if ($B.Tick % 30 -eq 0) { Update-Whea }
+        if ($B.Tick % 5 -eq 0) { Update-HwMon }
+        Update-Power
+        # 電源チェック：GPU を足す前と後の CPU の速さ
+        if ($B.Psu -and $B.State -eq 'stress' -and $B.StressStart -and $null -ne $B.Perf -and $B.Perf -gt 0) {
+            $el = ($now - $B.StressStart).TotalSeconds
+            if ($el -ge 10 -and $el -lt $B.GpuDelay) { [void]$B.PerfPre.Add([double]$B.Perf) }
+            elseif ($G.On -and $el -ge $B.PostFrom) { [void]$B.PerfPost.Add([double]$B.Perf) }
+        }
+        # テスト全体の記録（レポートのグラフ用。2秒ごと）
+        if (($B.State -eq 'stress' -or $B.State -eq 'disk') -and ($B.Tick % 2 -eq 0)) {
+            [void]$B.Full.Add(@([math]::Round(($now - $B.Start).TotalSeconds, 0), $B.Usage, $B.Perf, $(if ($B.TempOk) { $B.Temp } else { $null }), $(if ($G.On) { $G.SmiTemp } else { $null })))
+        }
+        Add-History
+        try { Update-Visuals } catch {}
+    }
+
+    # v1.35.0：ファンの回転数・電圧（LibreHardwareMonitor／OpenHardwareMonitor が動いているときだけ）
+    function Update-HwMon {
+        $hw = Get-HwMonSensors
+        if ($null -eq $hw) { return }
+        $B.HwOk = $true
+        $now = Get-Date
+        foreach ($sn in $hw) {
+            $nm = [string]$sn.Name; $v = [double]$sn.Value; $id = [string]$sn.Identifier
+            if ([string]$sn.SensorType -eq 'Fan') {
+                $key = if ($id) { $id } else { $nm }
+                $fan = $B.Fans[$key]
+                if (-not $fan) { $fan = @{ Name = $nm; Max = 0.0; Last = 0.0; ZeroSince = $null; Ran = $false; Gpu = ($id -match 'gpu') }; $B.Fans[$key] = $fan }
+                $fan.Last = $v
+                if ($B.State -eq 'stress' -or $B.State -eq 'disk') {
+                    if ($v -gt $fan.Max) { $fan.Max = $v }
+                    if ($v -gt 100) { $fan.Ran = $true; $fan.ZeroSince = $null } elseif ($null -eq $fan.ZeroSince) { $fan.ZeroSince = $now }
+                }
+            } elseif ($nm -match '^\+?\s*(12|5|3\.3)\s*V') {
+                $nom = [double]$Matches[1]
+                if ($v -lt $nom * 0.5 -or $v -gt $nom * 1.5) { continue }   # 補正されていないセンサーは使わない
+                $vo = $B.Volt[$nm]
+                if (-not $vo) { $vo = @{ Nom = $nom; Min = $v; Max = $v; Last = $v }; $B.Volt[$nm] = $vo }
+                $vo.Last = $v; if ($v -lt $vo.Min) { $vo.Min = $v }; if ($v -gt $vo.Max) { $vo.Max = $v }
+            }
+        }
+        $fans = @($B.Fans.Values | Sort-Object { -[double]$_.Last } | Select-Object -First 4)
+        if ($fans.Count) {
+            Set-Row 10 ((@($fans | ForEach-Object { "{0} {1:N0}" -f $_.Name, $_.Last }) -join '・') + ' rpm') $null
+        } else { Set-Row 10 (BL "ファンの回転数は出ていません（センサーが無い機種）" "팬 회전수가 표시되지 않습니다") $clrNote }
+    }
+    # v1.35.0：給電（AC アダプターが外れていないか・バッテリーが減っていないか）と電圧
+    function Get-PowerNow {
+        try { $ps = [System.Windows.Forms.SystemInformation]::PowerStatus } catch { return $null }
+        $hasBatt = -not (($ps.BatteryChargeStatus -band [System.Windows.Forms.BatteryChargeStatus]::NoSystemBattery) -ne 0 -or ($ps.BatteryChargeStatus -band [System.Windows.Forms.BatteryChargeStatus]::Unknown) -ne 0)
+        return @{ Ac = [string]$ps.PowerLineStatus; Batt = $(if ($hasBatt -and $ps.BatteryLifePercent -le 1) { [double]$ps.BatteryLifePercent } else { $null }) }
+    }
+    function Update-Power {
+        $pw = Get-PowerNow
+        if ($pw -and ($B.State -eq 'stress' -or $B.State -eq 'disk')) {
+            if ($null -eq $B.AcStart) { $B.AcStart = $pw.Ac; $B.BattStart = $pw.Batt }
+            if ($B.AcStart -eq 'Online' -and $pw.Ac -eq 'Offline') { $B.AcLost = $true }
+            $B.BattEnd = $pw.Batt
+        }
+        if ($B.Tick % 5 -ne 0 -and $B.Tick -gt 1) { return }
+        $parts = @()
+        $vs = @($B.Volt.GetEnumerator() | Sort-Object { -[double]$_.Value.Nom })
+        foreach ($kv in $vs) { $parts += ("{0} {1:N2}〜{2:N2} V" -f $kv.Key, $kv.Value.Min, $kv.Value.Max) }
+        if ($pw) {
+            if ($null -ne $pw.Batt) {
+                $parts += ((BL "AC {0}・バッテリー {1:N0}%" "AC {0}・배터리 {1:N0}%") -f $(if ($pw.Ac -eq 'Online') { BL "接続" "연결" } else { BL "なし" "없음" }), ($pw.Batt * 100))
+            } else { $parts += (BL "デスクトップ（バッテリーなし）" "데스크톱（배터리 없음）") }
+        }
+        if (-not $B.Volt.Count) { $parts += (BL "電圧は取れません" "전압 불가") }
+        $bad = $B.AcLost
+        foreach ($kv in $vs) { $n = $kv.Value.Nom; if ($kv.Value.Min -lt $n * 0.95 -or $kv.Value.Max -gt $n * 1.05) { $bad = $true } }
+        Set-Row 11 ($parts -join '・') $(if ($bad) { $clrNg } else { $null }) $(if ($bad) { 'warn' } elseif ($B.State -eq 'stress' -and $B.Volt.Count) { 'ok' } else { $null })
+    }
+
+    function Update-Whea {
+        try { $B.Whea = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WHEA-Logger'; StartTime = $B.Start } -ErrorAction Stop).Count } catch { }
+        $col = if ($B.Whea -gt 0) { $clrNg } else { $clrOk }
+        # v1.31.0：ディスプレイ ドライバーの応答停止と回復（TDR、Display 4101）も数える
+        try { $B.Tdr = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Display'; Id = 4101; StartTime = $B.Start } -ErrorAction Stop).Count } catch { }
+        if ($B.Tdr -gt 0) { $col = $clrNg }
+        Set-Row 7 ((("{0} " -f $B.Whea) + (BL "件" "건")) + $(if ($B.Tdr -gt 0) { (BL "・ドライバー応答停止 " "・드라이버 응답 중지 ") + $B.Tdr } else { '' })) $col $(if ($B.Whea -gt 0 -or $B.Tdr -gt 0) { 'ng' } else { BL "✔ なし" "✔ 없음" }) (Get-RatingColor $(if ($B.Whea -gt 0 -or $B.Tdr -gt 0) { 'ng' } else { 'ok' }))
+    }
+
+    # ----- GPU テスト：受け口・Edge の起動と後片付け・結果の受け取り -----
+    function Start-GpuTest {
+        foreach ($k in @('Frames', 'Fps', 'Errors', 'Verifies', 'Passes', 'Lost', 'FpsN', 'LastFrames', 'SmiClockMax')) { $G[$k] = 0 }
+        $G.FpsSum = 0.0; $G.ScoreSum = 0.0; $G.Err = ''; $G.Closed = $false; $G.Renderer = ''; $G.Seen = $null; $G.Stalled = $false
+        $G.LastFrameChange = Get-Date; $G.SmiTemp = $null; $G.SmiTempMax = $null; $G.SmiUtil = $null; $G.SmiName = ''
+        $G.Html = [System.Text.Encoding]::UTF8.GetBytes($script:GpuTestHtml.Replace('__KO__', $(if ($script:CurrentLang -eq 'ko') { '1' } else { '0' })))
+        try {
+            $G.Listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+            $G.Listener.Start()
+            $G.Port = ([System.Net.IPEndPoint]$G.Listener.LocalEndpoint).Port
+        } catch {
+            $G.Err = 'listen'; $G.Listener = $null
+            Set-Row 8 ((BL "受け口を作れませんでした：" "수신 포트를 만들 수 없습니다：") + $_.Exception.Message) $clrNg
+            return
+        }
+        $edgeArgs = @(
+            "--app=http://127.0.0.1:$($G.Port)/", "--user-data-dir=`"$($G.Profile)`"", '--no-first-run', '--no-default-browser-check',
+            '--start-maximized', '--ignore-gpu-blocklist', '--disable-features=CalculateNativeWinOcclusion,Translate',
+            '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'
+        ) -join ' '
+        try { Start-Process -FilePath $G.Edge -ArgumentList $edgeArgs | Out-Null } catch {
+            $G.Err = 'edge'
+            Set-Row 8 ((BL "Edge を開けませんでした：" "Edge를 열 수 없습니다：") + $_.Exception.Message) $clrNg
+        }
+        $G.On = $true; $G.StartedAt = Get-Date
+        $gpuTimer.Start()
+        # Edge が画面いっぱいに開くので、この画面は手前に出したままにする（進み具合と「止める」が見えるように）
+        $f.TopMost = $true
+        Set-Row 8 (BL "Edge を開いています…" "Edge를 여는 중…") $null
+    }
+
+    function Stop-GpuTest {
+        if (-not $G.On -and -not $G.Listener) { return }
+        $G.On = $false
+        $gpuTimer.Stop()
+        try { Invoke-GpuServerPoll } catch {}
+        # このテスト用のプロファイルで開いた Edge だけを閉じる（お客様の Edge は閉じない）
+        try {
+            $mine = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -OperationTimeoutSec 5 -ErrorAction Stop | Where-Object { [string]$_.CommandLine -like "*PCInfoTool_gpu_profile*" })
+            foreach ($pr in $mine) { try { Stop-Process -Id $pr.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+        } catch {}
+        if ($G.Listener) { try { $G.Listener.Stop() } catch {}; $G.Listener = $null }
+        $f.TopMost = $false
+    }
+
+    # ページへの返事（1回ごとに接続を閉じる簡単な HTTP）
+    function Send-GpuHttp($Stream, [int]$Code, [string]$Type, [byte[]]$Body) {
+        $reason = switch ($Code) { 200 { 'OK' } 204 { 'No Content' } default { 'Not Found' } }
+        if (-not $Body) { $Body = New-Object byte[] 0 }
+        $hd = "HTTP/1.1 $Code $reason`r`nContent-Type: $Type`r`nContent-Length: $($Body.Length)`r`nCache-Control: no-store`r`nConnection: close`r`n`r`n"
+        $hb = [System.Text.Encoding]::ASCII.GetBytes($hd)
+        $Stream.Write($hb, 0, $hb.Length)
+        if ($Body.Length -gt 0) { $Stream.Write($Body, 0, $Body.Length) }
+        $Stream.Flush()
+    }
+
+    function Invoke-GpuServerPoll {
+        $l = $G.Listener
+        if (-not $l) { return }
+        $n = 0
+        while ($n -lt 20 -and $l.Pending()) {
+            $n++
+            $cl = $l.AcceptTcpClient()
+            try {
+                $cl.ReceiveTimeout = 500; $cl.SendTimeout = 500
+                $stm = $cl.GetStream()
+                $buf = New-Object byte[] 8192
+                $len = 0; $txt = ''
+                do {
+                    $k = $stm.Read($buf, $len, $buf.Length - $len)
+                    $len += $k
+                    $txt = [System.Text.Encoding]::ASCII.GetString($buf, 0, $len)
+                } while ($k -gt 0 -and $txt.IndexOf("`r`n`r`n") -lt 0 -and $len -lt $buf.Length)
+                $first = ($txt -split "`r`n")[0]
+                $path = (@($first -split ' ') + @('', ''))[1]
+                # -like だと ? が「任意の1文字」になるので、文字そのままで比べる
+                if ($path -eq '/' -or $path.StartsWith('/?')) {
+                    Send-GpuHttp $stm 200 'text/html; charset=utf-8' $G.Html
+                } elseif ($path.StartsWith('/s?')) {
+                    $G.Seen = Get-Date
+                    foreach ($pair in ($path.Substring(3) -split '&')) {
+                        $kv = $pair -split '=', 2
+                        if ($kv.Count -lt 2) { continue }
+                        $val = [Uri]::UnescapeDataString($kv[1])
+                        switch ($kv[0]) {
+                            'f'      { $G.Frames = [int64]$val }
+                            'fps'    { $G.Fps = [int]$val }
+                            'e'      { $G.Errors = [int]$val }
+                            'v'      { $G.Verifies = [int]$val }
+                            'p'      { $G.Passes = [int]$val }
+                            'lost'   { $G.Lost = [int]$val }
+                            'err'    { if ($val) { $G.Err = $val } }
+                            'r'      { if ($val) { $G.Renderer = $val } }
+                            'closed' { $G.Closed = $true }
+                        }
+                    }
+                    Send-GpuHttp $stm 204 'text/plain' $null
+                } else {
+                    Send-GpuHttp $stm 404 'text/plain' $null
+                }
+            } catch {} finally { try { $cl.Close() } catch {} }
+        }
+    }
+
+    function Update-GpuMonitor {
+        if (-not $G.On) { return }
+        $now = Get-Date
+        if ($G.Frames -ne $G.LastFrames) { $G.LastFrames = $G.Frames; $G.LastFrameChange = $now }
+        if ($G.Fps -gt 0) { $G.FpsSum += $G.Fps; $G.FpsN++; $G.ScoreSum += ($G.Fps * [math]::Max(1, $G.Passes)) }
+        if ($G.Err -eq 'nogl') { Set-Row 8 (BL "WebGL が使えません（グラフィックドライバーを確認）" "WebGL을 사용할 수 없습니다（그래픽 드라이버 확인）") $clrNg 'ng' }
+        elseif ($G.Lost -gt 0) { Set-Row 8 (BL "GPU のドライバーがリセットされました" "GPU 드라이버가 재설정되었습니다") $clrNg 'ng' }
+        elseif ($G.Seen) {
+            $col = if ($G.Errors -gt 0) { $clrNg } else { $null }
+            Set-Row 8 (("{0} fps × {1}・" -f $G.Fps, $G.Passes) + (BL "照合 " "대조 ") + $G.Verifies + (BL " 回・違い " "회・오류 ") + $G.Errors + "　" + $G.Renderer) $col $(if ($G.Errors -gt 0) { 'ng' } else { 'ok' })
+        } elseif ($G.StartedAt -and ($now - $G.StartedAt).TotalSeconds -gt 20) {
+            Set-Row 8 (BL "Edge から返事がありません" "Edge에서 응답이 없습니다") $clrWarnC
+        }
+        # 知らせは来ているのに描画が15秒止まっている（最小化・ハング）
+        $G.Stalled = ($G.Seen -and ($now - $G.LastFrameChange).TotalSeconds -ge 15 -and -not $G.Closed)
+        if ($G.Smi -and ($B.Tick % 5 -eq 0)) {
+            $sm = Read-NvidiaSmi $G.Smi
+            if ($sm) {
+                $G.SmiTemp = $sm.Temp; $G.SmiUtil = $sm.Util; $G.SmiName = $sm.Name
+                if ($null -eq $G.SmiTempMax -or $sm.Temp -gt $G.SmiTempMax) { $G.SmiTempMax = $sm.Temp }
+                if ($sm.Clock -gt $G.SmiClockMax) { $G.SmiClockMax = $sm.Clock }
+                $gt = Get-TempRating $sm.Temp 75 85
+                Set-Row 9 (("{0} ℃（" -f $sm.Temp) + (BL "最高" "최고") + (" {0} ℃）・{1} %・{2} MHz" -f $G.SmiTempMax, $sm.Util, $sm.Clock)) $null $gt.Text (Get-RatingColor $gt.Key)
+            }
+        }
+    }
+
+    function Start-StressPhase {
+        $B.State = 'stress'
+        $B.StressStart = Get-Date
+        $memThreads = 0; $B.MemBytes = 0
+        if ($chkMem.Checked) {
+            try {
+                $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop
+                $freeB = [double]$os.FreePhysicalMemory * 1KB
+                # 広く調べるモードは空きの約85%（Windows が詰まらないよう 512MB は残す）
+                $B.MemBytes = if ($B.Wide) { [int64]([math]::Max(0, $freeB * 0.85 - 512MB)) } else { [int64]($freeB * 0.6) }
+            } catch { $B.MemBytes = 512MB }
+            if ([IntPtr]::Size -eq 4 -and $B.MemBytes -gt 1GB) { $B.MemBytes = 1GB }
+            if ($B.MemBytes -lt 128MB) { $B.MemBytes = 128MB }
+            $memThreads = if ($B.Wide) { [math]::Max(1, [math]::Min(8, [int]$B.Cores)) } else { [math]::Max(1, [math]::Min(4, [int]($B.Cores / 2))) }
+        }
+        $cpuThreads = if ($chkCpu.Checked) { $B.Cores } else { 0 }
+        [EngrowStress]::Start($cpuThreads, $memThreads, [int64]$B.MemBytes, [bool]$B.Wide)
+        if ($chkGpu.Checked) {
+            if ($B.Psu) {
+                # 電源チェック：まず CPU・メモリだけ → 少ししてから GPU を足す
+                $B.GpuDelay = [math]::Min(40, [math]::Max(15, $B.StressSec * 0.3))
+                $B.PostFrom = $B.GpuDelay + [math]::Min(20, [math]::Max(8, $B.StressSec * 0.2))
+                $B.GpuStartAt = $B.StressStart.AddSeconds($B.GpuDelay)
+                Set-Row 8 ((BL "{0:N0} 秒後に GPU を足します（電源チェック）" "{0:N0}초 후 GPU 추가（전원 점검）") -f $B.GpuDelay) $clrNote
+            } else { Start-GpuTest }
+        }
+        $lblPhase.Text = BL "負荷をかけています…" "부하를 거는 중…"
+    }
+
+    function Complete-Bench {
+        $timer.Stop()
+        try { [EngrowStress]::Stop() } catch {}
+        $gpuWasOn = $G.On
+        try { Stop-GpuTest } catch {}
+        $B.State = 'done'
+        Update-Whea
+        $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true
+        $chkCpu.Enabled = $true; $chkMem.Enabled = $true; $chkDisk.Enabled = ($cmbDrive.Items.Count -gt 0); $cmbDrive.Enabled = $true; $cmbDur.Enabled = $true; $chkGpu.Enabled = [bool]$G.Edge
+        $chkPsu.Enabled = $true; $chkWide.Enabled = $true
+        $bar.Value = $bar.Maximum
+
+        # ----- 判定 -----
+        $issues = New-Object System.Collections.ArrayList
+        $okParts = New-Object System.Collections.ArrayList
+        $detail = New-Object System.Collections.ArrayList
+        $stressSec = if ($B.StressStart) { [int]((Get-Date) - $B.StressStart).TotalSeconds } else { 0 }
+        if ($chkCpu.Checked -and $B.StressStart) {
+            $ce = [EngrowStress]::CpuErrors
+            [void]$detail.Add(("CPU：{0} スレッド・{1} 回計算・答え違い {2} 件{3}" -f $B.Cores, [EngrowStress]::CpuOps, $ce, $(if ($ce -gt 0) { "（" + [EngrowStress]::FirstCpuError + "）" } else { '' })))
+            if ($ce -gt 0) { [void]$issues.Add("CPU の計算違い $ce 件 → CPU・マザーボード・電源の不安定、オーバークロック・電圧設定を疑う") } else { [void]$okParts.Add('CPU') }
+        }
+        if ($chkMem.Checked -and $B.StressStart) {
+            $me = [EngrowStress]::MemErrors
+            [void]$detail.Add(("メモリ{4}：{0:N1} GB を {1} 周照合・違い {2} 件{3}" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, $me, $(if ($me -gt 0) { "（" + [EngrowStress]::FirstMemError + "）" } else { '' }), $(if ($B.Wide) { '（広く調べるモード・模様7種類）' } else { '' })))
+            if ($me -gt 0) { [void]$issues.Add("メモリの読み書き違い $me 件 → メモリ故障の疑い。メモリ診断・1枚ずつ差し替えて確認") }
+            elseif ([EngrowStress]::MemPasses -lt 1) { [void]$detail.Add("メモリ：1周も終わらなかったため判定なし（時間を長くして再テスト）") }
+            else { [void]$okParts.Add('メモリ') }
+        }
+        if ($B.PerfSamples.Count -ge 10 -and $B.PerfMax -gt 0) {
+            $n = $B.PerfSamples.Count
+            $tail = @($B.PerfSamples | Select-Object -Last ([math]::Max(5, [int]($n / 4))))
+            $avgTail = ($tail | Measure-Object -Average).Average
+            $minP = ($B.PerfSamples | Measure-Object -Minimum).Minimum
+            $ratio = $avgTail / $B.PerfMax
+            [void]$detail.Add(("CPU の速さ：最高 {0:N0} %・最後のほうの平均 {1:N0} %・最低 {2:N0} %（定格に対して）" -f $B.PerfMax, $avgTail, $minP))
+            if ($ratio -lt 0.75) { [void]$issues.Add(("負荷中に CPU の速さが最高の {0:N0} % まで下がった → 熱（ファン・ほこり・グリス）か電源設定・AC アダプターを疑う" -f ($ratio * 100))) }
+            elseif ($B.PerfMax -lt 60) { [void]$issues.Add(("CPU が定格の {0:N0} % までしか上がらない → 省電力設定・AC アダプターの出力不足・熱を疑う" -f $B.PerfMax)) }
+        }
+        if ($null -ne $B.TempMax) {
+            if ($B.TempAccurate) {
+                [void]$detail.Add("CPU 温度（$($B.TempLabel)）：最高 $($B.TempMax) ℃")
+                if ($B.TempMax -ge 90) { [void]$issues.Add("CPU の温度が $($B.TempMax) ℃ まで上がった → 冷却（ファン・ほこり・グリス）を確認") }
+            } else {
+                $stuck = ($B.TempSeen.Count -le 1 -and $B.StressStart -and ((Get-Date) - $B.StressStart).TotalSeconds -ge 120)
+                [void]$detail.Add("PC内部の温度（ACPI・参考。CPU そのものの温度ではありません）：最高 $($B.TempMax) ℃" + $(if ($stuck) { '（負荷中も値が動かなかったので当てにならない）' } else { '' }))
+                if ($B.TempMax -ge 95 -and -not $stuck) { [void]$issues.Add("PC内部の温度が $($B.TempMax) ℃ まで上がった → 冷却（ファン・ほこり・グリス）を確認") }
+            }
+        }
+        if ($B.Throttle) { [void]$issues.Add("負荷中に Windows が「熱で性能を制限」していた（サーマルスロットリング）→ ファン・ほこり・グリス・置き場所の風通しを確認") }
+        if ($B.Whea -gt 0) { [void]$issues.Add("テスト中にハードウェアエラー（WHEA）が $($B.Whea) 件記録された → イベントビューアーで部品（CPU・メモリ・PCIe）を確認") }
+        if ($B.Tdr -gt 0) { [void]$issues.Add("テスト中にディスプレイ ドライバーの応答停止（TDR）が $($B.Tdr) 件 → GPU・グラフィックドライバー・電源・熱を疑う") }
+        if ($chkGpu.Checked -and $gpuWasOn) {
+            if ($G.Err -eq 'nogl' -or $G.Err -eq 'shader') {
+                [void]$issues.Add("GPU で描画できない（WebGL が使えない）→ グラフィックドライバーが入っていない・壊れている可能性。メーカーのドライバーを入れ直す")
+            } elseif ($G.Err -eq 'listen' -or $G.Err -eq 'edge' -or -not $G.Seen) {
+                [void]$detail.Add("GPU：Edge の画面が開かなかった・返事が無かったため測っていません")
+            } else {
+                $avgFps = if ($G.FpsN -gt 0) { $G.FpsSum / $G.FpsN } else { 0 }
+                $score = if ($G.FpsN -gt 0) { $G.ScoreSum / $G.FpsN } else { 0 }
+                [void]$detail.Add(("GPU（{0}）：平均 {1:N0} fps・描画の重さスコア {2:N0}（同じ機種どうしで比べる目安）・照合 {3} 回・違い {4} 件" -f $G.Renderer, $avgFps, $score, $G.Verifies, $G.Errors))
+                if ($null -ne $G.SmiTempMax) { [void]$detail.Add(("GPU 温度（NVIDIA）：最高 {0} ℃・最高クロック {1} MHz" -f $G.SmiTempMax, $G.SmiClockMax)) }
+                if ($G.Lost -gt 0) { [void]$issues.Add("GPU のドライバーがテスト中にリセットされた → GPU・ドライバー・電源・熱を疑う") }
+                if ($G.Errors -gt 0) { [void]$issues.Add("GPU の描画結果が $($G.Errors) 回違った → GPU（ビデオメモリ）・オーバークロック・熱を疑う") }
+                if ($G.Closed) { [void]$detail.Add("GPU：テストの画面が途中で閉じられた") }
+                elseif ($G.Seen -and ((Get-Date) - $G.Seen).TotalSeconds -gt 15) { [void]$issues.Add("GPU テストの画面が途中で応答しなくなった → GPU・ドライバーのハングの疑い") }
+                elseif ($G.Stalled) { [void]$detail.Add("GPU：最後のほうで描画が止まっていた（最小化した場合は問題なし。そうでなければハングの疑い）") }
+                if ($null -ne $G.SmiTempMax -and $G.SmiTempMax -ge 90) { [void]$issues.Add("GPU の温度が $($G.SmiTempMax) ℃ まで上がった → ファン・ほこり・ケース内の風通しを確認") }
+                if ($G.Lost -eq 0 -and $G.Errors -eq 0 -and -not $G.Stalled) { [void]$okParts.Add('GPU') }
+            }
+        }
+        if ($chkDisk.Checked -and $B.DiskPath) {
+            $ph = [EngrowStress]::DiskPhase
+            if ($ph -eq 5 -and [EngrowStress]::DiskMessage -like 'CreateFile*') {
+                # ファイルを作れない・開けない（権限など）はハードの異常ではない
+                [void]$detail.Add("ディスク（$($B.DiskLetter)）：テスト用のファイルを作れなかったため測っていません（" + [EngrowStress]::DiskMessage + "。権限・ウイルス対策ソフトなど）")
+            } elseif ($ph -eq 5) {
+                [void]$issues.Add("ディスク（$($B.DiskLetter)）の読み書きに失敗：" + [EngrowStress]::DiskMessage + " → ディスク・ケーブルを疑う")
+            } elseif ($B.DiskDoneOk) {
+                $w = [EngrowStress]::DiskWriteMBs; $r = [EngrowStress]::DiskReadMBs; $io = [EngrowStress]::DiskRandIops; $de = [EngrowStress]::DiskErrors
+                $kind = if ($B.DiskKind) { $B.DiskKind } else { '種類不明' }
+                $dsi = Get-DiskSpeedInfo $B.DiskKind $r
+                [void]$detail.Add(("ディスク（{0}・{1}）：読み込み {3:N0} MB/s → {6}として{7}（目安 {8} MB/s）・書き込み {2:N0} MB/s・4KB ランダム読み {4:N0} IOPS・照合違い {5} 件" -f $B.DiskLetter, $kind, $w, $r, $io, $de, $(if ($dsi.Name) { $dsi.Name + ' ' } else { '' }), (Get-RatingTextJa $dsi.Key), $dsi.Ref))
+                $slow = $false
+                if ($de -gt 0) { [void]$issues.Add("ディスク（$($B.DiskLetter)）の照合違い $de 件 → ディスク故障・ケーブル・コントローラーを疑う（大事なデータは先にバックアップ）") }
+                switch ($B.DiskKind) {
+                    'HDD'  { if ($r -lt 60 -or $io -lt 40) { $slow = $true } }
+                    'SSD'  { if ($r -lt 200 -or $io -lt 1500) { $slow = $true } }
+                    'NVMe' { if ($r -lt 500 -or $io -lt 3000) { $slow = $true } }
+                }
+                if ($slow) { [void]$issues.Add("ディスク（$($B.DiskLetter)・$kind）が遅い → 劣化・空き不足・接続（SATA モード・ケーブル）を確認。HDD なら SSD への交換で体感が大きく変わる") }
+                if ($de -eq 0 -and -not $slow) { [void]$okParts.Add('ディスク') }
+            }
+        }
+
+        # ----- v1.35.0：電源チェック -----
+        if ($B.Psu) {
+            if ($B.PerfPre.Count -ge 5 -and $B.PerfPost.Count -ge 5) {
+                $pre = ($B.PerfPre | Measure-Object -Average).Average; $post = ($B.PerfPost | Measure-Object -Average).Average
+                [void]$detail.Add(("電源チェック：CPU の速さ GPU を足す前 {0:N0}% → 足した後 {1:N0}%" -f $pre, $post))
+                if ($post -lt $pre * 0.85) { [void]$issues.Add(("CPU と GPU を同時に使うと CPU の速さが {0:N0}% → {1:N0}% に下がった → 電源ユニット・AC アダプターの容量不足か熱を疑う" -f $pre, $post)) }
+                elseif (-not $B.Stopped) { [void]$okParts.Add('電源') }
+            } elseif (-not $chkGpu.Checked -or -not $G.Edge) {
+                [void]$detail.Add("電源チェック：GPU テストが使えないため、CPU とメモリの全力負荷だけで見ました")
+            } else {
+                [void]$detail.Add("電源チェック：時間が短く、GPU を足す前後を比べられませんでした（5分以上がおすすめ）")
+            }
+        }
+        if ($B.AcLost) { [void]$issues.Add("テスト中に AC アダプターからの給電が途切れた → AC アダプター・ケーブル・コンセント・電源端子を確認") }
+        if ($B.AcStart -eq 'Online' -and -not $B.AcLost -and $null -ne $B.BattStart -and $null -ne $B.BattEnd -and ($B.BattStart - $B.BattEnd) -ge 0.03) {
+            [void]$issues.Add(("AC アダプターをつないでいるのに、負荷中にバッテリーが {0:N0}% 減った → AC アダプターの出力（W 数）不足・純正品か確認" -f (($B.BattStart - $B.BattEnd) * 100)))
+        }
+        $hwRows = New-Object System.Collections.ArrayList
+        foreach ($kv in @($B.Volt.GetEnumerator() | Sort-Object { -[double]$_.Value.Nom })) {
+            $n = $kv.Value.Nom; $vmin = $kv.Value.Min; $vmax = $kv.Value.Max
+            [void]$hwRows.Add(@(("電圧 " + $kv.Key), ("{0:N2}〜{1:N2} V（規格 {2:N2}〜{3:N2} V）" -f $vmin, $vmax, ($n * 0.95), ($n * 1.05))))
+            if ($vmin -lt $n * 0.95 -or $vmax -gt $n * 1.05) { [void]$issues.Add(("電圧 {0} が {1:N2}〜{2:N2} V で規格（±5%）を外れた → 電源ユニットの劣化を疑う（マザーボードのセンサーの誤差のこともあるので、テスターでも確認）" -f $kv.Key, $vmin, $vmax)) }
+        }
+        if ($B.Volt.Count) { [void]$detail.Add("電圧（参考）：" + (@($B.Volt.GetEnumerator() | ForEach-Object { "{0} {1:N2}〜{2:N2} V" -f $_.Key, $_.Value.Min, $_.Value.Max }) -join '・')) }
+        # ----- v1.35.0：ファン -----
+        if ($B.Fans.Count) {
+            $endAt = Get-Date
+            foreach ($fan in $B.Fans.Values) {
+                [void]$hwRows.Add(@(("ファン " + $fan.Name), ("最高 {0:N0} rpm・終わりのとき {1:N0} rpm" -f $fan.Max, $fan.Last)))
+                if ($fan.Gpu -and -not $gpuWasOn) { continue }   # GPU のファンは負荷が無いと止まる機種が多い
+                if ($fan.Ran -and $fan.ZeroSince -and ($endAt - $fan.ZeroSince).TotalSeconds -ge 60 -and $B.StressStart) {
+                    [void]$issues.Add(("ファン「{0}」が負荷中に止まった（回転数 0）→ ファンの故障・ケーブル・ほこりを確認" -f $fan.Name))
+                }
+            }
+            [void]$detail.Add("ファン：" + (@($B.Fans.Values | ForEach-Object { "{0} 最高 {1:N0} rpm" -f $_.Name, $_.Max }) -join '・'))
+        } elseif ($B.HwOk) { [void]$detail.Add("ファン：回転数のセンサーがありません") }
+
+        # ----- v1.35.0：前回との比較 -----
+        $compare = New-Object System.Collections.ArrayList
+        $stressMin = [math]::Round($stressSec / 60, 1)
+        $perfTail = $null
+        if ($B.PerfSamples.Count -ge 10) { $perfTail = [math]::Round((@($B.PerfSamples | Select-Object -Last ([math]::Max(5, [int]($B.PerfSamples.Count / 4)))) | Measure-Object -Average).Average, 0) }
+        $diskOk = ($chkDisk.Checked -and $B.DiskDoneOk)
+        $gpuFps = if ($gpuWasOn -and $G.FpsN -gt 0) { [math]::Round($G.ScoreSum / $G.FpsN, 0) } else { $null }
+        $P = $B.Prev
+        if ($P) {
+            $long = ($stressMin -ge 5 -and [double]$P.Min -ge 5)
+            if ($null -ne $B.TempMax -and $null -ne $P.TempMax -and [bool]$P.TempAcc -eq [bool]$B.TempAccurate) {
+                $d = [int]$B.TempMax - [int]$P.TempMax
+                [void]$compare.Add(("最高温度：今回 {0}℃・前回 {1}℃（{2}{3}℃）" -f $B.TempMax, $P.TempMax, $(if ($d -ge 0) { '+' } else { '' }), $d))
+                if ($d -ge 8 -and $long) { [void]$issues.Add(("前回（{0}）より最高温度が {1}℃ 高い → ほこり詰まり・グリスの劣化・ファンの不調を疑う" -f $P.Date, $d)) }
+            }
+            if ($null -ne $perfTail -and $null -ne $P.PerfTail) {
+                [void]$compare.Add(("負荷中の CPU の速さ：今回 {0:N0}%・前回 {1:N0}%" -f $perfTail, [double]$P.PerfTail))
+                if ($perfTail -lt [double]$P.PerfTail - 10 -and $long) { [void]$issues.Add(("負荷中の CPU の速さが前回より下がった（{0:N0}% → {1:N0}%）→ 熱・電源設定・AC アダプターを疑う" -f [double]$P.PerfTail, $perfTail)) }
+            }
+            if ($diskOk -and $null -ne $P.DiskR -and [string]$P.DiskLetter -eq $B.DiskLetter -and [double]$P.DiskR -gt 0) {
+                $r = [EngrowStress]::DiskReadMBs
+                [void]$compare.Add(("ディスク（{0}）読み込み：今回 {1:N0} MB/s・前回 {2:N0} MB/s" -f $B.DiskLetter, $r, [double]$P.DiskR))
+                if ($r -lt [double]$P.DiskR * 0.7) { [void]$issues.Add(("ディスク（{0}）の読み込みが前回より {1:N0}% 遅い → 劣化・空き不足・接続を確認" -f $B.DiskLetter, (100 - $r / [double]$P.DiskR * 100))) }
+            }
+            if ($null -ne $gpuFps -and $null -ne $P.GpuScore -and [double]$P.GpuScore -gt 0) {
+                [void]$compare.Add(("GPU 描画の重さスコア：今回 {0:N0}・前回 {1:N0}" -f $gpuFps, [double]$P.GpuScore))
+                if ($gpuFps -lt [double]$P.GpuScore * 0.8 -and $long) { [void]$issues.Add(("GPU の描画が前回より 2 割以上遅い（{0:N0} → {1:N0}）→ 熱・ドライバー・省電力設定を疑う" -f [double]$P.GpuScore, $gpuFps)) }
+            }
+            if ($compare.Count) { [void]$compare.Insert(0, ("前回：{0}（{1}・{2} 分）" -f $P.Date, $P.Tests, $P.Min)) }
+            foreach ($x in $compare) { [void]$detail.Add("前回比較 → " + $x) }
+        }
+
+        $who = @()
+        if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }; if ($chkGpu.Checked) { $who += 'GPU' }
+        if ($B.Psu) { $who += '電源' }
+        $head = "負荷テスト（" + $B.Start.ToString('yyyy/MM/dd HH:mm') + "・" + ($who -join '/') + $(if ($stressSec -gt 0) { "・" + [math]::Round($stressSec / 60, 1) + "分" } else { '' }) + "）"
+        if ($B.Stopped) { $head += "※途中で止めた" }
+        $summary = if ($issues.Count -gt 0) { $head + "：" + ($issues -join ' ／ ') } else { $head + "：問題なし" }
+
+        # ----- 画面・ログ・PC管理へ -----
+        $lines = New-Object System.Collections.ArrayList
+        if ($issues.Count -gt 0) {
+            [void]$lines.Add((BL "■ 気になる点" "■ 확인할 점"))
+            foreach ($x in $issues) { [void]$lines.Add("・" + (UiText $x)) }
+        } else {
+            [void]$lines.Add((BL "■ 問題は見つかりませんでした（この時間・この負荷では安定）" "■ 문제를 찾지 못했습니다（이 시간・이 부하에서는 안정）"))
+        }
+        if ($B.Stopped) { [void]$lines.Add((BL "※途中で止めたため、結果は参考です" "※도중에 멈췄으므로 결과는 참고용입니다")) }
+        [void]$lines.Add('')
+        [void]$lines.Add((BL "■ 結果の詳しい数字" "■ 자세한 결과"))
+        foreach ($x in $detail) { [void]$lines.Add("・" + (UiText $x)) }
+        [void]$lines.Add((BL "（ディスクの目安：HDD 100〜200 MB/s、SATA SSD 450〜550 MB/s、NVMe 1500 MB/s 以上）" "（디스크 기준：HDD 100〜200 MB/s、SATA SSD 450〜550 MB/s、NVMe 1500 MB/s 이상）"))
+        $txtResult.Text = ($lines -join "`r`n")
+        $txtResult.ForeColor = [System.Drawing.Color]::Black
+        if ($issues.Count -gt 0) { Set-Banner ((BL "✖ 気になる点が {0} 件あります" "✖ 확인할 점이 {0}건 있습니다") -f $issues.Count + $(if ($B.Stopped) { BL "（途中で止めた）" "（도중에 중지）" } else { '' })) 'ng' }
+        else { Set-Banner ((BL "✔ 問題は見つかりませんでした" "✔ 문제를 찾지 못했습니다") + $(if ($B.Stopped) { BL "（途中で止めたので参考）" "（도중에 중지하여 참고용）" } else { '' })) 'ok' }
+        try { Update-Visuals } catch {}
+
+        try {
+            $logPath = Join-Path $script:LogDir ("bench_{0}.log" -f $B.Start.ToString('yyyyMMdd_HHmmss'))
+            $logText = @($head, ("PC：{0}　CPU：{1}（{2} スレッド）" -f $env:COMPUTERNAME, $B.CpuName, $B.Cores), '') + @($issues | ForEach-Object { "[気になる点] $_" }) + @($detail | ForEach-Object { "[数字] $_" })
+            if ($issues.Count -eq 0) { $logText += '[判定] 問題なし' }
+            [System.IO.File]::WriteAllText($logPath, (($logText -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
+        } catch {}
+        try { [System.IO.File]::WriteAllText($script:BenchLastPath, $summary, (New-Object System.Text.UTF8Encoding($true))) } catch {}
+        # v1.35.0：履歴に残す（次回の比較用）・HTML レポート
+        try {
+            Save-BenchHistory ([ordered]@{
+                Date = $B.Start.ToString('yyyy/MM/dd HH:mm'); Tests = ($who -join '/'); Min = $stressMin; Stopped = [bool]$B.Stopped; Issues = $issues.Count
+                TempMax = $B.TempMax; TempAcc = [bool]$B.TempAccurate; PerfMax = $(if ($B.PerfMax -gt 0) { $B.PerfMax } else { $null }); PerfTail = $perfTail
+                CpuErr = $(if ($chkCpu.Checked) { [EngrowStress]::CpuErrors } else { $null }); MemErr = $(if ($chkMem.Checked) { [EngrowStress]::MemErrors } else { $null })
+                DiskLetter = $(if ($diskOk) { $B.DiskLetter } else { $null }); DiskR = $(if ($diskOk) { [math]::Round([EngrowStress]::DiskReadMBs, 0) } else { $null })
+                DiskW = $(if ($diskOk) { [math]::Round([EngrowStress]::DiskWriteMBs, 0) } else { $null }); DiskIops = $(if ($diskOk) { [math]::Round([EngrowStress]::DiskRandIops, 0) } else { $null })
+                GpuScore = $gpuFps; GpuTempMax = $G.SmiTempMax
+            })
+            if (-not $B.Stopped) { $B.Prev = Get-BenchPrevious }
+        } catch {}
+        try {
+            $memTxt = ''; $osTxt = ''
+            try { $cs = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3 -ErrorAction Stop; $memTxt = "{0:N1} GB" -f ([double]$cs.TotalPhysicalMemory / 1GB) } catch {}
+            try { $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 3 -ErrorAction Stop; $osTxt = "{0}（{1}）" -f $os.Caption, $os.Version } catch {}
+            $B.ReportPath = New-BenchReport @{
+                Pc = $env:COMPUTERNAME; Date = $B.Start.ToString('yyyy/MM/dd HH:mm'); Stamp = $B.Start.ToString('yyyyMMdd_HHmmss'); Tests = ($who -join '・'); Minutes = $stressMin
+                Cpu = ("{0}（{1} スレッド）" -f $B.CpuName, $B.Cores); Mem = $memTxt; Os = $osTxt; Stopped = [bool]$B.Stopped
+                Issues = @($issues); Detail = @($detail | Where-Object { $_ -notlike '前回比較 → *' }); Compare = @($compare)
+                Svg = (ConvertTo-BenchSvg $B.Full); HwRows = @($hwRows)
+            }
+            $btnReport.Enabled = [bool]$B.ReportPath
+        } catch {}
+        try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
+        try { Update-Status $summary $(if ($issues.Count -gt 0) { 'Warn' } else { 'OK' }) } catch {}
+        $lblPhase.Text = BL "終わりました。［レポートを開く］でお客様に渡せる形の結果を見られます（ログフォルダーにも保存・次の送信で PC管理へ）" "끝났습니다.［보고서 열기］로 결과를 볼 수 있습니다"
+    }
+
+    $timer.Add_Tick({
+        try {
+            Update-Monitor
+            if ($B.State -eq 'disk') {
+                $ph = [EngrowStress]::DiskPhase
+                $tot = [math]::Max(1, [EngrowStress]::DiskTotal)
+                $pct = [double][EngrowStress]::DiskDone / $tot
+                switch ($ph) {
+                    1 { $lblPhase.Text = (BL "ディスク：書き込み中 " "디스크：쓰는 중 ") + ("{0:N0} %" -f ($pct * 100)); Set-Row 6 (BL "書き込み中…" "쓰는 중…") $null; Set-Banner (BL "ディスクを測っています…" "디스크를 측정하는 중…") 'run' }
+                    2 { $lblPhase.Text = (BL "ディスク：読み込みと照合 " "디스크：읽기와 대조 ") + ("{0:N0} %" -f ($pct * 100)); Set-Row 6 (("{0} {1:N0} MB/s・" -f (BL "書き込み" "쓰기"), [EngrowStress]::DiskWriteMBs) + (BL "読み込み中…" "읽는 중…")) $null }
+                    3 { $lblPhase.Text = BL "ディスク：4KB ランダム読み込み（8秒）" "디스크：4KB 랜덤 읽기（8초）" }
+                }
+                $bar.Value = [int]([math]::Min(1, $pct) * $bar.Maximum)
+                if ($ph -ge 4) {
+                    if ($ph -eq 4 -and -not $B.Stopped) {
+                        $B.DiskDoneOk = $true
+                        $de = [EngrowStress]::DiskErrors
+                        $dsi = Get-DiskSpeedInfo $B.DiskKind ([EngrowStress]::DiskReadMBs)
+                        $dKind = if ($dsi.Name) { $dsi.Name } else { BL "種類不明" "종류 불명" }
+                        Set-Row 6 (("{0}：{1} {2:N0} / {3} {4:N0} MB/s・4K {5:N0} IOPS・" -f $dKind, (BL "書き" "쓰기"), [EngrowStress]::DiskWriteMBs, (BL "読み" "읽기"), [EngrowStress]::DiskReadMBs, [EngrowStress]::DiskRandIops) + (BL "照合違い " "대조 오류 ") + $de) $(if ($de -gt 0) { $clrNg } else { $null }) $(if ($de -gt 0) { 'ng' } else { $dsi.Key })
+                    } elseif ($ph -eq 5) {
+                        Set-Row 6 ((BL "失敗：" "실패：") + [EngrowStress]::DiskMessage) $clrNg
+                    }
+                    if ($B.Stopped) { Complete-Bench; return }
+                    if ($chkCpu.Checked -or $chkMem.Checked -or $chkGpu.Checked) { Start-StressPhase } else { Complete-Bench }
+                }
+            } elseif ($B.State -eq 'stress') {
+                $el = ((Get-Date) - $B.StressStart).TotalSeconds
+                $bar.Value = [int]([math]::Min(1, $el / $B.StressSec) * $bar.Maximum)
+                $left = Format-Elapsed ($B.StressSec - $el)
+                $lblPhase.Text = (BL "負荷をかけています…　残り " "부하를 거는 중…　남은 시간 ") + $left
+                Set-Banner ((BL "テスト中　残り " "테스트 중　남은 시간 ") + $left + "　/ " + (Format-Elapsed $B.StressSec)) 'run' 
+                if ($chkCpu.Checked) {
+                    $ce = [EngrowStress]::CpuErrors
+                    Set-Row 4 (("{0:N0} {1}・" -f [EngrowStress]::CpuOps, (BL "回" "회")) + (BL "答え違い " "결과 오류 ") + $ce) $(if ($ce -gt 0) { $clrNg } else { $null }) $(if ($ce -gt 0) { 'ng' } else { 'ok' })
+                }
+                if ($chkMem.Checked) {
+                    $me = [EngrowStress]::MemErrors
+                    Set-Row 5 (("{0:N1} GB・{1} {2}・" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, (BL "周" "회")) + (BL "違い " "오류 ") + $me) $(if ($me -gt 0) { $clrNg } else { $null }) $(if ($me -gt 0) { 'ng' } elseif ([EngrowStress]::MemPasses -lt 1) { BL "確認中…" "확인 중…" } else { 'ok' }) $(if ($me -gt 0 -or [EngrowStress]::MemPasses -ge 1) { $null } else { $clrNote })
+                }
+                if ($B.GpuStartAt -and -not $G.On -and (Get-Date) -ge $B.GpuStartAt) { $B.GpuStartAt = $null; Start-GpuTest }
+                Update-GpuMonitor
+                if ($el -ge $B.StressSec) { Complete-Bench }
+            }
+        } catch {
+            try { Update-Status ("負荷テストでエラー：" + $_.Exception.Message) 'Error' } catch {}
+            Complete-Bench
+        }
+    })
+
+    $btnStart.Add_Click({
+        if (-not ($chkCpu.Checked -or $chkMem.Checked -or $chkDisk.Checked -or $chkGpu.Checked)) { return }
+        $B.Start = Get-Date; $B.StressStart = $null; $B.Stopped = $false; $B.Tick = 0; $B.Whea = 0
+        $B.PerfSamples.Clear(); $B.PerfMax = 0; $B.TempMax = $null; $B.DiskPath = ''; $B.DiskDoneOk = $false; $B.Tdr = 0
+        # LibreHardwareMonitor をあとから起動した場合も拾えるよう、温度の取り先を選び直す
+        $B.TempSrc = ''; $B.TempAccurate = $false; $B.TempSeen = @{}; $B.Throttle = $false
+        $t0 = & $getTemp; if ($null -ne $t0) { $B.Temp = $t0; $B.TempOk = $true }
+        $lv.Items[3].Text = & $tempRowName
+        $B.Psu = [bool]$chkPsu.Checked; $B.Wide = [bool]$chkWide.Checked; $B.GpuStartAt = $null; $B.GpuDelay = 0; $B.PostFrom = 0
+        $B.PerfPre.Clear(); $B.PerfPost.Clear(); $B.Fans = @{}; $B.Volt = @{}; $B.HwOk = $false
+        $B.AcStart = $null; $B.AcLost = $false; $B.BattStart = $null; $B.BattEnd = $null; $B.Full.Clear(); $B.ReportPath = $null; $btnReport.Enabled = $false
+        $G.StartedAt = $null
+        [void](Get-HwMonSensors -Redetect)
+        $B.StressSec = 60 * [int]$durMin[$cmbDur.SelectedIndex]
+        for ($i = 0; $i -lt $lv.Items.Count; $i++) { if ($i -ne 3 -or $B.TempOk) { Set-Row $i '-' $null '' } }
+        foreach ($hl in @($H.Usage, $H.Perf, $H.Temp, $H.GpuTemp)) { $hl.Clear() }
+        Set-Banner (BL "テストを始めています…" "테스트를 시작하는 중…") 'run' 
+        if (-not $G.Smi) { Set-Row 9 (BL "NVIDIA 以外は取れません" "NVIDIA 외에는 가져올 수 없습니다") $clrNote }
+        $txtResult.Text = ''; $txtResult.ForeColor = [System.Drawing.Color]::Black
+        $btnStart.Enabled = $false; $btnStop.Enabled = $true; $btnClose.Enabled = $false
+        $chkCpu.Enabled = $false; $chkMem.Enabled = $false; $chkDisk.Enabled = $false; $cmbDrive.Enabled = $false; $cmbDur.Enabled = $false; $chkGpu.Enabled = $false
+        $chkPsu.Enabled = $false; $chkWide.Enabled = $false
+        if ($script:HwMonNs -eq 'none') { Set-Row 10 (BL "取れません（LibreHardwareMonitor を起動しておくと読めます）" "가져올 수 없습니다（LibreHardwareMonitor 실행 시）") $clrNote }
+        $who = @(); if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }; if ($chkGpu.Checked) { $who += 'GPU' }
+        # テスト中に PC が落ちたときのための印（次の起動で見る）
+        try { (@{ Start = $B.Start.ToString('yyyy-MM-dd HH:mm:ss'); Tests = ($who -join '/') } | ConvertTo-Json) | Out-File -FilePath $script:BenchMarkerPath -Encoding UTF8 -Force } catch {}
+        Update-Whea
+        if ($chkDisk.Checked -and $cmbDrive.SelectedIndex -ge 0) {
+            $dv = $driveList[$cmbDrive.SelectedIndex]
+            $B.DiskLetter = $dv.Letter
+            $size = if ($dv.Free -ge 10GB) { 1GB } elseif ($dv.Free -ge 3GB) { 512MB } else { 0 }
+            if ($size -gt 0) {
+                if (-not (Test-Path -LiteralPath $script:ConfigDir)) { try { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null } catch {} }
+                $B.DiskKind = Get-DriveMediaKind $dv.Letter
+                $B.DiskPath = if ($dv.Letter -ieq $env:SystemDrive) { Join-Path $script:ConfigDir 'bench_disk.tmp' } else { $dv.Letter + '\PCInfoTool_bench.tmp' }
+                $B.State = 'disk'
+                [EngrowStress]::StartDisk($B.DiskPath, [int64]$size)
+                $lblPhase.Text = BL "ディスク：書き込み中…" "디스크：쓰는 중…"
+                $timer.Start()
+                return
+            }
+            Set-Row 6 (BL "空きが 3GB 未満のため飛ばしました" "여유 공간이 3GB 미만이라 건너뛰었습니다") $clrWarnC
+        }
+        if ($chkCpu.Checked -or $chkMem.Checked -or $chkGpu.Checked) { Start-StressPhase; $timer.Start() } else { Complete-Bench }
+    })
+
+    $btnStop.Add_Click({
+        $B.Stopped = $true
+        [EngrowStress]::StopFlag = $true
+        if ($B.State -eq 'stress') { Complete-Bench }
+        # ディスクは止まるとタイマーが Complete-Bench を呼ぶ
+    })
+
+    $f.Add_FormClosing({
+        param($sender, $e)
+        if ($B.State -eq 'disk' -or $B.State -eq 'stress') {
+            $ans = $script:UiMsg.Show($f, (BL "負荷テストの途中です。止めて閉じますか？" "부하 테스트 중입니다. 멈추고 닫으시겠습니까？"), $f.Text, [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { $e.Cancel = $true; return }
+            $B.Stopped = $true
+            [EngrowStress]::StopFlag = $true
+            Complete-Bench
+        }
+        $timer.Stop()
+        try { [EngrowStress]::Stop() } catch {}
+        try { Stop-GpuTest } catch {}
+        foreach ($pc in @($B.PcTime, $B.PcPerf)) { if ($pc) { try { $pc.Dispose() } catch {} } }
+        try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
+    })
+
+    try { Update-Visuals } catch {}
+    $f.ShowDialog() | Out-Null
+    $timer.Dispose(); try { $tipB.Dispose() } catch {}
+    $gpuTimer.Dispose()
+    foreach ($pb in @($picGauge, $picGraph)) { if ($pb.Image) { try { $pb.Image.Dispose() } catch {} } }
+    $f.Dispose()
+}
+
+# =====================================================
 # 実行モード分岐
 # =====================================================
 
 $config = Get-EngrowConfig
 $isSilent = $Silent -or [bool]$config.SilentMode
+
+# ----- v1.29.0：ツール全体の二重起動を防ぐ -----
+# ログオン時の自動実行（-Silent）が裏で動いている最中に手で起動すると、情報の収集・送信・メンテナンスが
+# 2つ同時に走っていた（ディスククリーンアップが2つ立ち上がったのもこれ）。PC 全体で1つだけ動かす。
+# 起動し直し（USB → C、管理者への昇格、更新後の再起動）は、前のほうが終わってから来るので引っかからない。
+$script:InstanceMutex = $null
+function Enter-InstanceLock {
+    try {
+        if (-not $script:InstanceMutex) { $script:InstanceMutex = New-Object System.Threading.Mutex($false, 'Global\PCInfoTool_Instance') }
+        try { return $script:InstanceMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { return $true }
+    } catch [System.UnauthorizedAccessException] {
+        return $false   # 管理者で動いているほうが作ったもので開けない＝もう動いている
+    } catch {
+        return $true    # ミューテックスが使えない環境では今までどおり動く
+    }
+}
 
 # ----- ログファイルの共通初期化（表示・バックグラウンドどちらでも記録） -----
 if (-not (Test-Path $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
@@ -7919,7 +12368,7 @@ function Invoke-LogRotation {
     try {
         $cutoff = (Get-Date).AddDays(-$RetentionDays)
         Get-ChildItem -Path $script:LogDir -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -like 'run_*.log' -or $_.Name -like 'repair_*.log' -or $_.Name -like 'maint_*.log' } |
+            Where-Object { $_.Name -like 'run_*.log' -or $_.Name -like 'repair_*.log' -or $_.Name -like 'maint_*.log' -or $_.Name -like 'bench_*.log' } |
             Where-Object { $_.LastWriteTime -lt $cutoff } |
             Remove-Item -Force -ErrorAction SilentlyContinue
     } catch {}
@@ -7937,7 +12386,7 @@ function Write-EngrowLogLine {
     } catch {}
 }
 
-# v1.31.0：ログオン時のタスクから。代替機の設定をかけ直すだけで終わる（収集・送信・更新はしない）
+# v1.36.0：ログオン時のタスクから。代替機の設定をかけ直すだけで終わる（収集・送信・更新はしない）
 if ($Reapply) {
     $statusCb = { param($Text, $Level) Write-EngrowLogLine $Text $Level }
     Write-EngrowLogLine (T "log_reapply_section") "Info"
@@ -7958,7 +12407,15 @@ if ($isSilent) {
         Start-Sleep -Seconds $jitterSeconds
     }
 
+    if (-not (Enter-InstanceLock)) {
+        Write-EngrowLogLine "ほかでこのツールが動いているため、今回の自動実行はやめます（二重起動防止）" "Warn"
+        exit
+    }
+
     Send-PendingData -Config $config -Status $statusCb
+
+    $benchCut = Test-BenchInterrupted
+    if ($benchCut) { Write-EngrowLogLine $benchCut "Error" }
 
     $progressCb = { param($Step, $Title) }  # サイレント時は何もしない
     $confirmDiskHealthCb = { param($Message) $false }  # ディスク異常時は安全側で自動スキップ
@@ -7997,6 +12454,39 @@ if ($isSilent) {
 }
 
 # ----------------- 通常（GUI）実行 -----------------
+if (-not (Enter-InstanceLock)) {
+    # 画面のあるほうが動いていれば、それを前に出して終わる
+    $other = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.MainWindowHandle -ne [IntPtr]::Zero -and ($_.MainWindowTitle -eq (T "app_title") -or $_.MainWindowTitle -eq (UiText (T "app_title"))) }) | Select-Object -First 1
+    if ($other) {
+        try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate([int]$other.Id) } catch {}
+        $script:UiMsg.Show("PC情報取得ツールはもう起動しています（その画面を前に出しました）。", "PC情報取得ツール", "OK", "Information") | Out-Null
+        exit
+    }
+    # 画面が無い＝ログオン時の自動実行が裏で動いている。終わるのを待つか選んでもらう
+    $ans = $script:UiMsg.Show("ログオン時の自動実行が裏で動いています（情報の収集・送信・メンテナンス中）。`n`n終わるのを待ってから開きますか？（「いいえ」で閉じます）", "PC情報取得ツール", "YesNo", "Question")
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { exit }
+    $wf = New-Object System.Windows.Forms.Form
+    $wf.Text = T "app_title"
+    $wf.ClientSize = New-Object System.Drawing.Size(380, 110)
+    $wf.StartPosition = "CenterScreen"; $wf.FormBorderStyle = "FixedDialog"; $wf.MaximizeBox = $false; $wf.MinimizeBox = $false
+    $wf.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9)
+    $wl = New-Object System.Windows.Forms.Label
+    $wl.Text = UiText "自動実行が終わるのを待っています…`n終わるとこの画面が閉じて、ツールが開きます。"
+    $wl.Location = New-Object System.Drawing.Point(14, 14); $wl.Size = New-Object System.Drawing.Size(352, 44)
+    $wf.Controls.Add($wl)
+    $wb = New-Object System.Windows.Forms.Button
+    $wb.Text = UiText "やめる"; $wb.Location = New-Object System.Drawing.Point(266, 68); $wb.Size = New-Object System.Drawing.Size(100, 30)
+    $wb.Add_Click({ $wf.Close() })
+    $wf.Controls.Add($wb)
+    $script:InstanceWaitOk = $false
+    $wt = New-Object System.Windows.Forms.Timer
+    $wt.Interval = 1000
+    $wt.Add_Tick({ if (Enter-InstanceLock) { $script:InstanceWaitOk = $true; $wt.Stop(); $wf.Close() } })
+    $wt.Start()
+    [void]$wf.ShowDialog()
+    $wt.Stop(); $wt.Dispose(); $wf.Dispose()
+    if (-not $script:InstanceWaitOk) { exit }
+}
 $script:ShowConsoleWindow = [bool]$config.ShowCommandWindow
 
 # =====================================================
@@ -8226,22 +12716,41 @@ $form.Controls.Add($toolsFlow)
 $btnRunRepair      = New-FlatButton (T "btn_repair")
 $btnRunDiskCleanup = New-FlatButton (T "btn_diskcleanup")
 $btnRunDefrag      = New-FlatButton (T "btn_defrag")
-$btnRunWinUpdate   = New-FlatButton (T "btn_winupdate")
 $btnRunMemDiag     = New-FlatButton (T "btn_memdiag")
 $btnRunSmb         = New-FlatButton (T "btn_smb")
 $btnRunNetwork     = New-FlatButton (T "btn_network")   # v1.15.0：ネットワーク診断（テスト・機器スキャン・ping）
+$btnRunBench       = New-FlatButton (T "btn_bench")     # v1.29.0：負荷テスト（ハードウェアの切り分け）
 $btnRunNetwork.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
-$btnRunLoaner      = New-FlatButton (T "btn_loaner")    # v1.29.0：代替機の同期対策（OneDrive・検索履歴・職場アカウント登録）をまとめてオン／オフ
-foreach ($b in @($btnRunNetwork, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunWinUpdate, $btnRunMemDiag, $btnRunSmb, $btnRunLoaner)) {
+$btnRunLoaner      = New-FlatButton (T "btn_loaner")    # v1.36.0：代替機の同期対策（OneDrive・検索履歴・職場アカウント登録）をまとめてオン／オフ
+# v1.33.0〜：データ移行・作業報告書を追加。v1.33.1：デバイス点検は Go！で毎回行うのでボタンは「その他」へ移した
+$btnRunMigrate     = New-FlatButton (T "btn_migrate")
+$btnRunFastCopy    = New-FlatButton (T "btn_fastcopy")
+$btnRunDevices     = New-FlatButton (T "btn_devices")
+$btnRunMore        = New-FlatButton (T "btn_more")
+foreach ($b in @($btnRunMigrate, $btnRunFastCopy)) { $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200) }
+$moreMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$moreMenu.Font = $fontBase
+# v1.35.0：負荷テストも「その他」へ。Windows Update 確認・作業報告書は廃止
+$miBench   = $moreMenu.Items.Add((T "btn_bench"))
+$miDevices = $moreMenu.Items.Add((T "btn_devices"))
+$miMemDiag = $moreMenu.Items.Add((T "btn_memdiag"))
+$miSmb     = $moreMenu.Items.Add((T "btn_smb"))
+# 画面に置いていないボタンは PerformClick が効かないので、同じ処理を直接呼ぶ
+$miDevices.Add_Click({ Set-ToolbarEnabled $false; try { Show-DeviceCheckForm } catch { Update-Status ("デバイス点検でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true } })
+$miMemDiag.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-MemoryDiagnostic -Status $statusCb } finally { Set-ToolbarEnabled $true } })
+$miSmb.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-EnableSmb -Status $statusCb } finally { Set-ToolbarEnabled $true } })
+$miBench.Add_Click({ Set-ToolbarEnabled $false; try { Show-BenchmarkForm } catch { Update-Status ("負荷テストでエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true } })
+$btnRunMore.Add_Click({ $moreMenu.Show($btnRunMore, (New-Object System.Drawing.Point(0, $btnRunMore.Height))) })
+foreach ($b in @($btnRunNetwork, $btnRunMigrate, $btnRunFastCopy, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunLoaner, $btnRunMore)) {
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
 $btnRunRepair.Visible      = $true   # v1.11.0：Go！では毎回自動で最後に行う。手動はいつでもやり直せるように
 $btnRunDiskCleanup.Visible = -not [bool]$config.DiskCleanupEnabled
 $btnRunDefrag.Visible      = -not [bool]$config.DefragEnabled
-$btnRunWinUpdate.Visible   = -not [bool]$config.WindowsUpdateCheckEnabled
+# 負荷テスト・デバイス点検・メモリ診断・SMB は「その他」から押す（ボタン自体は画面に置かない）
 
-# v1.29.0：代替機の同期対策ボタンは、いまの状態（オン／オフ）を文字と色で見せる
+# v1.36.0：代替機の同期対策ボタンは、いまの状態（オン／オフ）を文字と色で見せる
 function Update-LoanerButton {
     if (Test-SyncBlockEnabled) {
         $btnRunLoaner.Text = (T "btn_loaner") + (T "btn_loaner_on")
@@ -8316,7 +12825,6 @@ $btnSettings.Add_Click({
     # 設定画面で変更された内容（各「自動実行/有効」の有無）を反映するため再読込
     $script:config = Get-EngrowConfig
     $btnRunDefrag.Visible  = -not [bool]$script:config.DefragEnabled
-    $btnRunWinUpdate.Visible = -not [bool]$script:config.WindowsUpdateCheckEnabled
     $btnRunDiskCleanup.Visible = -not [bool]$script:config.DiskCleanupEnabled
     $script:ShowConsoleWindow = [bool]$script:config.ShowCommandWindow
     Update-RepairStepVisibility $script:config
@@ -8372,11 +12880,15 @@ function Set-ToolbarEnabled {
     $btnRunRepair.Enabled     = $Enabled
     $btnRunMemDiag.Enabled    = $Enabled
     $btnRunDefrag.Enabled     = $Enabled
-    $btnRunWinUpdate.Enabled  = $Enabled
     $btnRunSmb.Enabled        = $Enabled
     $btnRunLoaner.Enabled     = $Enabled
     $btnRunNetwork.Enabled    = $Enabled
+    $btnRunBench.Enabled      = $Enabled
     $btnRunDiskCleanup.Enabled = $Enabled
+    $btnRunMigrate.Enabled    = $Enabled
+    $btnRunDevices.Enabled    = $Enabled
+    $btnRunFastCopy.Enabled   = $Enabled
+    $btnRunMore.Enabled       = $Enabled
     # 実行中は設定も開けないようにし、閉じる操作も止める（v1.5.0 フリーズ対策）
     $btnSettings.Enabled = $Enabled
     $script:Busy = -not $Enabled
@@ -8433,17 +12945,28 @@ $btnRunDefrag.Add_Click({
     }
 })
 
-$btnRunWinUpdate.Add_Click({
-    Set-ToolbarEnabled $false
-    try {
-        Get-WindowsUpdateStatus -Status $statusCb | Out-Null
-    } finally {
-        Set-ToolbarEnabled $true
-    }
-})
-
 $btnRunNetwork.Add_Click({
     try { Show-NetworkToolForm } catch { Update-Status ("ネットワーク診断でエラーが起きました: " + $_.Exception.Message) "Error" }
+})
+
+$btnRunBench.Add_Click({
+    Set-ToolbarEnabled $false
+    try { Show-BenchmarkForm } catch { Update-Status ("負荷テストでエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
+})
+
+$btnRunMigrate.Add_Click({
+    Set-ToolbarEnabled $false
+    try { Show-DataMigrationForm } catch { Update-Status ("データ移行でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
+})
+
+$btnRunFastCopy.Add_Click({
+    Set-ToolbarEnabled $false
+    try { Show-FastCopyForm } catch { Update-Status ("高速コピーでエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
+})
+
+$btnRunDevices.Add_Click({
+    Set-ToolbarEnabled $false
+    try { Show-DeviceCheckForm } catch { Update-Status ("デバイス点検でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
 })
 
 $btnRunSmb.Add_Click({
@@ -8455,7 +12978,7 @@ $btnRunSmb.Add_Click({
     }
 })
 
-# v1.29.0：代替機の同期対策をまとめてオン／オフ（設定の「一時対処」の OneDrive と「クラウド同期・検索履歴を止める」を一度に）
+# v1.36.0：代替機の同期対策をまとめてオン／オフ（設定の「一時対処」の OneDrive と「クラウド同期・検索履歴を止める」を一度に）
 $btnRunLoaner.Add_Click({
     $turnOn = -not (Test-SyncBlockEnabled)
     if ($turnOn) {
@@ -8472,7 +12995,7 @@ $btnRunLoaner.Add_Click({
         Update-Status (T "log_loaner_section") "Info"
         $ok1 = Set-SyncBlock -Enable $turnOn
         $ok2 = Set-OneDriveDisabled -Disable $turnOn
-        # v1.30.0：Edge もいっしょに止める／戻す。ほかのブラウザーが無ければ、Edge だけ止めるか確かめる
+        # v1.36.0：Edge もいっしょに止める／戻す。ほかのブラウザーが無ければ、Edge だけ止めるか確かめる
         $ok3 = $true
         if ($turnOn) {
             $goEdge = $true
@@ -8485,12 +13008,12 @@ $btnRunLoaner.Add_Click({
         } elseif (Test-EdgeDisabled) {
             $ok3 = Set-EdgeDisabled -Disable $false
         }
-        # v1.31.0：ログオンのたびに自動でかけ直すタスク（どのユーザーでも動く。PC管理へは送らない）
+        # v1.36.0：ログオンのたびに自動でかけ直すタスク（どのユーザーでも動く。PC管理へは送らない）
         $ok4 = Set-LoanerReapplyTask -Enable $turnOn
         if ($turnOn) {
             if ($ok4) { Update-Status (T "log_reapply_task_on") "OK" } else { Update-Status (T "log_reapply_task_fail") "Warn" }
         }
-        # v1.32.0：デスクトップ・タスクバーのピン留めから Edge・OneDrive を消す
+        # v1.36.0：デスクトップ・タスクバーのピン留めから Edge・OneDrive を消す
         if ($turnOn) {
             $n = Remove-LoanerShortcuts -Edge (Test-EdgeDisabled) -OneDrive $true
             if ($n -gt 0) { Update-Status ((T "log_shortcuts_removed") -f $n) "OK" }
@@ -8520,7 +13043,7 @@ $btnRunLoaner.Add_Click({
         Update-LoanerButton
     }
 
-    # v1.32.0：検索・Edge・タスクバーの表示は再起動（サインインし直し）で反映される。確認したら再起動する
+    # v1.36.0：検索・Edge・タスクバーの表示は再起動（サインインし直し）で反映される。確認したら再起動する
     $rmsg = T "loaner_restart_confirm"
     if ($workplaceOpened) { $rmsg += (T "loaner_restart_workplace") }
     $ar = $script:UiMsg.Show($script:MainForm, $rmsg, (T "btn_loaner"), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
@@ -8726,6 +13249,9 @@ function Start-StartupTasks {
     } elseif ($script:RunningFromUsbOnce) {
         Update-Status "USBメモリのまま動いています（インストールしていません）。自動実行・自動更新を使うなら、もう一度起動して「インストールして起動」を選んでください" "Warn"
     }
+    # v1.29.0：前回の負荷テストの途中で PC が落ちていたら知らせる（次の送信で PC管理へも送る）
+    $benchCut = Test-BenchInterrupted
+    if ($benchCut) { Update-Status $benchCut "Error" }
     if (-not $script:config.GasUrl) {
         Update-Status "送信先URLが入っていません。exe を build.ps1 で作り直すか、設定画面の「送信先URL（上書き）」に入れてください（このままだとPC管理に届きません）" "Error"
         return
