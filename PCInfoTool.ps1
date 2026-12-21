@@ -11,7 +11,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.32.0
+# v1.33.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -207,9 +207,11 @@ param(
 #   【v1.32.0】代替機の同期対策をオンにしたとき（とログオン時のかけ直し）に、デスクトップとタスクバーのピン留めから
 #     Edge・OneDrive のショートカットを消す（指す先で見分ける）。Edge の更新でデスクトップに作り直させない。
 #     ボタンで切り替えたあと、再起動するか確かめ、「はい」ならすぐ再起動する
+#   【v1.33.0】ライセンス情報（Windows・Office の製品名・認証の状態・キーの末尾 5 文字・BIOS のキー・紐づいたアカウント）を
+#     調べて PC管理へ送り、レポートにも載せる。PC の中（ProgramData\PCInfoTool\license_info.txt）にも控え、回復 USB が読む
 # =====================================================
 
-$script:AppVersion = "1.32.0"
+$script:AppVersion = "1.33.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -1300,6 +1302,8 @@ function Get-EngrowConfig {
         NetScanAutoSend = $true         # v1.16.0：機器スキャンが終わったら、結果を PC管理の「ネットワーク機器台帳」へ送る
         NetScanWeekly   = $false        # v1.18.0：バックグラウンド実行のときに、週1回ネットワークをスキャンして台帳へ送る（顧客ごとに1台だけオンにする想定）
         NetScanLastAuto = ""            # v1.18.0：前回の自動スキャンの日時
+        LicenseCheckEnabled = $true     # v1.33.0：Windows・Office のライセンス情報を調べて送る（PC の中にも控えを残す）
+        LicenseSendDetail   = $true     # v1.33.0：メールアドレスと BIOS の完全なキーも送る（オフなら伏せて送る。PC の中の控えは完全なまま）
     }
 
     # v1.8.2：このPCに設定がまだ無いときは、exe と同じフォルダーの config.json（USBで持ち歩く設定の見本）を読む
@@ -1443,6 +1447,8 @@ $script:I18N = @{
         settings_defrag     = "ディスク最適化（デフラグ）を自動実行する"
         settings_defrag_interval = "デフラグの実行間隔（日）※前回実行からこの日数以内はスキップ"
         settings_winupdate_check = "Windows Update状況を確認する（保留中の更新確認に時間がかかる場合あり）"
+        settings_license    = "ライセンス情報（Windows・Office の認証、キーの末尾、紐づいたアカウント）を調べて送る"
+        settings_license_detail = "メールアドレスと BIOS の完全なキーも送る（オフなら伏せて送る。PC の中の控えは完全なまま）"
         settings_winupdate_disable = "Windows Updateを無効にする（自動更新を停止）"
         settings_winupdate_warn = "無効にすると更新プログラムが一切適用されなくなり、セキュリティ上のリスクが高まります。トラブル時の一時的な対処として使い、解決後は必ずOFFに戻してください。"
         settings_onedrive_disable = "OneDriveを無効にする（同期・自動起動を停止）"
@@ -1705,6 +1711,8 @@ $script:I18N = @{
         rpt_sec_basic       = "PCの基本情報"
         log_startup_ok      = "スタートアップアプリ: {0}件（有効 {1}件）"
         log_startup_fail    = "スタートアップアプリの一覧を取得できませんでした"
+        log_license_ok      = "ライセンス情報: "
+        log_license_fail    = "ライセンス情報を取得できませんでした"
         cmp_header          = "前回（{0}）との比較"
         cmp_none            = "前回のデータがありません。今回の結果を次回の比較に使います"
         cmp_nochange        = "前回（{0}）から大きな変化はありません"
@@ -1720,6 +1728,7 @@ $script:I18N = @{
         cmp_startup_new     = "スタートアップに新しく追加されたアプリ: {0}"
         rpt_compare         = "前回との比較"
         rpt_startup         = "スタートアップアプリ"
+        rpt_license         = "ライセンス（Windows・Office）"
     }
     ko = @{
         app_title           = "PC 정보 수집 도구"
@@ -1788,6 +1797,8 @@ $script:I18N = @{
         settings_defrag     = "디스크 조각 모음 자동 실행"
         settings_defrag_interval = "디스크 조각 모음 실행 간격（일）※마지막 실행 후 이 일수 이내면 건너뜀"
         settings_winupdate_check = "Windows Update 상태 확인（보류 중인 업데이트 확인에 시간이 걸릴 수 있음）"
+        settings_license    = "라이선스 정보（Windows・Office 인증, 키 끝자리, 연결된 계정）를 확인해서 전송"
+        settings_license_detail = "이메일 주소와 BIOS 전체 키도 전송（끄면 가려서 전송. PC 안의 기록은 그대로）"
         settings_winupdate_disable = "Windows Update 비활성화（자동 업데이트 중지）"
         settings_winupdate_warn = "비활성화하면 업데이트가 전혀 적용되지 않아 보안 위험이 높아집니다. 문제 발생 시 임시 조치로만 사용하고, 해결 후에는 반드시 다시 켜 주세요."
         settings_onedrive_disable = "OneDrive 비활성화（동기화・자동 시작 중지）"
@@ -2050,6 +2061,8 @@ $script:I18N = @{
         rpt_sec_basic       = "PC 기본 정보"
         log_startup_ok      = "시작프로그램: {0}개（사용 {1}개）"
         log_startup_fail    = "시작프로그램 목록을 가져오지 못했습니다"
+        log_license_ok      = "라이선스 정보: "
+        log_license_fail    = "라이선스 정보를 가져오지 못했습니다"
         cmp_header          = "이전（{0}）과의 비교"
         cmp_none            = "이전 데이터가 없습니다. 이번 결과를 다음 비교에 사용합니다"
         cmp_nochange        = "이전（{0}）과 비교해 큰 변화는 없습니다"
@@ -2065,6 +2078,7 @@ $script:I18N = @{
         cmp_startup_new     = "시작프로그램에 새로 추가된 앱: {0}"
         rpt_compare         = "이전과의 비교"
         rpt_startup         = "시작프로그램"
+        rpt_license         = "라이선스（Windows・Office）"
     }
 }
 
@@ -2083,7 +2097,7 @@ $script:ReportItemKeys = @(
     @('attention', 'rpt_sec_attention'), @('compare', 'rpt_sec_compare'),
     @('disk', 'rpt_disk'), @('diskevents', 'rpt_diskevents'), @('battery', 'rpt_battery'), @('uptime', 'rpt_uptime'),
     @('crash', 'rpt_crash'), @('events', 'rpt_events'), @('bitlocker', 'rpt_bitlocker'), @('av', 'rpt_av'),
-    @('wu', 'rpt_wu'), @('printer', 'rpt_printer'), @('startup', 'rpt_startup'),
+    @('wu', 'rpt_wu'), @('printer', 'rpt_printer'), @('startup', 'rpt_startup'), @('license', 'rpt_license'),
     @('maint', 'rpt_sec_maint'), @('basic', 'rpt_sec_basic')
 )
 
@@ -3244,6 +3258,10 @@ function Show-SettingsForm {
     Add-Section (T "sec_other_checks")
     $numUptimeWarn = Add-Num (T "settings_uptime_warn") $cfg.UptimeWarnDays 1 365
     $chkWinUpdate = Add-Check (T "settings_winupdate_check") ([bool]$cfg.WindowsUpdateCheckEnabled) 0 34
+    $chkLicense = Add-Check (T "settings_license") ([bool]$cfg.LicenseCheckEnabled) 0 34
+    $chkLicenseDetail = Add-Check (T "settings_license_detail") ([bool]$cfg.LicenseSendDetail) 20 34
+    $chkLicenseDetail.Enabled = $chkLicense.Checked
+    $chkLicense.Add_CheckedChanged({ $chkLicenseDetail.Enabled = $chkLicense.Checked })
 
     # ===== 4. メンテナンス =====
     New-Page (T "tab_maint")
@@ -3398,6 +3416,8 @@ function Show-SettingsForm {
             DefragEnabled         = $chkDefrag.Checked
             DefragIntervalDays    = [int]$numDefragInterval.Value
             WindowsUpdateCheckEnabled = $chkWinUpdate.Checked
+            LicenseCheckEnabled   = $chkLicense.Checked
+            LicenseSendDetail     = $chkLicenseDetail.Checked
         }
         Save-EngrowConfig -Config $newCfg
 
@@ -4674,6 +4694,130 @@ function Invoke-OneDriveCheck {
 # 「設定 → アプリ → スタートアップ」と同じ場所（Run キーとスタートアップフォルダー）を読む。
 # 有効／無効は StartupApproved（タスクマネージャーで切り替えたときの記録）で判断する。
 # ※このユーザーのぶん（HKCU）は、ツールを起動した（管理者に昇格した）ユーザーのもの。
+# =====================================================
+# ライセンス情報（v1.33.0）
+# =====================================================
+# Office 2013 以降は完全なプロダクトキーを PC に保存しない（読めるのは末尾 5 文字だけ）ので、キーそのものは控えられない。
+# 入れ直しで本当に要るのは「どのアカウントに紐づいているか」なので、それと製品名・認証の状態・キーの末尾 5 文字を控える。
+# Windows は、BIOS に入っているメーカーのキー（OA3）なら完全に読める。
+# 結果は ProgramData\PCInfoTool\license_info.txt にも残す（Windows が起動しなくなったとき、回復 USB がこれを読む）
+$script:WindowsAppId = '55c92734-d682-4d71-983e-d6ec3f16059f'
+$script:OfficeAppId  = '0ff1ce15-a989-479d-af46-f275c6370663'
+$script:LicenseFile  = Join-Path $script:ConfigDir 'license_info.txt'
+
+# Office の製品 ID（ClickToRun の ProductReleaseIds）を、分かる名前に
+function ConvertTo-OfficeProductName([string]$Id) {
+    $sub = @{
+        'O365HomePremRetail' = 'Microsoft 365 Personal / Family'; 'O365BusinessRetail' = 'Microsoft 365 Apps for business'
+        'O365ProPlusRetail' = 'Microsoft 365 Apps for enterprise'; 'O365SmallBusPremRetail' = 'Microsoft 365 Business Standard'
+        'O365EduCloudRetail' = 'Microsoft 365 Education'; 'O365AppsBasicRetail' = 'Microsoft 365 Basic'
+    }
+    if ($sub.ContainsKey($Id)) { return ('{0}（サブスク）' -f $sub[$Id]) }
+    if ($Id -match '^O365') { return ('Microsoft 365（{0}・サブスク）' -f $Id) }
+    $names = @{ HomeBusiness = 'Home & Business'; HomeStudent = 'Home & Student'; Personal = 'Personal'; Professional = 'Professional'; ProPlus = 'Professional Plus'; Standard = 'Standard'; Home = 'Home'; Business = 'Business' }
+    if ($Id -match '^(HomeBusiness|HomeStudent|Personal|Professional|ProPlus|Standard|Home|Business)(\d{4})(Retail|Volume)$') {
+        $kind = if ($Matches[3] -eq 'Volume') { 'ボリュームライセンス' } else { '永続版：パッケージ・プリインストール' }
+        return ('Office {0} {1}（{2}）' -f $names[$Matches[1]], $Matches[2], $kind)
+    }
+    if ($Id -match '^(Visio|Project)(Pro|Std)(\d{4})?(Retail|Volume|XVolume)$') { return ('{0} {1} {2}' -f $Matches[1], $Matches[2], $Matches[3]).Trim() }
+    if ($Id -match '^(Word|Excel|PowerPoint|Outlook|Access|Publisher)(\d{4})?(Retail|Volume)$') { return ('{0} {1}（単体）' -f $Matches[1], $Matches[2]) }
+    return $Id
+}
+# 認証の状態（SoftwareLicensingProduct.LicenseStatus）
+function ConvertTo-LicenseStatusText([int]$S) {
+    switch ($S) { 1 { '認証済み' } 0 { '未認証' } 2 { '猶予期間' } 3 { '猶予期間（ハード変更）' } 4 { '猶予期間（非正規）' } 5 { '通知モード（未認証）' } 6 { '延長猶予' } default { "不明($S)" } }
+}
+# 認証の種類（Description の「〜 channel」）
+function ConvertTo-LicenseChannelText([string]$Desc) {
+    if ($Desc -match 'OEM_DM') { return 'メーカーの BIOS のキー' }
+    if ($Desc -match 'OEM') { return 'OEM（メーカー）' }
+    if ($Desc -match 'VOLUME_KMS') { return 'ボリューム（KMS）' }
+    if ($Desc -match 'VOLUME_MAK') { return 'ボリューム（MAK）' }
+    if ($Desc -match 'RETAIL') { return 'リテール（パッケージ・デジタルライセンス）' }
+    if ($Desc -match 'TIMEBASED_SUB|Subscription') { return 'サブスク' }
+    return ''
+}
+
+# 戻り値：@{ Text = 複数行の文; Short = 1 行の要約; Level = Info/Warn }
+function Get-LicenseInfo {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $short = @(); $level = 'Info'
+    $spp = @()
+    try { $spp = @(Get-CimInstance -ClassName SoftwareLicensingProduct -Filter 'PartialProductKey IS NOT NULL' -OperationTimeoutSec 60 -ErrorAction Stop) } catch {}
+    $hives = @(Get-LoadedUserHives)
+
+    # --- Windows ---
+    $os = ''; try { $os = (Get-CimCached Win32_OperatingSystem).Caption } catch {}
+    $w = @($spp | Where-Object { "$($_.ApplicationID)" -eq $script:WindowsAppId } | Sort-Object { if ($_.LicenseStatus -eq 1) { 0 } else { 1 } } | Select-Object -First 1)
+    $lines.Add('【Windows】' + $os)
+    if ($w.Count) {
+        $st = ConvertTo-LicenseStatusText ([int]$w[0].LicenseStatus)
+        $ch = ConvertTo-LicenseChannelText ([string]$w[0].Description)
+        $lines.Add(('　認証：{0}　種類：{1}　キーの末尾：{2}' -f $st, $ch, $w[0].PartialProductKey))
+        $short += ('Windows {0}' -f $st)
+        if ([int]$w[0].LicenseStatus -ne 1) { $level = 'Warn' }
+    } else { $lines.Add('　認証：（読み取れませんでした）') }
+    $oa3 = ''; $oa3d = ''
+    try { $svc = Get-CimInstance -ClassName SoftwareLicensingService -OperationTimeoutSec 30 -ErrorAction Stop; $oa3 = [string]$svc.OA3xOriginalProductKey; $oa3d = [string]$svc.OA3xOriginalProductKeyDescription } catch {}
+    if ($oa3) { $lines.Add(('　BIOS のキー：{0}（{1}。Windows を入れ直すと自動で使われる）' -f $oa3, $oa3d)) }
+    elseif ($w.Count -and [string]$w[0].Description -match 'RETAIL' -and [int]$w[0].LicenseStatus -eq 1) { $lines.Add('　BIOS のキーなし。デジタルライセンスなら、同じ PC に入れ直してネットにつなげば自動で認証される') }
+    $msa = @()
+    foreach ($h in $hives) { try { $msa += @(Get-ChildItem -Path "$h\Software\Microsoft\IdentityCRL\UserExtendedProperties" -ErrorAction Stop | ForEach-Object { $_.PSChildName }) } catch {} }
+    $msa = @($msa | Where-Object { $_ -match '@' } | Sort-Object -Unique)
+    if ($msa.Count) { $lines.Add(('　Microsoft アカウント：{0}' -f ($msa -join '、'))) }
+
+    # --- Office ---
+    $c2r = $null; try { $c2r = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction Stop } catch {}
+    $ids = @(); if ($c2r -and $c2r.ProductReleaseIds) { $ids = @(([string]$c2r.ProductReleaseIds) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch 'LanguagePack|Proofing|LIP$|^AccessRuntime' }) }
+    $off = @($spp | Where-Object { "$($_.ApplicationID)" -eq $script:OfficeAppId })
+    try { $off += @(Get-CimInstance -ClassName OfficeSoftwareProtectionProduct -Filter 'PartialProductKey IS NOT NULL' -OperationTimeoutSec 30 -ErrorAction Stop) } catch {}   # Office 2010
+    $next = @(); $idn = @()
+    foreach ($h in $hives) {
+        try { $next += @((Get-Item -Path "$h\Software\Microsoft\Office\16.0\Common\Licensing\LicensingNext" -ErrorAction Stop).Property | Where-Object { $_ -match '^o365|retail$|volume$' }) } catch {}
+        try {
+            foreach ($k in @(Get-ChildItem -Path "$h\Software\Microsoft\Office\16.0\Common\Identity\Identities" -ErrorAction Stop)) {
+                $em = [string]$k.GetValue('EmailAddress')
+                if ($em) { $idn += ('{0}（{1}）' -f $em, $(if ($k.PSChildName -match '_ADAL$|_AAD$|OrgId') { '職場・学校のアカウント' } else { '個人の Microsoft アカウント' })) }
+            }
+        } catch {}
+    }
+    $next = @($next | Sort-Object -Unique); $idn = @($idn | Sort-Object -Unique)
+    if (-not $ids.Count -and -not $off.Count) {
+        $lines.Add('【Office】入っていません（または読み取れませんでした）')
+    } else {
+        $pn = if ($ids.Count) { ($ids | ForEach-Object { ConvertTo-OfficeProductName $_ }) -join '、' } else { ($off | ForEach-Object { $_.Name } | Select-Object -First 1) }
+        $ver = if ($c2r) { ('　バージョン {0}（{1}）' -f $c2r.VersionToReport, $(if ($c2r.Platform -eq 'x64') { '64 ビット' } else { '32 ビット' })) } else { '' }
+        $lines.Add('【Office】' + $pn + $ver)
+        $okOff = $false
+        foreach ($o in $off) {
+            $st = ConvertTo-LicenseStatusText ([int]$o.LicenseStatus)
+            if ([int]$o.LicenseStatus -eq 1) { $okOff = $true }
+            $lines.Add(('　認証：{0}　{1}　{2}　キーの末尾：{3}' -f $st, ([string]$o.Name -replace '^Office \d+, ', ''), (ConvertTo-LicenseChannelText ([string]$o.Description)), $o.PartialProductKey))
+        }
+        if ($next.Count) { $okOff = $true; $lines.Add(('　サインインで認証（Microsoft 365 など）：{0}' -f ($next -join '、'))) }
+        if ($idn.Count) { $lines.Add(('　Office にサインインしていたアカウント：{0}' -f ($idn -join '、'))) }
+        else { $lines.Add('　Office にサインインしていたアカウント：なし（入れ直しには、プロダクトキーカードか、購入したときのアカウントが要る。今のうちにお客様に確認しておく）') }
+        $lines.Add('　入れ直すとき：上のアカウントで account.microsoft.com → 「サービスとサブスクリプション」からインストールする（永続版もここに出る）')
+        $short += $(if ($okOff) { 'Office 認証済み' } else { 'Office 認証なし' })
+        if (-not $okOff) { $level = 'Warn' }
+        if (-not $idn.Count -and $ids.Count) { $short += 'Office アカウント不明' }
+    }
+    return @{ Text = ($lines -join "`r`n"); Short = ($short -join '・'); Level = $level }
+}
+# PC管理へ送るときに、メールアドレスと完全なキーを伏せる（設定で「詳しく送る」をオフにしたとき）
+function Hide-LicenseSecrets([string]$Text) {
+    $t = [regex]::Replace($Text, '([A-Za-z0-9._%+-]{1,2})[A-Za-z0-9._%+-]*@', '$1***@')
+    return [regex]::Replace($t, '\b[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-([A-Z0-9]{5})\b', '*****-*****-*****-*****-$1')
+}
+# 回復 USB 用に、PC の中にも控えを残す（完全な内容。PC管理へ送らない設定でも残す）
+function Save-LicenseInfoFile($Info) {
+    try {
+        if (-not (Test-Path $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
+        $t = ('控えた日時：{0}　（PCInfoTool v{1}）' -f (Get-Date -Format 'yyyy/MM/dd HH:mm'), $script:AppVersion) + "`r`n" + $Info.Text + "`r`n"
+        [System.IO.File]::WriteAllText($script:LicenseFile, $t, (New-Object System.Text.UTF8Encoding($true)))
+    } catch {}
+}
+
 function Get-StartupApps {
     $items = @()
     $isEnabled = {
@@ -5156,7 +5300,8 @@ function New-RunReport {
         @('av', 'rpt_av', 'Info', $Data.Antivirus),
         @('wu', 'rpt_wu', $Data.WuLevel, $Data.WindowsUpdate),
         @('printer', 'rpt_printer', 'Info', $Data.Printer),
-        @('startup', 'rpt_startup', 'Info', $Data.Startup)
+        @('startup', 'rpt_startup', 'Info', $Data.Startup),
+        @('license', 'rpt_license', $(if ($Data.LicenseLevel) { $Data.LicenseLevel } else { 'Info' }), $Data.License)
     )
     $checks = (@($checkRows | Where-Object { & $show $_[0] } | ForEach-Object { & $row (T $_[1]) $_[2] $_[3] })) -join ''
     $checksSection = if ($checks) { '<section><h2>' + (T "rpt_checks") + '</h2><table>' + $checks + '</table></section>' } else { '' }
@@ -5319,6 +5464,20 @@ function Invoke-PCInfoCollection {
         & $Status (T "log_startup_fail") "Warn"
     }
 
+    # ----- ライセンス情報（v1.33.0）。PC の中にも控えを残す（Windows が起動しなくなったとき、回復 USB が読む） -----
+    $licenseText = "確認していません（設定で無効）"; $licenseLevel = 'Info'
+    if ([bool]$Config.LicenseCheckEnabled) {
+        try {
+            $lic = Get-LicenseInfo
+            Save-LicenseInfoFile $lic
+            $licenseText = if ([bool]$Config.LicenseSendDetail) { $lic.Text } else { Hide-LicenseSecrets $lic.Text }
+            $licenseLevel = $lic.Level
+            & $Status ((T "log_license_ok") + $lic.Short) $lic.Level
+        } catch {
+            & $Status (T "log_license_fail") "Warn"
+        }
+    }
+
     # ----- 前回との比較（v1.6.0） -----
     $nowSnap = @{
         at = (Get-Date -Format "yyyy/MM/dd HH:mm")
@@ -5371,6 +5530,7 @@ function Invoke-PCInfoCollection {
             'スタートアップ'         = $startupResult.Text
             '前回との比較'           = $compareResult.Text
             'Cドライブ空き'          = $nowSnap.freeC
+            'ライセンス'             = $licenseText
         }
     }
 
@@ -5468,7 +5628,7 @@ function Invoke-PCInfoCollection {
                 Crash = $crashDumpResult.Text; CrashLevel = $crashDumpResult.Level
                 Events = "重大: $($criticalEvents.Count) 件 / エラー: $($errorEvents.Count) 件（直近 $($Config.DaysAgo) 日）"; EventLevel = $evLevel
                 BitLocker = $bitlockerInfo; Antivirus = $antivirusInfo; WindowsUpdate = $windowsUpdateInfo; WuLevel = $wuLevel; Printer = $printerSummary
-                Startup = $startupResult.Text; Compare = $compareResult
+                Startup = $startupResult.Text; Compare = $compareResult; License = $licenseText; LicenseLevel = $licenseLevel
                 FreeBefore = $(if ($spaceReportNeeded) { $freeSpaceBeforeGB } else { $null }); FreeAfter = $freeSpaceAfterGB; FreeNow = (Get-FreeSpaceGB)
             }
             $script:LastReportPath = New-RunReport -Data $reportData -RunLog $script:RunLog -MaintStart $maintLogStart -Hidden ([string]$Config.ReportHiddenItems)

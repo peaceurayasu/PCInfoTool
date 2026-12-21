@@ -38,7 +38,7 @@
 # =====================================================
 
 $ErrorActionPreference = 'Continue'
-$script:RecVersion = '2.7.1'
+$script:RecVersion = '2.8.0'
 $script:Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $script:Here) { $script:Here = 'X:\Recovery' }
 
@@ -668,7 +668,7 @@ $script:ActNames = @{
     smart = 'ディスクの健康状態'; driver = 'ドライバーの削除'; adminon = '管理者の有効化'
     scan = 'PC の状態の調査'; memtest = 'メモリ診断の予約'
     wufix = 'Windows Update の修復'; recycle = 'ごみ箱から取り出し'; hunt = '写真・書類の救出'; photorec = '消えたファイルの復元'; rescue = '壊れかけのディスクから救出'
-    clone = 'ディスクのクローン'; ddrescue = '丸ごと救出（ddrescue 方式）'; localinstall = '回復ツールを内蔵ディスクに入れる'; localremove = '内蔵ディスクの回復ツールを外す'
+    clone = 'ディスクのクローン'; ddrescue = '丸ごと救出（ddrescue 方式）'; license = 'ライセンス情報を控える'; localinstall = '回復ツールを内蔵ディスクに入れる'; localremove = '内蔵ディスクの回復ツールを外す'
 }
 
 # -----------------------------------------------------
@@ -1575,6 +1575,8 @@ function Export-PcInventory($T, [string]$User, [string]$Root) {
     New-Item -ItemType Directory -Path $Root -Force | Out-Null
     $bom = New-Object System.Text.UTF8Encoding($true)
     [System.IO.File]::WriteAllText((Join-Path $Root 'PC情報とソフト一覧.txt'), ($lines -join "`r`n"), $bom)
+    # v2.8.0：ライセンス情報（BIOS のキー・Office の製品とアカウント・PCInfoTool の控え）も別のファイルに
+    try { [System.IO.File]::WriteAllText((Join-Path $Root 'ライセンス情報.txt'), ((Get-OfflineLicenseInfo $T) -join "`r`n"), $bom) } catch {}
     # Excel で文字化けしないよう BOM 付き UTF-8
     $csv = @($apps | ConvertTo-Csv -NoTypeInformation)
     [System.IO.File]::WriteAllText((Join-Path $Root 'ソフト一覧.csv'), ($csv -join "`r`n"), $bom)
@@ -3749,6 +3751,7 @@ function Invoke-DataMenu($T) {
         @{ K = 'recycle';  T = (J 'ごみ箱から戻す' '휴지통에서 되돌리기'); D = (J 'ごみ箱に入っているファイルを、元の名前のまま USB・外付けへ取り出す' '휴지통의 파일을 원래 이름 그대로 USB・외장으로 꺼냄') }
         @{ K = 'hunt';     T = (J '写真・書類を探して救出する' '사진・문서를 찾아서 구출'); D = (J 'ユーザーフォルダー以外（C:\データ など）に置いていたファイルも、種類で探してコピー' '사용자 폴더 외（C:\데이터 등）의 파일도 종류로 찾아서 복사') }
         @{ K = 'photorec'; T = (J '消えたファイルを復元する（PhotoRec）' '사라진 파일 복원（PhotoRec）'); D = $pr }
+        @{ K = 'license';  T = (J 'ライセンス情報を控える（Windows・Office）' '라이선스 정보 기록（Windows・Office）'); D = (J 'BIOS の Windows のキー、Office の製品名と紐づいたアカウントなどを USB に保存して表示する。入れ直す前に' 'BIOS Windows 키, Office 제품과 연결된 계정 등을 USB에 저장하고 표시') }
         @{ K = 'ddrescue'; C = [System.Drawing.Color]::FromArgb(255, 235, 230); T = (J '壊れかけのディスクを丸ごと救出する（ddrescue 方式）' '고장 나는 디스크를 통째로 구출（ddrescue 방식）'); D = (J '読める所を先に写し、読めない所はあとで細かく拾う。止めても続きから。Windows が見つからないディスクでも使える' '읽을 수 있는 곳 먼저, 나머지는 나중에. 중지해도 이어서 가능') }
     )
     if (-not $T) { $items = @($items | Where-Object { $_.K -in @('photorec', 'ddrescue') }) }
@@ -3760,6 +3763,7 @@ function Invoke-DataMenu($T) {
         'hunt'     { Start-Action 'hunt' { Invoke-FileHunt $T } }
         'photorec' { Start-Action 'photorec' { Invoke-PhotoRec } }
         'ddrescue' { Start-Action 'ddrescue' { Invoke-DdRescue } }
+        'license'  { Start-Action 'license' { Invoke-LicenseNote $T } }
     }
 }
 function Invoke-ImageMenu($T) {
@@ -4665,6 +4669,10 @@ function Get-RawIoType {
     $ca = New-Object System.Reflection.Emit.CustomAttributeBuilder($da.GetConstructor([Type[]]@([string])), [object[]]@('kernel32.dll'),
         [System.Reflection.FieldInfo[]]@($da.GetField('SetLastError'), $da.GetField('CharSet'), $da.GetField('ExactSpelling')), [object[]]@($true, [System.Runtime.InteropServices.CharSet]::Unicode, $true))
     $mb.SetCustomAttribute($ca)
+    # v2.8.0：BIOS（ACPI の MSDM 表）の Windows のキーを読む
+    $mb2 = $tb.DefineMethod('GetSystemFirmwareTable', 'Public, Static, PinvokeImpl, HideBySig', [uint32], [Type[]]@([uint32], [uint32], [byte[]], [uint32]))
+    $mb2.SetCustomAttribute((New-Object System.Reflection.Emit.CustomAttributeBuilder($da.GetConstructor([Type[]]@([string])), [object[]]@('kernel32.dll'),
+        [System.Reflection.FieldInfo[]]@($da.GetField('SetLastError'), $da.GetField('ExactSpelling')), [object[]]@($true, $true))))
     $script:RawIoType = $tb.CreateType()
     return $script:RawIoType
 }
@@ -5220,6 +5228,167 @@ function Invoke-DdRescue {
             return 1
         }
     }
+}
+
+# =====================================================
+# ライセンス情報を控える（v2.8.0）
+# Windows が起動しなくても読めるものを、壊れた Windows の中から集める：
+#   ・BIOS に入っているメーカーの Windows のキー（この PC のファームウェアから直接読む。壊れた Windows からは汎用キーしか読めないことが多い）
+#   ・Office の製品名・バージョン（ClickToRun の設定）、ユーザーごとの Office のサインインと Microsoft 365 の認証、Windows の Microsoft アカウント
+#   ・PCInfoTool が Windows の動いていたときに控えた情報（ProgramData\PCInfoTool\license_info.txt。認証の状態・キーの末尾など、ここでしか分からないもの）
+# Office 2013 以降の完全なプロダクトキーは PC に残らない。入れ直しで要るのは、紐づいた Microsoft アカウント。
+# =====================================================
+function Get-BiosProductKey {
+    try {
+        $t = Get-RawIoType
+        $prov = [uint32]0x41435049   # 'ACPI'
+        $id = [uint32]0x4D44534D     # 'MSDM'
+        $n = $t::GetSystemFirmwareTable($prov, $id, $null, [uint32]0)
+        if ($n -lt 85) { return $null }
+        $buf = New-Object byte[] $n
+        [void]$t::GetSystemFirmwareTable($prov, $id, $buf, [uint32]$n)
+        $k = [System.Text.Encoding]::ASCII.GetString($buf, 56, 29)
+        if ($k -match '^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$') { return $k }
+    } catch {}
+    return $null
+}
+function ConvertTo-OfficeProductName([string]$Id) {
+    $sub = @{
+        'O365HomePremRetail' = 'Microsoft 365 Personal / Family'; 'O365BusinessRetail' = 'Microsoft 365 Apps for business'
+        'O365ProPlusRetail' = 'Microsoft 365 Apps for enterprise'; 'O365SmallBusPremRetail' = 'Microsoft 365 Business Standard'
+        'O365EduCloudRetail' = 'Microsoft 365 Education'; 'O365AppsBasicRetail' = 'Microsoft 365 Basic'
+    }
+    if ($sub.ContainsKey($Id)) { return ('{0}（サブスク）' -f $sub[$Id]) }
+    if ($Id -match '^O365') { return ('Microsoft 365（{0}・サブスク）' -f $Id) }
+    $names = @{ HomeBusiness = 'Home & Business'; HomeStudent = 'Home & Student'; Personal = 'Personal'; Professional = 'Professional'; ProPlus = 'Professional Plus'; Standard = 'Standard'; Home = 'Home'; Business = 'Business' }
+    if ($Id -match '^(HomeBusiness|HomeStudent|Personal|Professional|ProPlus|Standard|Home|Business)(\d{4})(Retail|Volume)$') {
+        $kind = if ($Matches[3] -eq 'Volume') { 'ボリュームライセンス' } else { '永続版：パッケージ・プリインストール' }
+        return ('Office {0} {1}（{2}）' -f $names[$Matches[1]], $Matches[2], $kind)
+    }
+    if ($Id -match '^(Visio|Project)(Pro|Std)(\d{4})?(Retail|Volume|XVolume)$') { return ('{0} {1} {2}' -f $Matches[1], $Matches[2], $Matches[3]).Trim() }
+    if ($Id -match '^(Word|Excel|PowerPoint|Outlook|Access|Publisher)(\d{4})?(Retail|Volume)$') { return ('{0} {1}（単体）' -f $Matches[1], $Matches[2]) }
+    return $Id
+}
+# 壊れた Windows の中から集める。戻り値は行の一覧
+function Get-OfflineLicenseInfo($T) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $cfg = Join-Path $T.Letter 'Windows\System32\config'
+    $loaded = @()
+    try {
+        & reg.exe load 'HKLM\PCR_LCSW' (Join-Path $cfg 'SOFTWARE') 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $loaded += 'HKLM\PCR_LCSW' }
+        $users = @()
+        $i = 0
+        foreach ($u in @(Get-ChildItem -LiteralPath (Join-Path $T.Letter 'Users') -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('Public', 'Default', 'Default User', 'All Users', 'defaultuser0', 'WDAGUtilityAccount') })) {
+            $nt = Join-Path $u.FullName 'NTUSER.DAT'
+            if (-not [System.IO.File]::Exists($nt)) { continue }
+            $k = "HKLM\PCR_LCU$i"; $i++
+            & reg.exe load $k $nt 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { $loaded += $k; $users += @{ Name = $u.Name; P = ('HKLM:\' + $k.Substring(5)) } }
+        }
+
+        # --- Windows ---
+        $lines.Add('==== Windows ====')
+        if ($loaded -contains 'HKLM\PCR_LCSW') {
+            $cv = Get-ItemProperty -LiteralPath 'HKLM:\PCR_LCSW\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+            $pn = [string]$cv.ProductName
+            if ([int]$cv.CurrentBuild -ge 22000) { $pn = $pn -replace 'Windows 10', 'Windows 11' }
+            $lines.Add(('製品：{0}（{1}）' -f $pn, $cv.EditionID))
+            $key = ConvertFrom-DigitalProductId $cv.DigitalProductId
+            if ($key) { $lines.Add(('Windows に入っていたキー：{0}' -f $key)) }
+        }
+        $bios = Get-BiosProductKey
+        if ($bios) { $lines.Add(('BIOS のキー：{0}（Windows を入れ直すと自動で使われる。※ディスクを別の PC につないで調べているときは、その PC のキー）' -f $bios)) }
+        else { $lines.Add('BIOS のキー：なし（デジタルライセンスなら、同じ PC に入れ直してネットにつなげば自動で認証される）') }
+        foreach ($u in $users) {
+            $ms = @(Get-ChildItem -LiteralPath "$($u.P)\Software\Microsoft\IdentityCRL\UserExtendedProperties" -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName } | Where-Object { $_ -match '@' })
+            if ($ms.Count) { $lines.Add(('Microsoft アカウント（{0}）：{1}' -f $u.Name, ($ms -join '、'))) }
+        }
+        $lines.Add('')
+
+        # --- Office ---
+        $lines.Add('==== Office ====')
+        $c2r = $null
+        if ($loaded -contains 'HKLM\PCR_LCSW') { $c2r = Get-ItemProperty -LiteralPath 'HKLM:\PCR_LCSW\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue }
+        $ids = @(); if ($c2r -and $c2r.ProductReleaseIds) { $ids = @(([string]$c2r.ProductReleaseIds) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch 'LanguagePack|Proofing|LIP$|^AccessRuntime' }) }
+        if ($ids.Count) {
+            $lines.Add(('製品：{0}' -f (($ids | ForEach-Object { ConvertTo-OfficeProductName $_ }) -join '、')))
+            $lines.Add(('バージョン：{0}（{1}）' -f $c2r.VersionToReport, $(if ($c2r.Platform -eq 'x64') { '64 ビット' } else { '32 ビット' })))
+        } else {
+            # 古い Office（MSI 版）
+            $old = @()
+            foreach ($v in @('16.0', '15.0', '14.0')) {
+                foreach ($x in @(Get-SubkeyValues "HKLM:\PCR_LCSW\Microsoft\Office\$v\Registration" @('ProductName', 'DigitalProductID'))) {
+                    if (-not $x.ProductName) { continue }
+                    $t2 = [string]$x.ProductName
+                    if ($v -eq '14.0') { $k2 = ConvertFrom-DigitalProductId $x.DigitalProductID; if ($k2) { $t2 += "　キー：$k2" } }   # Office 2010 まではキーが読める
+                    $old += $t2
+                }
+            }
+            if ($old.Count) { foreach ($o in ($old | Sort-Object -Unique)) { $lines.Add('製品：' + $o) } }
+            else { $lines.Add('製品：見つかりません（Office は入っていないか、読み取れませんでした）') }
+        }
+        $anyId = $false
+        foreach ($u in $users) {
+            $idn = @()
+            foreach ($k in @(Get-ChildItem -LiteralPath "$($u.P)\Software\Microsoft\Office\16.0\Common\Identity\Identities" -ErrorAction SilentlyContinue)) {
+                try {
+                    $em = [string]$k.GetValue('EmailAddress')
+                    if ($em) { $idn += ('{0}（{1}）' -f $em, $(if ($k.PSChildName -match '_ADAL$|_AAD$|OrgId') { '職場・学校' } else { '個人の Microsoft アカウント' })) }
+                } finally { $k.Close() }
+            }
+            $nx = @(); try { $nx = @((Get-Item -LiteralPath "$($u.P)\Software\Microsoft\Office\16.0\Common\Licensing\LicensingNext" -ErrorAction Stop).Property | Where-Object { $_ -match '^o365|retail$|volume$' }) } catch {}
+            if ($idn.Count) { $anyId = $true; $lines.Add(('Office のアカウント（{0}）：{1}' -f $u.Name, (($idn | Sort-Object -Unique) -join '、'))) }
+            if ($nx.Count) { $lines.Add(('Microsoft 365 などの認証（{0}）：{1}' -f $u.Name, ($nx -join '、'))) }
+        }
+        if ($ids.Count -and -not $anyId) { $lines.Add('Office のアカウント：なし（入れ直しには、プロダクトキーカードか、購入したときのアカウントが要る。お客様に確認する）') }
+        $lines.Add('入れ直すとき：Office のアカウントで account.microsoft.com →「サービスとサブスクリプション」からインストールする（永続版もここに出る）')
+        $lines.Add('※ Office 2013 以降の完全なプロダクトキーは PC に残らない（読めるのは末尾 5 文字だけ）')
+        $lines.Add('')
+    } catch {
+        $lines.Add(('（読み取り中にエラー：{0}）' -f $_.Exception.Message))
+    } finally {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        foreach ($l in $loaded) { & reg.exe unload $l 2>$null | Out-Null }
+    }
+
+    # --- PCInfoTool の控え ---
+    $saved = Join-Path $T.Letter 'ProgramData\PCInfoTool\license_info.txt'
+    $lines.Add('==== Windows が動いていたときに PCInfoTool が控えた情報 ====')
+    if ([System.IO.File]::Exists($saved)) {
+        try { foreach ($l in [System.IO.File]::ReadAllLines($saved)) { $lines.Add($l) } } catch { $lines.Add('（読み取れませんでした）') }
+    } else { $lines.Add('（ありません。PCInfoTool v1.33.0 以降で一度動かすと控えが残る）') }
+    return $lines
+}
+
+# 「ライセンス情報を控える」：USB に保存して、画面にも出す
+function Invoke-LicenseNote($T) {
+    Write-Act (J 'ライセンス情報を集めています…' '라이선스 정보를 수집하는 중…') 'Info'
+    $lines = Get-OfflineLicenseInfo $T
+    $head = @(('ライセンス情報　{0}　作成：{1}' -f (Format-Target $T), (Get-Date -Format 'yyyy/MM/dd HH:mm')), '')
+    $text = (@($head) + @($lines)) -join "`r`n"
+    $pc = if ($T.Name) { $T.Name } else { 'PC' }
+    $base = if ($script:DataDrive -and [System.IO.Directory]::Exists($script:DataDrive + '\')) { $script:DataDrive } else { $script:SessionDir }
+    $dir = Join-Path $base ('Recovered\{0}_{1}' -f ($pc -replace '[\\/:*?"<>|]', '_'), (Get-Date -Format 'yyyyMMdd_HHmm'))
+    $file = Join-Path $dir 'ライセンス情報.txt'
+    try {
+        [void][System.IO.Directory]::CreateDirectory($dir)
+        if ($base -ne $script:SessionDir -and (Test-VentoyDrive $base)) { Set-VentoyIgnore (Join-Path $base 'Recovered') }
+        [System.IO.File]::WriteAllText($file, $text, (New-Object System.Text.UTF8Encoding($true)))
+        Write-Act ((J 'ライセンス情報を保存しました：' '라이선스 정보를 저장했습니다：') + $file) 'OK'
+    } catch { Write-Act ((J '保存できませんでした：' '저장하지 못했습니다：') + $_.Exception.Message) 'Warn' }
+    # 画面に出す（写真に撮ってお客様に見せることもできる）
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = J 'ライセンス情報' '라이선스 정보'; $d.ClientSize = New-Object System.Drawing.Size(760, 520); $d.StartPosition = 'CenterParent'; $d.Font = $script:UiFont
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = 'Both'; $tb.WordWrap = $false
+    $tb.SetBounds(10, 10, 740, 456); $tb.Text = $text; $tb.BackColor = [System.Drawing.Color]::White; $tb.Anchor = 'Top,Bottom,Left,Right'
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = L 'ok'; $ok.SetBounds(650, 476, 100, 34); $ok.DialogResult = 'OK'; $ok.Anchor = 'Bottom,Right'
+    $d.Controls.AddRange(@($tb, $ok)); $d.AcceptButton = $ok; $d.CancelButton = $ok
+    Set-FitToScreen $d
+    [void]$d.ShowDialog($script:MainForm)
+    $d.Dispose()
+    Add-ActionRecord 'license' ('保存：' + $file)
+    return 0
 }
 
 # 画面に並べるメニュー（見出し sec と、ボタン k）
