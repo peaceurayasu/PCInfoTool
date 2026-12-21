@@ -10,7 +10,7 @@ param(
 
 # =====================================================
 # PC情報取得ツール
-# v1.34.0
+# v1.35.0
 #
 # 主な機能：
 #   ・基本情報／イベントログ（重大・エラー、除外Event ID・上位N件指定可）／
@@ -242,9 +242,14 @@ param(
 #     コピー先の履歴の保存、アクセス権コピー、控えめに動かす。ベリファイのチェックが欠けて見えたのも直した。
 #     負荷テストの温度：ACPI の値（マザーボード付近）を CPU 温度と出していたのを見直し、LibreHardwareMonitor
 #     が動いていれば実際の CPU 温度を読む。取れないときは「PC内部の温度（参考）」と表示。熱による性能の制限も検出。
+#   【v1.35.0】負荷テストに5つ追加：電源チェック（CPU・メモリに途中から GPU を足して CPU の速さの落ち込みを見る・
+#     AC 給電の途切れ／バッテリー減少・電圧）、メモリを広く調べる（空きの約85%・模様7種類）、HTML レポート
+#     （グラフつき・お客様向け）、前回との比較（bench_history.json）、ファンの回転数（LibreHardwareMonitor）。
+#     ボタン整理：作業報告書を削除（Go！での作業前の記録もやめた）、負荷テストは「その他」へ、
+#     手動の Windows Update 確認を削除。
 # =====================================================
 
-$script:AppVersion = "1.34.0"
+$script:AppVersion = "1.35.0"
 
 # -----------------------------------------------------
 # exe に埋め込む送信先（v1.9.0）
@@ -6182,17 +6187,7 @@ function Show-DeviceCheckForm {
     Show-NetTextDialog $script:MainForm (UiText "デバイスとドライバーの点検") $txt "devices" (UiText "デバイス マネージャー") { try { Start-Process -FilePath 'devmgmt.msc' } catch {} }
 }
 
-# =====================================================
-# 作業報告書（作業前後の比較）（v1.33.0）
-# =====================================================
-# お客様に渡すための報告書。作業の前と後で、同じ項目を測って並べる。
-#   ・作業前：Go！を押したときに自動で記録（12時間以内の記録があればそのまま使う）。報告書の画面から記録し直すこともできる
-#   ・作業後：報告書の画面で「作業後を測って報告書を作る」を押したときに測る
-#   ・保存先：作業前の記録は %ProgramData%\PCInfoTool\work_before.json、報告書は Logs\work_report_<PC名>_<日時>.html
-# 「前回との比較」（PC管理へ送る、前回の実行から悪くなったものの知らせ）とは別のもの。
-$script:WorkBeforePath = Join-Path $script:ConfigDir "work_before.json"
-$script:WorkStaffPath  = Join-Path $script:ConfigDir "work_staff.txt"
-
+# v1.35.0：作業報告書は廃止（ボタンごと削除）。フォルダーの大きさを数える関数だけ残す（データ移行で使う）
 # フォルダーの大きさ（MB）。時間の上限つき。リンク（ジャンクション）はたどらない
 function Get-FolderSizeLimited {
     param([string[]]$Paths, [int]$Seconds = 6, [switch]$SkipOffline)
@@ -6227,346 +6222,6 @@ function Get-FolderSizeLimited {
 }
 
 # 前回の起動にかかった時間（秒）。Windows の起動の記録（Diagnostics-Performance 100）から。読めなければ $null
-function Get-LastBootSeconds {
-    try {
-        $e = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Diagnostics-Performance/Operational'; Id = 100 } -MaxEvents 1 -ErrorAction Stop
-        $x = [xml]$e.ToXml()
-        $bt = @($x.Event.EventData.Data | Where-Object { $_.Name -eq 'BootTime' }) | Select-Object -First 1
-        if ($bt -and [double]$bt.'#text' -gt 0) { return @{ Sec = [math]::Round([double]$bt.'#text' / 1000, 0); At = $e.TimeCreated.ToString('yyyy/MM/dd HH:mm') } }
-    } catch {}
-    return $null
-}
-
-function Test-RebootPending {
-    foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired',
-                     'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')) {
-        if (Test-Path $k) { return $true }
-    }
-    return $false
-}
-
-# 作業報告書の項目を測る（10秒前後）
-function Get-WorkSnapshot {
-    param([scriptblock]$Status = $null)
-    $script:CimCache = @{}
-    $s = [ordered]@{ at = (Get-Date -Format 'yyyy/MM/dd HH:mm'); pc = $env:COMPUTERNAME }
-    $say = { param($t) if ($Status) { & $Status $t } ; [System.Windows.Forms.Application]::DoEvents() }
-    & $say 'ディスクの空き容量'
-    try {
-        $dv = New-Object System.IO.DriveInfo ($env:SystemDrive)
-        $s.freeC = [math]::Round($dv.TotalFreeSpace / 1GB, 1); $s.totalC = [math]::Round($dv.TotalSize / 1GB, 0)
-    } catch { $s.freeC = $null; $s.totalC = $null }
-    & $say '一時ファイル'
-    $tmp = Get-FolderSizeLimited -Paths @($env:TEMP, (Join-Path $env:SystemRoot 'Temp')) -Seconds 6
-    $s.tempMB = $tmp.MB; $s.tempPartial = $tmp.Partial
-    & $say 'スタートアップ'
-    try { $su = Get-StartupApps; $s.startup = $su.Enabled } catch { $s.startup = $null }
-    & $say 'メモリ・CPU'
-    try {
-        $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop
-        $s.memPct = [math]::Round((1 - ($os.FreePhysicalMemory / $os.TotalVisibleMemorySize)) * 100, 0)
-    } catch { $s.memPct = $null }
-    try {
-        $vals = @()
-        for ($i = 0; $i -lt 4; $i++) {
-            $v = (Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -OperationTimeoutSec 10 -ErrorAction Stop).PercentProcessorTime
-            if ($i -gt 0) { $vals += [double]$v }   # 1回目は正しくない値が出ることがあるので捨てる
-            Start-Sleep -Milliseconds 500
-            [System.Windows.Forms.Application]::DoEvents()
-        }
-        $s.cpuPct = [math]::Round(($vals | Measure-Object -Average).Average, 0)
-    } catch { $s.cpuPct = $null }
-    try { $s.procs = @(Get-Process -ErrorAction Stop).Count } catch { $s.procs = $null }
-    & $say '起動時間'
-    $bt = Get-LastBootSeconds
-    if ($bt) { $s.bootSec = $bt.Sec; $s.bootAt = $bt.At } else { $s.bootSec = $null; $s.bootAt = '' }
-    & $say 'デバイス'
-    try { $dd = Get-DeviceDriverCheck -SkipOldDrivers; $s.devProblems = $dd.Count; $s.devText = $dd.Summary } catch { $s.devProblems = $null; $s.devText = '' }
-    & $say 'ウイルス対策'
-    try { $av = Get-AntivirusStatus; $s.avText = $av.Text; $s.avLevel = $av.Level } catch { $s.avText = '取得失敗'; $s.avLevel = 'Info' }
-    $s.reboot = Test-RebootPending
-    try {
-        $lb = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop).LastBootUpTime
-        $s.lastBoot = $lb.ToString('yyyy/MM/dd HH:mm')
-    } catch { $s.lastBoot = '' }
-    return $s
-}
-
-function Save-WorkBefore {
-    param($Snap)
-    try {
-        if (-not (Test-Path $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
-        $Snap | ConvertTo-Json -Depth 4 | Out-File -FilePath $script:WorkBeforePath -Encoding UTF8 -Force
-        return $true
-    } catch { return $false }
-}
-function Read-WorkBefore {
-    if (-not (Test-Path $script:WorkBeforePath)) { return $null }
-    try { return (Get-Content $script:WorkBeforePath -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
-}
-# 作業前の記録が、指定の時間内にあるか
-function Test-WorkBeforeRecent {
-    param([int]$Hours = 12)
-    try {
-        if (-not (Test-Path $script:WorkBeforePath)) { return $false }
-        return (((Get-Date) - (Get-Item $script:WorkBeforePath).LastWriteTime).TotalHours -lt $Hours)
-    } catch { return $false }
-}
-
-# 報告書（HTML）を作る。戻り値：保存したパス
-function New-WorkReport {
-    param($Before, $After, [string]$Customer, [string]$Staff, [string[]]$Tasks, [string]$Memo)
-    $h = { param($t) ConvertTo-HtmlText ([string]$t) }
-    $num = { param($v) ConvertTo-NumberOrNull $v }
-    # 1行ぶん：$Better は 'up'（増えるほど良い）/ 'down'（減るほど良い）
-    $rowNum = {
-        param($label, $b, $a, $unit, $better, $note)
-        $bn = & $num $b; $an = & $num $a
-        $bt = if ($null -ne $bn) { "$bn $unit" } else { '—' }
-        $at = if ($null -ne $an) { "$an $unit" } else { '—' }
-        $chg = '<span class="same">—</span>'
-        if ($null -ne $bn -and $null -ne $an) {
-            $d = [math]::Round($an - $bn, 1)
-            if ($d -eq 0) { $chg = '<span class="same">変化なし</span>' }
-            else {
-                $good = if ($better -eq 'up') { $d -gt 0 } else { $d -lt 0 }
-                $sign = if ($d -gt 0) { '+' } else { '' }
-                $word = if ($good) { '改善' } else { '増加' }
-                if (-not $good -and $better -eq 'up') { $word = '減少' }
-                $cls = if ($good) { 'good' } else { 'bad' }
-                $chg = '<span class="' + $cls + '">' + $sign + $d + ' ' + $unit + '（' + $word + '）</span>'
-            }
-        }
-        $n = if ($note) { '<div class="note">' + (& $h $note) + '</div>' } else { '' }
-        return '<tr><th>' + (& $h $label) + $n + '</th><td>' + (& $h $bt) + '</td><td>' + (& $h $at) + '</td><td class="chg">' + $chg + '</td></tr>'
-    }
-    $rowText = {
-        param($label, $b, $a, $goodA)
-        $cls = if ($goodA -eq $true) { 'good' } elseif ($goodA -eq $false) { 'bad' } else { 'same' }
-        return '<tr><th>' + (& $h $label) + '</th><td>' + (& $h $b) + '</td><td><span class="' + $cls + '">' + (& $h $a) + '</span></td><td></td></tr>'
-    }
-    $B = if ($Before) { $Before } else { [pscustomobject]@{} }
-    $A = $After
-
-    $bootNote = '再起動したあとに測った値（作業後に再起動していなければ同じ値）'
-    $tempNote = if ($A.tempPartial -or $B.tempPartial) { '数が多いため、途中まで数えた値' } else { '' }
-    $rows = @(
-        (& $rowNum 'Cドライブの空き容量' $B.freeC $A.freeC 'GB' 'up' $(if ($A.totalC) { "全体 $($A.totalC) GB" } else { '' })),
-        (& $rowNum '一時ファイル' $B.tempMB $A.tempMB 'MB' 'down' $tempNote),
-        (& $rowNum '自動で起動するアプリ' $B.startup $A.startup '個' 'down' ''),
-        (& $rowNum 'メモリの使用率' $B.memPct $A.memPct '%' 'down' '測った時点の値'),
-        (& $rowNum 'CPU の使用率（待機中）' $B.cpuPct $A.cpuPct '%' 'down' '測った時点の値'),
-        (& $rowNum '動いているプログラム' $B.procs $A.procs '個' 'down' ''),
-        (& $rowNum 'Windows の起動にかかった時間' $B.bootSec $A.bootSec '秒' 'down' $bootNote),
-        (& $rowNum '問題のあるデバイス' $B.devProblems $A.devProblems '件' 'down' '')
-    )
-    $avB = if ($B.avText) { $B.avText } else { '—' }
-    $avOk = if ($A.avLevel -eq 'OK') { $true } elseif ($A.avLevel -eq 'Warn' -or $A.avLevel -eq 'Error') { $false } else { $null }
-    $rows += (& $rowText 'ウイルス対策' $avB $A.avText $avOk)
-    $rbB = if ($null -eq $B.reboot) { '—' } elseif ($B.reboot) { 'あり' } else { 'なし' }
-    $rbA = if ($A.reboot) { 'あり（再起動してください）' } else { 'なし' }
-    $rows += (& $rowText 'Windows Update の再起動待ち' $rbB $rbA (-not $A.reboot))
-
-    $taskHtml = ''
-    $tl = @($Tasks | Where-Object { $_ })
-    if ($tl.Count) { $taskHtml = '<ul class="tasks">' + (($tl | ForEach-Object { '<li>' + (& $h $_) + '</li>' }) -join '') + '</ul>' }
-    $memoHtml = if ($Memo.Trim()) { '<div class="memo">' + (& $h $Memo.Trim()) + '</div>' } else { '' }
-    if (-not $taskHtml -and -not $memoHtml) { $taskHtml = '<p class="muted">（記入なし）</p>' }
-
-    $pcName = $env:COMPUTERNAME
-    $maker = ''; $model = ''; $serial = ''; $osName = ''; $cpuName = ''; $mem = ''
-    try { $cs = Get-CimCached Win32_ComputerSystem; $maker = $cs.Manufacturer; $model = $cs.Model; $mem = "$([math]::Round($cs.TotalPhysicalMemory / 1GB, 0)) GB" } catch {}
-    try { $serial = Get-SerialNumberSafe } catch {}
-    try { $osName = (Get-CimCached Win32_OperatingSystem).Caption } catch {}
-    try { $cpuName = (@(Get-CimCached Win32_Processor) | Select-Object -First 1).Name } catch {}
-    $beforeAt = if ($Before) { $Before.at } else { '未記録' }
-
-    $html = @"
-<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>パソコン作業報告書 - $(& $h $pcName)</title>
-<style>
-body{font-family:"Yu Gothic UI","Meiryo","Malgun Gothic",sans-serif;color:#1f2933;background:#eef1f4;margin:0;padding:24px}
-.page{max-width:860px;margin:0 auto;background:#fff;border-radius:10px;box-shadow:0 1px 6px rgba(0,0,0,.12);overflow:hidden}
-header{background:#1e6ec8;color:#fff;padding:22px 28px}header h1{margin:0;font-size:24px}header p{margin:6px 0 0;color:#dbe8f7;font-size:13px}
-section{padding:18px 28px;border-top:1px solid #e5e9ed}h2{font-size:16px;margin:0 0 12px;border-left:4px solid #1e6ec8;padding-left:8px}
-table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:9px 8px;border-bottom:1px solid #eef1f4;font-size:14px}
-thead th{background:#f6f8fa;color:#52606d;font-size:12px}tbody th{width:230px;color:#334e68;font-weight:600}
-.note{font-weight:normal;color:#7b8794;font-size:11px;margin-top:2px}td.chg{white-space:nowrap}
-.good{color:#2e7d32;font-weight:bold}.bad{color:#b45309;font-weight:bold}.same{color:#7b8794}.muted{color:#7b8794}
-.kv th{width:150px}.tasks{margin:0;padding-left:22px}.tasks li{margin:5px 0;font-size:14px}
-.memo{white-space:pre-wrap;background:#f6f8fa;border-radius:8px;padding:10px 14px;margin-top:10px;font-size:14px}
-.sign{display:flex;gap:40px;margin-top:6px}.sign div{flex:1;border-bottom:1px solid #9aa5b1;padding:18px 0 4px;color:#52606d;font-size:13px}
-footer{padding:14px 28px;color:#7b8794;font-size:12px;border-top:1px solid #e5e9ed}
-@media print{body{background:#fff;padding:0}.page{box-shadow:none}}
-</style></head><body><div class="page">
-<header><h1>パソコン作業報告書</h1><p>作業日：$(& $h (Get-Date -Format 'yyyy年M月d日'))　／　$(& $h $pcName)$(if ($Customer) { '　／　' + (& $h $Customer) + ' 様' })</p></header>
-<section><h2>作業内容</h2>$taskHtml$memoHtml</section>
-<section><h2>作業前と作業後の比較</h2>
-<table><thead><tr><th>項目</th><th>作業前（$(& $h $beforeAt)）</th><th>作業後（$(& $h $A.at)）</th><th>変化</th></tr></thead><tbody>
-$($rows -join "`n")
-</tbody></table></section>
-<section><h2>パソコンの情報</h2><table class="kv">
-<tr><th>PC名</th><td>$(& $h $pcName)</td></tr><tr><th>メーカー / 機種</th><td>$(& $h "$maker $model")</td></tr>
-<tr><th>シリアル</th><td>$(& $h $serial)</td></tr><tr><th>OS</th><td>$(& $h $osName)</td></tr>
-<tr><th>CPU</th><td>$(& $h $cpuName)</td></tr><tr><th>メモリ</th><td>$(& $h $mem)</td></tr>
-</table></section>
-<section><h2>確認</h2><div class="sign"><div>担当：$(& $h $Staff)</div><div>お客様 確認欄：</div></div></section>
-<footer>PCInfoTool v$($script:AppVersion) で作成</footer>
-</div></body></html>
-"@
-    $path = Join-Path $script:LogDir ("work_report_{0}_{1}.html" -f ($pcName -replace '[^A-Za-z0-9_-]', '_'), (Get-Date -Format "yyyyMMdd_HHmmss"))
-    $html = UiText $html
-    [System.IO.File]::WriteAllText($path, $html, (New-Object System.Text.UTF8Encoding($true)))
-    return $path
-}
-
-# Go！を押したときに、作業前の状態を記録しておく（12時間以内の記録があれば何もしない）
-function Invoke-AutoWorkBefore {
-    param([scriptblock]$Status)
-    try {
-        if (Test-WorkBeforeRecent -Hours 12) { return }
-        & $Status "作業報告書のために、作業前の状態を記録しています…" "Info"
-        $snap = Get-WorkSnapshot
-        if (Save-WorkBefore $snap) { & $Status "作業前の状態を記録しました（作業報告書で使います）" "OK" }
-    } catch {}
-}
-
-function Show-WorkReportForm {
-    $f = New-Object System.Windows.Forms.Form
-    $f.Text = BL "作業報告書（作業前後の比較）" "작업 보고서（작업 전후 비교）"
-    $f.ClientSize = New-Object System.Drawing.Size(600, 610)
-    $f.StartPosition = 'CenterParent'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
-    $f.Font = New-Object System.Drawing.Font("Yu Gothic UI", 9.5)
-    $f.BackColor = [System.Drawing.Color]::White
-
-    $lblIntro = New-Object System.Windows.Forms.Label
-    $lblIntro.Location = New-Object System.Drawing.Point(16, 12); $lblIntro.Size = New-Object System.Drawing.Size(568, 40)
-    $lblIntro.Text = BL "作業の前と後で同じ項目を測って、お客様に渡せる報告書（HTML・印刷可）を作ります。作業前は Go！を押したときに自動で記録されます。" "작업 전과 후에 같은 항목을 측정해서 고객에게 전달할 수 있는 보고서（HTML・인쇄 가능）를 만듭니다. 작업 전 상태는 Go!를 누를 때 자동으로 기록됩니다."
-    $f.Controls.Add($lblIntro)
-
-    $lblBefore = New-Object System.Windows.Forms.Label
-    $lblBefore.Location = New-Object System.Drawing.Point(16, 58); $lblBefore.Size = New-Object System.Drawing.Size(400, 40)
-    $lblBefore.Font = New-Object System.Drawing.Font("Yu Gothic UI", 10, [System.Drawing.FontStyle]::Bold)
-    $f.Controls.Add($lblBefore)
-    $btnBefore = New-Object System.Windows.Forms.Button
-    $btnBefore.Location = New-Object System.Drawing.Point(424, 58); $btnBefore.Size = New-Object System.Drawing.Size(160, 32)
-    $btnBefore.Text = BL "作業前を記録する" "작업 전 기록"
-    $f.Controls.Add($btnBefore)
-    $updateBefore = {
-        $b = Read-WorkBefore
-        if ($b) {
-            $lblBefore.Text = (BL "作業前の記録：" "작업 전 기록：") + $b.at
-            $lblBefore.ForeColor = [System.Drawing.Color]::FromArgb(46, 125, 50)
-            $btnBefore.Text = BL "作業前を記録し直す" "작업 전 다시 기록"
-        } else {
-            $lblBefore.Text = BL "作業前の記録：まだありません" "작업 전 기록：아직 없음"
-            $lblBefore.ForeColor = [System.Drawing.Color]::FromArgb(180, 83, 9)
-            $btnBefore.Text = BL "作業前を記録する" "작업 전 기록"
-        }
-    }
-    & $updateBefore
-
-    $y = 106
-    $mkLbl = { param($t, $yy) $l = New-Object System.Windows.Forms.Label; $l.Text = $t; $l.Location = New-Object System.Drawing.Point(16, ($yy + 4)); $l.Size = New-Object System.Drawing.Size(110, 22); $f.Controls.Add($l) }
-    & $mkLbl (BL "お客様名" "고객명") $y
-    $txtCustomer = New-Object System.Windows.Forms.TextBox
-    $txtCustomer.Location = New-Object System.Drawing.Point(130, $y); $txtCustomer.Size = New-Object System.Drawing.Size(454, 26)
-    $f.Controls.Add($txtCustomer)
-    $y += 34
-    & $mkLbl (BL "担当者" "담당자") $y
-    $txtStaff = New-Object System.Windows.Forms.TextBox
-    $txtStaff.Location = New-Object System.Drawing.Point(130, $y); $txtStaff.Size = New-Object System.Drawing.Size(454, 26)
-    try { if (Test-Path $script:WorkStaffPath) { $txtStaff.Text = ([System.IO.File]::ReadAllText($script:WorkStaffPath)).Trim() } } catch {}
-    $f.Controls.Add($txtStaff)
-    $y += 38
-    $lblTasks = New-Object System.Windows.Forms.Label
-    $lblTasks.Text = BL "行った作業（チェックしたものが報告書に載ります）" "수행한 작업（체크한 항목이 보고서에 실립니다）"
-    $lblTasks.Location = New-Object System.Drawing.Point(16, $y); $lblTasks.Size = New-Object System.Drawing.Size(568, 20)
-    $f.Controls.Add($lblTasks)
-    $y += 22
-    $clb = New-Object System.Windows.Forms.CheckedListBox
-    $clb.Location = New-Object System.Drawing.Point(16, $y); $clb.Size = New-Object System.Drawing.Size(568, 196)
-    $clb.CheckOnClick = $true; $clb.MultiColumn = $true; $clb.ColumnWidth = 282
-    $taskNames = @(
-        '不要ファイルの削除（ディスククリーンアップ）', 'Windows Update の適用', 'スタートアップアプリの整理', 'ドライバーの更新・確認',
-        'ウイルス対策ソフトの確認・更新', 'ディスクの健康状態の確認', 'ハードウェアの点検（負荷テスト）', 'ネットワークの点検',
-        'システムファイルの修復（SFC/DISM）', 'ディスクの最適化（デフラグ）', 'データのバックアップ・移行', 'プリンターの設定',
-        '不要なアプリの削除', 'メールの設定', '内部清掃（ホコリの除去）', 'Office・アプリの設定'
-    )
-    foreach ($t in $taskNames) { [void]$clb.Items.Add($t) }
-    # Go！で行ったものには、あらかじめチェックを入れておく
-    try {
-        $logText = if ($script:RunLog) { (@($script:RunLog | ForEach-Object { $_.T }) -join "`n") } else { '' }
-        if ($logText) {
-            if ($logText -match 'クリーンアップ') { $clb.SetItemChecked(0, $true) }
-            $clb.SetItemChecked(5, $true)
-            if ($logText -match 'SFC|DISM') { $clb.SetItemChecked(8, $true) }
-            if ($logText -match 'デフラグ') { $clb.SetItemChecked(9, $true) }
-            $clb.SetItemChecked(4, $true)
-        }
-    } catch {}
-    $f.Controls.Add($clb)
-    $y += 204
-    $lblMemo = New-Object System.Windows.Forms.Label
-    $lblMemo.Text = BL "メモ（交換した部品・お客様への連絡など）" "메모（교체 부품・고객 전달 사항 등）"
-    $lblMemo.Location = New-Object System.Drawing.Point(16, $y); $lblMemo.Size = New-Object System.Drawing.Size(568, 20)
-    $f.Controls.Add($lblMemo)
-    $y += 22
-    $txtMemo = New-Object System.Windows.Forms.TextBox
-    $txtMemo.Multiline = $true; $txtMemo.ScrollBars = 'Vertical'
-    $txtMemo.Location = New-Object System.Drawing.Point(16, $y); $txtMemo.Size = New-Object System.Drawing.Size(568, 84)
-    $f.Controls.Add($txtMemo)
-    $y += 92
-    $lblState = New-Object System.Windows.Forms.Label
-    $lblState.Location = New-Object System.Drawing.Point(16, ($y + 8)); $lblState.Size = New-Object System.Drawing.Size(300, 22)
-    $lblState.ForeColor = [System.Drawing.Color]::FromArgb(82, 96, 109)
-    $f.Controls.Add($lblState)
-    $btnMake = New-Object System.Windows.Forms.Button
-    $btnMake.Location = New-Object System.Drawing.Point(320, $y); $btnMake.Size = New-Object System.Drawing.Size(170, 36)
-    $btnMake.Text = BL "作業後を測って作成" "작업 후 측정・작성"
-    $btnMake.BackColor = [System.Drawing.Color]::FromArgb(30, 110, 200); $btnMake.ForeColor = [System.Drawing.Color]::White; $btnMake.FlatStyle = 'Flat'
-    $f.Controls.Add($btnMake)
-    $btnClose = New-Object System.Windows.Forms.Button
-    $btnClose.Location = New-Object System.Drawing.Point(496, $y); $btnClose.Size = New-Object System.Drawing.Size(88, 36)
-    $btnClose.Text = BL "閉じる" "닫기"
-    $btnClose.Add_Click({ $f.Close() })
-    $f.Controls.Add($btnClose)
-
-    $busy = { param([bool]$on) $btnMake.Enabled = -not $on; $btnBefore.Enabled = -not $on; $btnClose.Enabled = -not $on; $f.UseWaitCursor = $on; [System.Windows.Forms.Application]::DoEvents() }
-    $stateCb = { param($t) $lblState.Text = (BL "測定中：" "측정 중：") + (UiText $t) }
-
-    $btnBefore.Add_Click({
-        & $busy $true
-        try {
-            $snap = Get-WorkSnapshot -Status $stateCb
-            if (Save-WorkBefore $snap) { $lblState.Text = BL "作業前の状態を記録しました" "작업 전 상태를 기록했습니다"; Update-Status "作業前の状態を記録しました（作業報告書）" "OK" }
-            else { $lblState.Text = BL "記録できませんでした" "기록하지 못했습니다" }
-        } finally { & $busy $false; & $updateBefore }
-    })
-    $btnMake.Add_Click({
-        $before = Read-WorkBefore
-        if (-not $before) {
-            $r = $script:UiMsg.Show($f, "作業前の記録がありません。作業後の値だけで報告書を作りますか？`n（比較を載せたいときは、作業の前に「作業前を記録する」を押してください）", "作業報告書", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-            if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-        }
-        & $busy $true
-        try {
-            $after = Get-WorkSnapshot -Status $stateCb
-            $tasks = @($clb.CheckedItems | ForEach-Object { [string]$_ })
-            try { [System.IO.File]::WriteAllText($script:WorkStaffPath, $txtStaff.Text.Trim()) } catch {}
-            $path = New-WorkReport -Before $before -After $after -Customer $txtCustomer.Text.Trim() -Staff $txtStaff.Text.Trim() -Tasks $tasks -Memo $txtMemo.Text
-            $lblState.Text = BL "報告書を作りました" "보고서를 만들었습니다"
-            Update-Status ("作業報告書を作りました: " + $path) "OK"
-            try { Start-Process -FilePath $path } catch {}
-        } catch {
-            $lblState.Text = BL "作れませんでした" "만들지 못했습니다"
-            $script:UiMsg.Show($f, "報告書を作れませんでした：" + $_.Exception.Message, "作業報告書") | Out-Null
-        } finally { & $busy $false }
-    })
-    Set-UiLangTree $f
-    [void]$f.ShowDialog($script:MainForm)
-    $f.Dispose()
-}
-
 # =====================================================
 # データ移行の手伝い（v1.33.0）
 # =====================================================
@@ -10326,7 +9981,11 @@ public static class EngrowStress {
     public static long MemAllocated { get { return Interlocked.Read(ref memAlloc); } }
     public static int AliveCount { get { int n = 0; foreach (Thread t in workers) { if (t.IsAlive) n++; } return n; } }
 
-    public static void Start(int cpuThreads, int memThreads, long memTotalBytes) {
+    // v1.35.0：wide＝メモリを広く調べるモード（模様を7種類に増やす：乱数・反転・市松・市松反転・1ビット歩き・0ビット歩き・番地）
+    static bool memWide;
+    public static void Start(int cpuThreads, int memThreads, long memTotalBytes) { Start(cpuThreads, memThreads, memTotalBytes, false); }
+    public static void Start(int cpuThreads, int memThreads, long memTotalBytes, bool wide) {
+        memWide = wide;
         StopFlag = false;
         cpuOps = 0; cpuErr = 0; memPasses = 0; memErr = 0; memAlloc = 0;
         FirstCpuError = ""; FirstMemError = "";
@@ -10353,6 +10012,18 @@ public static class EngrowStress {
         if (diskThread != null) { try { diskThread.Join(15000); } catch { } }
         workers = new Thread[0];
         GC.Collect();
+    }
+
+    static ulong Val(int kind, ulong seed, long idx, int id) {
+        switch (kind) {
+            case 0: return Pat(seed, idx);
+            case 1: return ~Pat(seed, idx);
+            case 2: return (idx & 1) == 0 ? 0xAAAAAAAAAAAAAAAAUL : 0x5555555555555555UL;
+            case 3: return (idx & 1) == 0 ? 0x5555555555555555UL : 0xAAAAAAAAAAAAAAAAUL;
+            case 4: return 1UL << (int)(idx & 63);
+            case 5: return ~(1UL << (int)(idx & 63));
+            default: return (ulong)idx ^ ((ulong)id << 56) ^ 0x0F0F0F0F00000000UL;
+        }
     }
 
     public static ulong Pat(ulong seed, long idx) {
@@ -10408,16 +10079,17 @@ public static class EngrowStress {
         ulong pass = 0;
         while (!StopFlag && bufs.Count > 0) {
             ulong seed = ((pass + 1) * 0xD1B54A32D192ED03UL) ^ (ulong)id;
-            bool invert = (pass & 1) == 1;   // 1回おきに全ビットを反転させた模様にする
+            // 通常：1回おきに全ビットを反転させた模様。広く調べるモード：7種類の模様を順番に
+            int kind = memWide ? (int)(pass % 7) : ((pass & 1) == 1 ? 1 : 0);
             for (int c = 0; c < bufs.Count && !StopFlag; c++) {
                 long[] a = bufs[c]; long baseIdx = (long)c * chunkLongs;
-                for (int i = 0; i < chunkLongs; i++) { ulong v = Pat(seed, baseIdx + i); if (invert) v = ~v; a[i] = (long)v; }
+                for (int i = 0; i < chunkLongs; i++) { a[i] = (long)Val(kind, seed, baseIdx + i, id); }
             }
             if (StopFlag) break;
             for (int c = 0; c < bufs.Count && !StopFlag; c++) {
                 long[] a = bufs[c]; long baseIdx = (long)c * chunkLongs;
                 for (int i = 0; i < chunkLongs; i++) {
-                    ulong v = Pat(seed, baseIdx + i); if (invert) v = ~v;
+                    ulong v = Val(kind, seed, baseIdx + i, id);
                     if (a[i] != (long)v) {
                         if (Interlocked.Increment(ref memErr) == 1)
                             FirstMemError = "worker " + id + " / " + (((long)c * chunkLongs + i) * 8 / 1048576) + "MB / bits 0x" + (((ulong)a[i]) ^ v).ToString("X16");
@@ -10667,6 +10339,134 @@ function Read-NvidiaSmi([string]$Exe) {
     } catch { return $null }
 }
 
+# v1.35.0：LibreHardwareMonitor／OpenHardwareMonitor が動いていれば、ファンの回転数と電圧を読む。
+#   ツールはドライバーを入れない。センサーの値はマザーボード任せなので、電圧は「参考」として扱う。
+$script:HwMonNs = ''
+function Get-HwMonSensors([switch]$Redetect) {
+    if ($Redetect) { $script:HwMonNs = '' }
+    if ($script:HwMonNs -eq 'none') { return $null }
+    $cands = if ($script:HwMonNs) { @($script:HwMonNs) } else { @('root/LibreHardwareMonitor', 'root/OpenHardwareMonitor') }
+    foreach ($ns in $cands) {
+        try {
+            $r = @(Get-CimInstance -Namespace $ns -ClassName Sensor -Filter "SensorType='Voltage' OR SensorType='Fan'" -OperationTimeoutSec 3 -ErrorAction Stop)
+            $script:HwMonNs = $ns
+            return , $r
+        } catch {}
+    }
+    if (-not $script:HwMonNs) { $script:HwMonNs = 'none' }
+    return $null
+}
+
+# v1.35.0：負荷テストの履歴（前回との比較用）。PC ごとに最新 30 回
+$script:BenchHistPath = Join-Path $script:ConfigDir 'bench_history.json'
+function Read-BenchHistory {
+    try {
+        if (Test-Path -LiteralPath $script:BenchHistPath) {
+            $j = Get-Content -LiteralPath $script:BenchHistPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            return @($j | Where-Object { $_ })
+        }
+    } catch {}
+    return @()
+}
+function Save-BenchHistory($Entry) {
+    try {
+        $all = New-Object System.Collections.ArrayList
+        foreach ($e in (Read-BenchHistory)) { [void]$all.Add($e) }
+        [void]$all.Add([PSCustomObject]$Entry)
+        while ($all.Count -gt 30) { $all.RemoveAt(0) }
+        if (-not (Test-Path -LiteralPath $script:ConfigDir)) { New-Item -ItemType Directory -Path $script:ConfigDir -Force | Out-Null }
+        ConvertTo-Json -InputObject @($all) -Depth 4 | Out-File -FilePath $script:BenchHistPath -Encoding UTF8 -Force
+    } catch {}
+}
+# 前回（途中で止めていないもの）
+function Get-BenchPrevious {
+    $h = @(Read-BenchHistory | Where-Object { -not $_.Stopped })
+    if ($h.Count) { return $h[$h.Count - 1] }
+    return $null
+}
+function Format-BenchPrevious($P) {
+    if (-not $P) { return (BL "前回の負荷テストの記録はありません（今回の結果が次回の比べる元になります）" "이전 부하 테스트 기록이 없습니다") }
+    $parts = @()
+    if ($null -ne $P.TempMax) { $parts += ((BL "最高温度 {0}℃" "최고 온도 {0}℃") -f $P.TempMax) }
+    if ($null -ne $P.PerfTail) { $parts += ((BL "CPU の速さ {0:N0}%" "CPU 속도 {0:N0}%") -f [double]$P.PerfTail) }
+    if ($null -ne $P.DiskR) { $parts += ((BL "ディスク読み {0:N0} MB/s" "디스크 읽기 {0:N0} MB/s") -f [double]$P.DiskR) }
+    $parts += ((BL "気になる点 {0} 件" "확인할 점 {0}건") -f [int]$P.Issues)
+    return ((BL "前回（{0}・{1} 分）：" "이전（{0}・{1}분）：") -f $P.Date, $P.Min) + ($parts -join '・')
+}
+
+# v1.35.0：結果の HTML レポート（お客様に渡せる形。グラフつき）
+function ConvertTo-BenchSvg($Full, [int]$Width = 900, [int]$Height = 240) {
+    $pts = @($Full)
+    if ($pts.Count -lt 2) { return '' }
+    $maxT = [math]::Max(1.0, [double]$pts[$pts.Count - 1][0])
+    $gx = 40; $gy = 10; $gw = $Width - 50; $gh = $Height - 40
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append(('<svg xmlns="http://www.w3.org/2000/svg" width="{0}" height="{1}" viewBox="0 0 {0} {1}" style="max-width:100%;height:auto;background:#fff">' -f $Width, $Height))
+    foreach ($v in @(0, 20, 40, 60, 80, 100, 120)) {
+        $y = $gy + $gh - [int]($v / 120 * $gh)
+        [void]$sb.Append(('<line x1="{0}" y1="{1}" x2="{2}" y2="{1}" stroke="#e5e8eb"/><text x="4" y="{3}" font-size="11" fill="#888">{4}</text>' -f $gx, $y, ($gx + $gw), ($y + 4), $v))
+    }
+    $series = @(@(1, '#9aa1a8', 'CPU 使用率 %'), @(2, '#1e6ec8', 'CPU の速さ %'), @(3, '#b22222', '温度 ℃'), @(4, '#e67800', 'GPU 温度 ℃'))
+    $lx = $gx
+    foreach ($sr in $series) {
+        $coords = New-Object System.Collections.ArrayList
+        foreach ($p in $pts) {
+            if ($null -eq $p[$sr[0]]) { continue }
+            $x = $gx + [int]($gw * [double]$p[0] / $maxT)
+            $y = $gy + $gh - [int]([math]::Min(120, [math]::Max(0, [double]$p[$sr[0]])) / 120 * $gh)
+            [void]$coords.Add(("{0},{1}" -f $x, $y))
+        }
+        if ($coords.Count -ge 2) {
+            [void]$sb.Append(('<polyline fill="none" stroke="{0}" stroke-width="2" points="{1}"/>' -f $sr[1], ($coords -join ' ')))
+            [void]$sb.Append(('<rect x="{0}" y="{1}" width="12" height="4" fill="{2}"/><text x="{3}" y="{4}" font-size="12" fill="#333">{5}</text>' -f $lx, ($Height - 14), $sr[1], ($lx + 16), ($Height - 9), $sr[2]))
+            $lx += 130
+        }
+    }
+    [void]$sb.Append(('<text x="{0}" y="{1}" font-size="11" fill="#888" text-anchor="end">{2} 分</text>' -f ($gx + $gw), ($Height - 9), [math]::Round($maxT / 60, 1)))
+    [void]$sb.Append('</svg>')
+    return $sb.ToString()
+}
+
+function New-BenchReport($D) {
+    $enc = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
+    $ok = (@($D.Issues).Count -eq 0)
+    $li = { param($arr) (@($arr) | ForEach-Object { '<li>' + (& $enc $_) + '</li>' }) -join '' }
+    $hwRows = ''
+    foreach ($r in @($D.HwRows)) { $hwRows += ('<tr><td>{0}</td><td>{1}</td></tr>' -f (& $enc $r[0]), (& $enc $r[1])) }
+    $banner = if ($ok) { '✔ 問題は見つかりませんでした' } else { ('✖ 気になる点が {0} 件あります' -f @($D.Issues).Count) }
+    if ($D.Stopped) { $banner += '（途中で止めたので参考）' }
+    $html = @"
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>負荷テストの結果 $(& $enc $D.Pc)</title>
+<style>
+body{font-family:"Yu Gothic UI","Meiryo",sans-serif;margin:24px auto;max-width:980px;color:#222;line-height:1.6}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;border-left:5px solid #1e6ec8;padding-left:8px;margin-top:26px}
+.meta{color:#555;font-size:13px}.banner{font-size:18px;font-weight:bold;padding:12px 16px;border-radius:8px;margin:16px 0}
+.ok{background:#e8f5e9;color:#1b5e20}.ng{background:#fdecea;color:#b71c1c}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #d9dee3;padding:6px 10px;text-align:left;vertical-align:top}th{background:#f3f5f7;width:30%}
+ul{margin:6px 0 0 0;padding-left:22px}.note{color:#666;font-size:12px;margin-top:20px}
+@media print{body{margin:0}}
+</style></head><body>
+<h1>負荷テストの結果</h1>
+<div class="meta">$(& $enc $D.Pc)　｜　$(& $enc $D.Date)　｜　テスト：$(& $enc $D.Tests)　｜　負荷をかけた時間：$(& $enc $D.Minutes) 分</div>
+<div class="banner $(if ($ok) { 'ok' } else { 'ng' })">$(& $enc $banner)</div>
+<h2>このPC</h2>
+<table><tr><th>CPU</th><td>$(& $enc $D.Cpu)</td></tr><tr><th>メモリ</th><td>$(& $enc $D.Mem)</td></tr><tr><th>Windows</th><td>$(& $enc $D.Os)</td></tr></table>
+$(if (-not $ok) { '<h2>気になる点</h2><ul>' + (& $li $D.Issues) + '</ul>' })
+<h2>結果の詳しい数字</h2><ul>$(& $li $D.Detail)</ul>
+$(if (@($D.Compare).Count) { '<h2>前回との比較</h2><ul>' + (& $li $D.Compare) + '</ul>' })
+$(if ($D.Svg) { '<h2>テスト中の様子</h2>' + $D.Svg })
+$(if ($hwRows) { '<h2>ファン・電源</h2><table>' + $hwRows + '</table>' })
+<div class="note">温度・電圧・ファンはパソコンのセンサーの値です（機種によっては取れない・誤差があります）。この結果は、このテストの時間と負荷の範囲で安定していたかを示すもので、故障しないことを保証するものではありません。<br>PC情報取得ツール v$(& $enc $script:AppVersion)</div>
+</body></html>
+"@
+    $path = Join-Path $script:LogDir ("bench_report_{0}_{1}.html" -f ($env:COMPUTERNAME -replace '[^A-Za-z0-9_-]', '_'), $D.Stamp)
+    try {
+        if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir -Force | Out-Null }
+        [System.IO.File]::WriteAllText($path, $html, (New-Object System.Text.UTF8Encoding($true)))
+        return $path
+    } catch { return $null }
+}
+
 function Initialize-BenchEngine {
     if ('EngrowStress' -as [type]) { return $true }
     try { Add-Type -TypeDefinition $script:BenchSource -Language CSharp -ErrorAction Stop; return $true } catch { $script:BenchInitError = $_.Exception.Message; return $false }
@@ -10825,13 +10625,18 @@ function Show-BenchmarkForm {
         TempOk = $false; Temp = $null; TempMax = $null; Whea = 0; Tick = 0
         DiskPath = ''; DiskLetter = ''; DiskKind = ''; DiskDoneOk = $false; MemBytes = 0; Lines = New-Object System.Collections.ArrayList
         Tdr = 0
+        # v1.35.0：電源チェック・メモリ広域・ファン／電圧・AC・テスト全体の記録（レポート用）
+        Psu = $false; Wide = $false; GpuStartAt = $null; GpuDelay = 0; PostFrom = 0
+        PerfPre = (New-Object System.Collections.ArrayList); PerfPost = (New-Object System.Collections.ArrayList)
+        Fans = @{}; Volt = @{}; HwOk = $false; AcStart = $null; AcLost = $false; BattStart = $null; BattEnd = $null
+        Full = (New-Object System.Collections.ArrayList); ReportPath = $null; Prev = (Get-BenchPrevious)
     }
     # GPU テストの状態
     $G = @{
         On = $false; Listener = $null; Port = 0; Edge = (Get-EdgePath); Smi = (Get-NvidiaSmiPath); Profile = (Join-Path $env:TEMP 'PCInfoTool_gpu_profile')
         Seen = $null; Frames = 0; Fps = 0; Errors = 0; Verifies = 0; Passes = 0; Lost = 0; Err = ''; Closed = $false; Renderer = ''
         FpsSum = 0.0; FpsN = 0; ScoreSum = 0.0; LastFrames = 0; LastFrameChange = $null; Stalled = $false
-        SmiTemp = $null; SmiTempMax = $null; SmiClockMax = 0; SmiUtil = $null; SmiName = ''; Html = $null
+        SmiTemp = $null; SmiTempMax = $null; SmiClockMax = 0; SmiUtil = $null; SmiName = ''; Html = $null; StartedAt = $null
     }
     try {
         $cpu = Get-CimInstance Win32_Processor -OperationTimeoutSec 5 -ErrorAction Stop | Select-Object -First 1
@@ -10860,7 +10665,7 @@ function Show-BenchmarkForm {
     # ----- 画面 -----
     $f = New-Object System.Windows.Forms.Form
     $f.Text = BL "負荷テスト（ハードウェアの切り分け）" "부하 테스트（하드웨어 문제 구분）"
-    $f.ClientSize = New-Object System.Drawing.Size(980, 640)
+    $f.ClientSize = New-Object System.Drawing.Size(980, 684)
     $f.StartPosition = "CenterScreen"
     $f.FormBorderStyle = "FixedDialog"
     $f.MaximizeBox = $false
@@ -10910,11 +10715,11 @@ function Show-BenchmarkForm {
     $grp.Controls.Add($cmbDrive)
     $lblDur = New-Object System.Windows.Forms.Label
     $lblDur.Text = BL "負荷をかける時間" "부하 시간"
-    $lblDur.Location = New-Object System.Drawing.Point(640, 22); $lblDur.Size = New-Object System.Drawing.Size(150, 20)
+    $lblDur.Location = New-Object System.Drawing.Point(790, 22); $lblDur.Size = New-Object System.Drawing.Size(150, 20)
     $grp.Controls.Add($lblDur)
     $cmbDur = New-Object System.Windows.Forms.ComboBox
     $cmbDur.DropDownStyle = 'DropDownList'
-    $cmbDur.Location = New-Object System.Drawing.Point(640, 44); $cmbDur.Size = New-Object System.Drawing.Size(150, 24)
+    $cmbDur.Location = New-Object System.Drawing.Point(790, 44); $cmbDur.Size = New-Object System.Drawing.Size(150, 24)
     $durMin = @(1, 5, 10, 30, 60)
     foreach ($m in $durMin) { [void]$cmbDur.Items.Add(("{0} {1}" -f $m, (BL "分" "분"))) }
     $cmbDur.SelectedIndex = 2
@@ -10925,6 +10730,21 @@ function Show-BenchmarkForm {
     $chkGpu.Checked = $false   # 画面いっぱいに Edge が開くので、選んだときだけ
     if (-not $G.Edge) { $chkGpu.Enabled = $false; $chkGpu.Text = BL "GPU（Edge が無い）" "GPU（Edge 없음）" }
     $grp.Controls.Add($chkGpu)
+    # v1.35.0：電源チェック（CPU・メモリ・GPU を同時に全力。途中から GPU を足して CPU の速さが落ちないか見る）
+    $chkPsu = New-Object System.Windows.Forms.CheckBox
+    $chkPsu.Text = BL "電源チェック（CPU・メモリ・GPU を同時に全力）" "전원 점검（CPU・메모리・GPU 동시에 최대）"
+    $chkPsu.Location = New-Object System.Drawing.Point(370, 46); $chkPsu.Size = New-Object System.Drawing.Size(410, 22)
+    $grp.Controls.Add($chkPsu)
+    $chkPsu.Add_CheckedChanged({ if ($chkPsu.Checked) { $chkCpu.Checked = $true; $chkMem.Checked = $true; if ($G.Edge) { $chkGpu.Checked = $true } } })
+    # v1.35.0：メモリを広く調べる（空きの約85%・模様7種類）
+    $chkWide = New-Object System.Windows.Forms.CheckBox
+    $chkWide.Text = BL "メモリを広く調べる（空きの約85%・模様7種類。PC が重くなります）" "메모리 넓게 검사（여유의 약 85%・패턴 7종. PC가 느려집니다）"
+    $chkWide.Location = New-Object System.Drawing.Point(370, 70); $chkWide.Size = New-Object System.Drawing.Size(410, 22)
+    $grp.Controls.Add($chkWide)
+    $chkWide.Add_CheckedChanged({ if ($chkWide.Checked) { $chkMem.Checked = $true } })
+    $tipB = New-Object System.Windows.Forms.ToolTip
+    $tipB.SetToolTip($chkPsu, (BL "最初は CPU とメモリだけ、少ししてから GPU も足します。GPU を足したとたんに落ちる・CPU の速さが下がるなら、電源ユニット・AC アダプターの容量不足を疑います。" "처음에는 CPU와 메모리만, 잠시 후 GPU를 추가합니다. GPU 추가 시 꺼지거나 CPU 속도가 떨어지면 전원 부족을 의심합니다."))
+    $tipB.SetToolTip($chkWide, (BL "通常（空きの約6割・模様2種類）より深く調べます。30分以上がおすすめ。" "보통보다 깊게 검사합니다. 30분 이상 권장."))
 
     $btnStart = New-Object System.Windows.Forms.Button
     $btnStart.Text = BL "開始" "시작"
@@ -10954,7 +10774,7 @@ function Show-BenchmarkForm {
 
     $lv = New-Object System.Windows.Forms.ListView
     $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HeaderStyle = 'Nonclickable'
-    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(600, 214)
+    $lv.Location = New-Object System.Drawing.Point(10, 250); $lv.Size = New-Object System.Drawing.Size(600, 258)
     $lv.GridLines = $true
     [void]$lv.Columns.Add((BL "項目" "항목"), 160)
     [void]$lv.Columns.Add((BL "値" "값"), 330)
@@ -10962,7 +10782,8 @@ function Show-BenchmarkForm {
     $rowNames = @(
         (BL "経過時間" "경과 시간"), (BL "CPU 使用率" "CPU 사용률"), (BL "CPU の速さ" "CPU 속도"), (BL "温度（参考）" "온도（참고）"),
         (BL "CPU の答え合わせ" "CPU 결과 대조"), (BL "メモリの照合" "메모리 대조"), (BL "ディスク" "디스크"), (BL "ハードウェアエラー（WHEA）" "하드웨어 오류（WHEA）"),
-        (BL "GPU の描画と照合" "GPU 그리기와 대조"), (BL "GPU 温度・使用率（NVIDIA）" "GPU 온도・사용률（NVIDIA）")
+        (BL "GPU の描画と照合" "GPU 그리기와 대조"), (BL "GPU 温度・使用率（NVIDIA）" "GPU 온도・사용률（NVIDIA）"),
+        (BL "ファン（回転数）" "팬（회전수）"), (BL "電源（電圧・給電）" "전원（전압・급전）")
     )
     foreach ($n in $rowNames) { $it = New-Object System.Windows.Forms.ListViewItem($n); [void]$it.SubItems.Add('-'); [void]$it.SubItems.Add(''); [void]$lv.Items.Add($it) }
     $f.Controls.Add($lv)
@@ -10986,7 +10807,7 @@ function Show-BenchmarkForm {
 
     # 結果の帯（大きく色で：緑＝問題なし、赤＝気になる点あり）
     $lblBanner = New-Object System.Windows.Forms.Label
-    $lblBanner.Location = New-Object System.Drawing.Point(10, 470); $lblBanner.Size = New-Object System.Drawing.Size(600, 32)
+    $lblBanner.Location = New-Object System.Drawing.Point(10, 514); $lblBanner.Size = New-Object System.Drawing.Size(600, 32)
     $lblBanner.Font = New-Object System.Drawing.Font("Yu Gothic UI", 12, [System.Drawing.FontStyle]::Bold)
     $lblBanner.TextAlign = 'MiddleLeft'; $lblBanner.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 0)
     $lblBanner.BackColor = [System.Drawing.Color]::FromArgb(240, 243, 246); $lblBanner.ForeColor = $clrNote
@@ -11016,18 +10837,29 @@ function Show-BenchmarkForm {
     $txtResult = New-Object System.Windows.Forms.TextBox
     $txtResult.Multiline = $true; $txtResult.ReadOnly = $true; $txtResult.ScrollBars = 'Vertical'
     $txtResult.BackColor = [System.Drawing.Color]::White
-    $txtResult.Location = New-Object System.Drawing.Point(10, 506); $txtResult.Size = New-Object System.Drawing.Size(600, 90)
-    $txtResult.Text = BL "メモ：GPU は Edge を画面いっぱいに開いて描画します（テスト中はそのままにしてください）。メモリ全体を細かく調べるときは「メモリ診断」（Windows 標準）も使ってください。" "메모: GPU는 Edge를 화면 가득 열어 그립니다（테스트 중에는 그대로 두세요）. 메모리 전체를 자세히 검사하려면「메모리 진단」（Windows 표준）도 사용하세요."
+    $txtResult.Location = New-Object System.Drawing.Point(10, 550); $txtResult.Size = New-Object System.Drawing.Size(600, 90)
+    $txtResult.Text = BL "メモ：GPU は Edge を画面いっぱいに開いて描画します（テスト中はそのままにしてください）。CPU の温度・ファンの回転数・電圧は、LibreHardwareMonitor を起動しておくと読めます。メモリ全体を細かく調べるときは「メモリ診断」（Windows 標準）も使ってください。" "메모: GPU는 Edge를 화면 가득 열어 그립니다. CPU 온도・팬 회전수・전압은 LibreHardwareMonitor를 실행해 두면 읽을 수 있습니다."
     $f.Controls.Add($txtResult)
 
     $btnLogs = New-Object System.Windows.Forms.Button
     $btnLogs.Text = BL "ログフォルダー" "로그 폴더"
-    $btnLogs.Location = New-Object System.Drawing.Point(10, 602); $btnLogs.Size = New-Object System.Drawing.Size(130, 30)
+    $btnLogs.Location = New-Object System.Drawing.Point(10, 646); $btnLogs.Size = New-Object System.Drawing.Size(130, 30)
     $btnLogs.Add_Click({ try { Start-Process -FilePath "explorer.exe" -ArgumentList "`"$($script:LogDir)`"" } catch {} })
     $f.Controls.Add($btnLogs)
+    # v1.35.0：結果の HTML レポート（お客様に渡せる形）
+    $btnReport = New-Object System.Windows.Forms.Button
+    $btnReport.Text = BL "レポートを開く" "보고서 열기"
+    $btnReport.Location = New-Object System.Drawing.Point(146, 646); $btnReport.Size = New-Object System.Drawing.Size(150, 30); $btnReport.Enabled = $false
+    $btnReport.Add_Click({ if ($B.ReportPath -and (Test-Path -LiteralPath $B.ReportPath)) { try { Start-Process -FilePath $B.ReportPath } catch {} } })
+    $f.Controls.Add($btnReport)
+    # v1.35.0：前回の結果
+    $lblPrev = New-Object System.Windows.Forms.Label
+    $lblPrev.Location = New-Object System.Drawing.Point(620, 600); $lblPrev.Size = New-Object System.Drawing.Size(350, 42)
+    $lblPrev.ForeColor = $clrNote; $lblPrev.Text = Format-BenchPrevious $B.Prev
+    $f.Controls.Add($lblPrev)
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = BL "閉じる" "닫기"
-    $btnClose.Location = New-Object System.Drawing.Point(860, 602); $btnClose.Size = New-Object System.Drawing.Size(110, 30)
+    $btnClose.Location = New-Object System.Drawing.Point(860, 646); $btnClose.Size = New-Object System.Drawing.Size(110, 30)
     $btnClose.Add_Click({ $f.Close() })
     $f.Controls.Add($btnClose)
 
@@ -11212,8 +11044,78 @@ function Show-BenchmarkForm {
             }
         }
         if ($B.Tick % 30 -eq 0) { Update-Whea }
+        if ($B.Tick % 5 -eq 0) { Update-HwMon }
+        Update-Power
+        # 電源チェック：GPU を足す前と後の CPU の速さ
+        if ($B.Psu -and $B.State -eq 'stress' -and $B.StressStart -and $null -ne $B.Perf -and $B.Perf -gt 0) {
+            $el = ($now - $B.StressStart).TotalSeconds
+            if ($el -ge 10 -and $el -lt $B.GpuDelay) { [void]$B.PerfPre.Add([double]$B.Perf) }
+            elseif ($G.On -and $el -ge $B.PostFrom) { [void]$B.PerfPost.Add([double]$B.Perf) }
+        }
+        # テスト全体の記録（レポートのグラフ用。2秒ごと）
+        if (($B.State -eq 'stress' -or $B.State -eq 'disk') -and ($B.Tick % 2 -eq 0)) {
+            [void]$B.Full.Add(@([math]::Round(($now - $B.Start).TotalSeconds, 0), $B.Usage, $B.Perf, $(if ($B.TempOk) { $B.Temp } else { $null }), $(if ($G.On) { $G.SmiTemp } else { $null })))
+        }
         Add-History
         try { Update-Visuals } catch {}
+    }
+
+    # v1.35.0：ファンの回転数・電圧（LibreHardwareMonitor／OpenHardwareMonitor が動いているときだけ）
+    function Update-HwMon {
+        $hw = Get-HwMonSensors
+        if ($null -eq $hw) { return }
+        $B.HwOk = $true
+        $now = Get-Date
+        foreach ($sn in $hw) {
+            $nm = [string]$sn.Name; $v = [double]$sn.Value; $id = [string]$sn.Identifier
+            if ([string]$sn.SensorType -eq 'Fan') {
+                $key = if ($id) { $id } else { $nm }
+                $fan = $B.Fans[$key]
+                if (-not $fan) { $fan = @{ Name = $nm; Max = 0.0; Last = 0.0; ZeroSince = $null; Ran = $false; Gpu = ($id -match 'gpu') }; $B.Fans[$key] = $fan }
+                $fan.Last = $v
+                if ($B.State -eq 'stress' -or $B.State -eq 'disk') {
+                    if ($v -gt $fan.Max) { $fan.Max = $v }
+                    if ($v -gt 100) { $fan.Ran = $true; $fan.ZeroSince = $null } elseif ($null -eq $fan.ZeroSince) { $fan.ZeroSince = $now }
+                }
+            } elseif ($nm -match '^\+?\s*(12|5|3\.3)\s*V') {
+                $nom = [double]$Matches[1]
+                if ($v -lt $nom * 0.5 -or $v -gt $nom * 1.5) { continue }   # 補正されていないセンサーは使わない
+                $vo = $B.Volt[$nm]
+                if (-not $vo) { $vo = @{ Nom = $nom; Min = $v; Max = $v; Last = $v }; $B.Volt[$nm] = $vo }
+                $vo.Last = $v; if ($v -lt $vo.Min) { $vo.Min = $v }; if ($v -gt $vo.Max) { $vo.Max = $v }
+            }
+        }
+        $fans = @($B.Fans.Values | Sort-Object { -[double]$_.Last } | Select-Object -First 4)
+        if ($fans.Count) {
+            Set-Row 10 ((@($fans | ForEach-Object { "{0} {1:N0}" -f $_.Name, $_.Last }) -join '・') + ' rpm') $null
+        } else { Set-Row 10 (BL "ファンの回転数は出ていません（センサーが無い機種）" "팬 회전수가 표시되지 않습니다") $clrNote }
+    }
+    # v1.35.0：給電（AC アダプターが外れていないか・バッテリーが減っていないか）と電圧
+    function Get-PowerNow {
+        try { $ps = [System.Windows.Forms.SystemInformation]::PowerStatus } catch { return $null }
+        $hasBatt = -not (($ps.BatteryChargeStatus -band [System.Windows.Forms.BatteryChargeStatus]::NoSystemBattery) -ne 0 -or ($ps.BatteryChargeStatus -band [System.Windows.Forms.BatteryChargeStatus]::Unknown) -ne 0)
+        return @{ Ac = [string]$ps.PowerLineStatus; Batt = $(if ($hasBatt -and $ps.BatteryLifePercent -le 1) { [double]$ps.BatteryLifePercent } else { $null }) }
+    }
+    function Update-Power {
+        $pw = Get-PowerNow
+        if ($pw -and ($B.State -eq 'stress' -or $B.State -eq 'disk')) {
+            if ($null -eq $B.AcStart) { $B.AcStart = $pw.Ac; $B.BattStart = $pw.Batt }
+            if ($B.AcStart -eq 'Online' -and $pw.Ac -eq 'Offline') { $B.AcLost = $true }
+            $B.BattEnd = $pw.Batt
+        }
+        if ($B.Tick % 5 -ne 0 -and $B.Tick -gt 1) { return }
+        $parts = @()
+        $vs = @($B.Volt.GetEnumerator() | Sort-Object { -[double]$_.Value.Nom })
+        foreach ($kv in $vs) { $parts += ("{0} {1:N2}〜{2:N2} V" -f $kv.Key, $kv.Value.Min, $kv.Value.Max) }
+        if ($pw) {
+            if ($null -ne $pw.Batt) {
+                $parts += ((BL "AC {0}・バッテリー {1:N0}%" "AC {0}・배터리 {1:N0}%") -f $(if ($pw.Ac -eq 'Online') { BL "接続" "연결" } else { BL "なし" "없음" }), ($pw.Batt * 100))
+            } else { $parts += (BL "デスクトップ（バッテリーなし）" "데스크톱（배터리 없음）") }
+        }
+        if (-not $B.Volt.Count) { $parts += (BL "電圧は取れません" "전압 불가") }
+        $bad = $B.AcLost
+        foreach ($kv in $vs) { $n = $kv.Value.Nom; if ($kv.Value.Min -lt $n * 0.95 -or $kv.Value.Max -gt $n * 1.05) { $bad = $true } }
+        Set-Row 11 ($parts -join '・') $(if ($bad) { $clrNg } else { $null }) $(if ($bad) { 'warn' } elseif ($B.State -eq 'stress' -and $B.Volt.Count) { 'ok' } else { $null })
     }
 
     function Update-Whea {
@@ -11249,7 +11151,7 @@ function Show-BenchmarkForm {
             $G.Err = 'edge'
             Set-Row 8 ((BL "Edge を開けませんでした：" "Edge를 열 수 없습니다：") + $_.Exception.Message) $clrNg
         }
-        $G.On = $true
+        $G.On = $true; $G.StartedAt = Get-Date
         $gpuTimer.Start()
         # Edge が画面いっぱいに開くので、この画面は手前に出したままにする（進み具合と「止める」が見えるように）
         $f.TopMost = $true
@@ -11339,7 +11241,7 @@ function Show-BenchmarkForm {
         elseif ($G.Seen) {
             $col = if ($G.Errors -gt 0) { $clrNg } else { $null }
             Set-Row 8 (("{0} fps × {1}・" -f $G.Fps, $G.Passes) + (BL "照合 " "대조 ") + $G.Verifies + (BL " 回・違い " "회・오류 ") + $G.Errors + "　" + $G.Renderer) $col $(if ($G.Errors -gt 0) { 'ng' } else { 'ok' })
-        } elseif (($now - $B.StressStart).TotalSeconds -gt 20) {
+        } elseif ($G.StartedAt -and ($now - $G.StartedAt).TotalSeconds -gt 20) {
             Set-Row 8 (BL "Edge から返事がありません" "Edge에서 응답이 없습니다") $clrWarnC
         }
         # 知らせは来ているのに描画が15秒止まっている（最小化・ハング）
@@ -11363,15 +11265,25 @@ function Show-BenchmarkForm {
         if ($chkMem.Checked) {
             try {
                 $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop
-                $B.MemBytes = [int64]([double]$os.FreePhysicalMemory * 1KB * 0.6)
+                $freeB = [double]$os.FreePhysicalMemory * 1KB
+                # 広く調べるモードは空きの約85%（Windows が詰まらないよう 512MB は残す）
+                $B.MemBytes = if ($B.Wide) { [int64]([math]::Max(0, $freeB * 0.85 - 512MB)) } else { [int64]($freeB * 0.6) }
             } catch { $B.MemBytes = 512MB }
             if ([IntPtr]::Size -eq 4 -and $B.MemBytes -gt 1GB) { $B.MemBytes = 1GB }
             if ($B.MemBytes -lt 128MB) { $B.MemBytes = 128MB }
-            $memThreads = [math]::Max(1, [math]::Min(4, [int]($B.Cores / 2)))
+            $memThreads = if ($B.Wide) { [math]::Max(1, [math]::Min(8, [int]$B.Cores)) } else { [math]::Max(1, [math]::Min(4, [int]($B.Cores / 2))) }
         }
         $cpuThreads = if ($chkCpu.Checked) { $B.Cores } else { 0 }
-        [EngrowStress]::Start($cpuThreads, $memThreads, [int64]$B.MemBytes)
-        if ($chkGpu.Checked) { Start-GpuTest }
+        [EngrowStress]::Start($cpuThreads, $memThreads, [int64]$B.MemBytes, [bool]$B.Wide)
+        if ($chkGpu.Checked) {
+            if ($B.Psu) {
+                # 電源チェック：まず CPU・メモリだけ → 少ししてから GPU を足す
+                $B.GpuDelay = [math]::Min(40, [math]::Max(15, $B.StressSec * 0.3))
+                $B.PostFrom = $B.GpuDelay + [math]::Min(20, [math]::Max(8, $B.StressSec * 0.2))
+                $B.GpuStartAt = $B.StressStart.AddSeconds($B.GpuDelay)
+                Set-Row 8 ((BL "{0:N0} 秒後に GPU を足します（電源チェック）" "{0:N0}초 후 GPU 추가（전원 점검）") -f $B.GpuDelay) $clrNote
+            } else { Start-GpuTest }
+        }
         $lblPhase.Text = BL "負荷をかけています…" "부하를 거는 중…"
     }
 
@@ -11384,6 +11296,7 @@ function Show-BenchmarkForm {
         Update-Whea
         $btnStart.Enabled = $true; $btnStop.Enabled = $false; $btnClose.Enabled = $true
         $chkCpu.Enabled = $true; $chkMem.Enabled = $true; $chkDisk.Enabled = ($cmbDrive.Items.Count -gt 0); $cmbDrive.Enabled = $true; $cmbDur.Enabled = $true; $chkGpu.Enabled = [bool]$G.Edge
+        $chkPsu.Enabled = $true; $chkWide.Enabled = $true
         $bar.Value = $bar.Maximum
 
         # ----- 判定 -----
@@ -11398,7 +11311,7 @@ function Show-BenchmarkForm {
         }
         if ($chkMem.Checked -and $B.StressStart) {
             $me = [EngrowStress]::MemErrors
-            [void]$detail.Add(("メモリ：{0:N1} GB を {1} 周照合・違い {2} 件{3}" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, $me, $(if ($me -gt 0) { "（" + [EngrowStress]::FirstMemError + "）" } else { '' })))
+            [void]$detail.Add(("メモリ{4}：{0:N1} GB を {1} 周照合・違い {2} 件{3}" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, $me, $(if ($me -gt 0) { "（" + [EngrowStress]::FirstMemError + "）" } else { '' }), $(if ($B.Wide) { '（広く調べるモード・模様7種類）' } else { '' })))
             if ($me -gt 0) { [void]$issues.Add("メモリの読み書き違い $me 件 → メモリ故障の疑い。メモリ診断・1枚ずつ差し替えて確認") }
             elseif ([EngrowStress]::MemPasses -lt 1) { [void]$detail.Add("メモリ：1周も終わらなかったため判定なし（時間を長くして再テスト）") }
             else { [void]$okParts.Add('メモリ') }
@@ -11469,8 +11382,78 @@ function Show-BenchmarkForm {
             }
         }
 
+        # ----- v1.35.0：電源チェック -----
+        if ($B.Psu) {
+            if ($B.PerfPre.Count -ge 5 -and $B.PerfPost.Count -ge 5) {
+                $pre = ($B.PerfPre | Measure-Object -Average).Average; $post = ($B.PerfPost | Measure-Object -Average).Average
+                [void]$detail.Add(("電源チェック：CPU の速さ GPU を足す前 {0:N0}% → 足した後 {1:N0}%" -f $pre, $post))
+                if ($post -lt $pre * 0.85) { [void]$issues.Add(("CPU と GPU を同時に使うと CPU の速さが {0:N0}% → {1:N0}% に下がった → 電源ユニット・AC アダプターの容量不足か熱を疑う" -f $pre, $post)) }
+                elseif (-not $B.Stopped) { [void]$okParts.Add('電源') }
+            } elseif (-not $chkGpu.Checked -or -not $G.Edge) {
+                [void]$detail.Add("電源チェック：GPU テストが使えないため、CPU とメモリの全力負荷だけで見ました")
+            } else {
+                [void]$detail.Add("電源チェック：時間が短く、GPU を足す前後を比べられませんでした（5分以上がおすすめ）")
+            }
+        }
+        if ($B.AcLost) { [void]$issues.Add("テスト中に AC アダプターからの給電が途切れた → AC アダプター・ケーブル・コンセント・電源端子を確認") }
+        if ($B.AcStart -eq 'Online' -and -not $B.AcLost -and $null -ne $B.BattStart -and $null -ne $B.BattEnd -and ($B.BattStart - $B.BattEnd) -ge 0.03) {
+            [void]$issues.Add(("AC アダプターをつないでいるのに、負荷中にバッテリーが {0:N0}% 減った → AC アダプターの出力（W 数）不足・純正品か確認" -f (($B.BattStart - $B.BattEnd) * 100)))
+        }
+        $hwRows = New-Object System.Collections.ArrayList
+        foreach ($kv in @($B.Volt.GetEnumerator() | Sort-Object { -[double]$_.Value.Nom })) {
+            $n = $kv.Value.Nom; $vmin = $kv.Value.Min; $vmax = $kv.Value.Max
+            [void]$hwRows.Add(@(("電圧 " + $kv.Key), ("{0:N2}〜{1:N2} V（規格 {2:N2}〜{3:N2} V）" -f $vmin, $vmax, ($n * 0.95), ($n * 1.05))))
+            if ($vmin -lt $n * 0.95 -or $vmax -gt $n * 1.05) { [void]$issues.Add(("電圧 {0} が {1:N2}〜{2:N2} V で規格（±5%）を外れた → 電源ユニットの劣化を疑う（マザーボードのセンサーの誤差のこともあるので、テスターでも確認）" -f $kv.Key, $vmin, $vmax)) }
+        }
+        if ($B.Volt.Count) { [void]$detail.Add("電圧（参考）：" + (@($B.Volt.GetEnumerator() | ForEach-Object { "{0} {1:N2}〜{2:N2} V" -f $_.Key, $_.Value.Min, $_.Value.Max }) -join '・')) }
+        # ----- v1.35.0：ファン -----
+        if ($B.Fans.Count) {
+            $endAt = Get-Date
+            foreach ($fan in $B.Fans.Values) {
+                [void]$hwRows.Add(@(("ファン " + $fan.Name), ("最高 {0:N0} rpm・終わりのとき {1:N0} rpm" -f $fan.Max, $fan.Last)))
+                if ($fan.Gpu -and -not $gpuWasOn) { continue }   # GPU のファンは負荷が無いと止まる機種が多い
+                if ($fan.Ran -and $fan.ZeroSince -and ($endAt - $fan.ZeroSince).TotalSeconds -ge 60 -and $B.StressStart) {
+                    [void]$issues.Add(("ファン「{0}」が負荷中に止まった（回転数 0）→ ファンの故障・ケーブル・ほこりを確認" -f $fan.Name))
+                }
+            }
+            [void]$detail.Add("ファン：" + (@($B.Fans.Values | ForEach-Object { "{0} 最高 {1:N0} rpm" -f $_.Name, $_.Max }) -join '・'))
+        } elseif ($B.HwOk) { [void]$detail.Add("ファン：回転数のセンサーがありません") }
+
+        # ----- v1.35.0：前回との比較 -----
+        $compare = New-Object System.Collections.ArrayList
+        $stressMin = [math]::Round($stressSec / 60, 1)
+        $perfTail = $null
+        if ($B.PerfSamples.Count -ge 10) { $perfTail = [math]::Round((@($B.PerfSamples | Select-Object -Last ([math]::Max(5, [int]($B.PerfSamples.Count / 4)))) | Measure-Object -Average).Average, 0) }
+        $diskOk = ($chkDisk.Checked -and $B.DiskDoneOk)
+        $gpuFps = if ($gpuWasOn -and $G.FpsN -gt 0) { [math]::Round($G.ScoreSum / $G.FpsN, 0) } else { $null }
+        $P = $B.Prev
+        if ($P) {
+            $long = ($stressMin -ge 5 -and [double]$P.Min -ge 5)
+            if ($null -ne $B.TempMax -and $null -ne $P.TempMax -and [bool]$P.TempAcc -eq [bool]$B.TempAccurate) {
+                $d = [int]$B.TempMax - [int]$P.TempMax
+                [void]$compare.Add(("最高温度：今回 {0}℃・前回 {1}℃（{2}{3}℃）" -f $B.TempMax, $P.TempMax, $(if ($d -ge 0) { '+' } else { '' }), $d))
+                if ($d -ge 8 -and $long) { [void]$issues.Add(("前回（{0}）より最高温度が {1}℃ 高い → ほこり詰まり・グリスの劣化・ファンの不調を疑う" -f $P.Date, $d)) }
+            }
+            if ($null -ne $perfTail -and $null -ne $P.PerfTail) {
+                [void]$compare.Add(("負荷中の CPU の速さ：今回 {0:N0}%・前回 {1:N0}%" -f $perfTail, [double]$P.PerfTail))
+                if ($perfTail -lt [double]$P.PerfTail - 10 -and $long) { [void]$issues.Add(("負荷中の CPU の速さが前回より下がった（{0:N0}% → {1:N0}%）→ 熱・電源設定・AC アダプターを疑う" -f [double]$P.PerfTail, $perfTail)) }
+            }
+            if ($diskOk -and $null -ne $P.DiskR -and [string]$P.DiskLetter -eq $B.DiskLetter -and [double]$P.DiskR -gt 0) {
+                $r = [EngrowStress]::DiskReadMBs
+                [void]$compare.Add(("ディスク（{0}）読み込み：今回 {1:N0} MB/s・前回 {2:N0} MB/s" -f $B.DiskLetter, $r, [double]$P.DiskR))
+                if ($r -lt [double]$P.DiskR * 0.7) { [void]$issues.Add(("ディスク（{0}）の読み込みが前回より {1:N0}% 遅い → 劣化・空き不足・接続を確認" -f $B.DiskLetter, (100 - $r / [double]$P.DiskR * 100))) }
+            }
+            if ($null -ne $gpuFps -and $null -ne $P.GpuScore -and [double]$P.GpuScore -gt 0) {
+                [void]$compare.Add(("GPU 描画の重さスコア：今回 {0:N0}・前回 {1:N0}" -f $gpuFps, [double]$P.GpuScore))
+                if ($gpuFps -lt [double]$P.GpuScore * 0.8 -and $long) { [void]$issues.Add(("GPU の描画が前回より 2 割以上遅い（{0:N0} → {1:N0}）→ 熱・ドライバー・省電力設定を疑う" -f [double]$P.GpuScore, $gpuFps)) }
+            }
+            if ($compare.Count) { [void]$compare.Insert(0, ("前回：{0}（{1}・{2} 分）" -f $P.Date, $P.Tests, $P.Min)) }
+            foreach ($x in $compare) { [void]$detail.Add("前回比較 → " + $x) }
+        }
+
         $who = @()
         if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }; if ($chkGpu.Checked) { $who += 'GPU' }
+        if ($B.Psu) { $who += '電源' }
         $head = "負荷テスト（" + $B.Start.ToString('yyyy/MM/dd HH:mm') + "・" + ($who -join '/') + $(if ($stressSec -gt 0) { "・" + [math]::Round($stressSec / 60, 1) + "分" } else { '' }) + "）"
         if ($B.Stopped) { $head += "※途中で止めた" }
         $summary = if ($issues.Count -gt 0) { $head + "：" + ($issues -join ' ／ ') } else { $head + "：問題なし" }
@@ -11501,9 +11484,33 @@ function Show-BenchmarkForm {
             [System.IO.File]::WriteAllText($logPath, (($logText -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
         } catch {}
         try { [System.IO.File]::WriteAllText($script:BenchLastPath, $summary, (New-Object System.Text.UTF8Encoding($true))) } catch {}
+        # v1.35.0：履歴に残す（次回の比較用）・HTML レポート
+        try {
+            Save-BenchHistory ([ordered]@{
+                Date = $B.Start.ToString('yyyy/MM/dd HH:mm'); Tests = ($who -join '/'); Min = $stressMin; Stopped = [bool]$B.Stopped; Issues = $issues.Count
+                TempMax = $B.TempMax; TempAcc = [bool]$B.TempAccurate; PerfMax = $(if ($B.PerfMax -gt 0) { $B.PerfMax } else { $null }); PerfTail = $perfTail
+                CpuErr = $(if ($chkCpu.Checked) { [EngrowStress]::CpuErrors } else { $null }); MemErr = $(if ($chkMem.Checked) { [EngrowStress]::MemErrors } else { $null })
+                DiskLetter = $(if ($diskOk) { $B.DiskLetter } else { $null }); DiskR = $(if ($diskOk) { [math]::Round([EngrowStress]::DiskReadMBs, 0) } else { $null })
+                DiskW = $(if ($diskOk) { [math]::Round([EngrowStress]::DiskWriteMBs, 0) } else { $null }); DiskIops = $(if ($diskOk) { [math]::Round([EngrowStress]::DiskRandIops, 0) } else { $null })
+                GpuScore = $gpuFps; GpuTempMax = $G.SmiTempMax
+            })
+            if (-not $B.Stopped) { $B.Prev = Get-BenchPrevious }
+        } catch {}
+        try {
+            $memTxt = ''; $osTxt = ''
+            try { $cs = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3 -ErrorAction Stop; $memTxt = "{0:N1} GB" -f ([double]$cs.TotalPhysicalMemory / 1GB) } catch {}
+            try { $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 3 -ErrorAction Stop; $osTxt = "{0}（{1}）" -f $os.Caption, $os.Version } catch {}
+            $B.ReportPath = New-BenchReport @{
+                Pc = $env:COMPUTERNAME; Date = $B.Start.ToString('yyyy/MM/dd HH:mm'); Stamp = $B.Start.ToString('yyyyMMdd_HHmmss'); Tests = ($who -join '・'); Minutes = $stressMin
+                Cpu = ("{0}（{1} スレッド）" -f $B.CpuName, $B.Cores); Mem = $memTxt; Os = $osTxt; Stopped = [bool]$B.Stopped
+                Issues = @($issues); Detail = @($detail | Where-Object { $_ -notlike '前回比較 → *' }); Compare = @($compare)
+                Svg = (ConvertTo-BenchSvg $B.Full); HwRows = @($hwRows)
+            }
+            $btnReport.Enabled = [bool]$B.ReportPath
+        } catch {}
         try { Remove-Item -LiteralPath $script:BenchMarkerPath -Force -ErrorAction SilentlyContinue } catch {}
         try { Update-Status $summary $(if ($issues.Count -gt 0) { 'Warn' } else { 'OK' }) } catch {}
-        $lblPhase.Text = BL "終わりました。結果はログフォルダー（bench_～.log）にも保存し、次の送信で PC管理へ送ります" "끝났습니다. 결과는 로그 폴더（bench_～.log）에도 저장했습니다"
+        $lblPhase.Text = BL "終わりました。［レポートを開く］でお客様に渡せる形の結果を見られます（ログフォルダーにも保存・次の送信で PC管理へ）" "끝났습니다.［보고서 열기］로 결과를 볼 수 있습니다"
     }
 
     $timer.Add_Tick({
@@ -11546,6 +11553,7 @@ function Show-BenchmarkForm {
                     $me = [EngrowStress]::MemErrors
                     Set-Row 5 (("{0:N1} GB・{1} {2}・" -f ([EngrowStress]::MemAllocated / 1GB), [EngrowStress]::MemPasses, (BL "周" "회")) + (BL "違い " "오류 ") + $me) $(if ($me -gt 0) { $clrNg } else { $null }) $(if ($me -gt 0) { 'ng' } elseif ([EngrowStress]::MemPasses -lt 1) { BL "確認中…" "확인 중…" } else { 'ok' }) $(if ($me -gt 0 -or [EngrowStress]::MemPasses -ge 1) { $null } else { $clrNote })
                 }
+                if ($B.GpuStartAt -and -not $G.On -and (Get-Date) -ge $B.GpuStartAt) { $B.GpuStartAt = $null; Start-GpuTest }
                 Update-GpuMonitor
                 if ($el -ge $B.StressSec) { Complete-Bench }
             }
@@ -11563,6 +11571,11 @@ function Show-BenchmarkForm {
         $B.TempSrc = ''; $B.TempAccurate = $false; $B.TempSeen = @{}; $B.Throttle = $false
         $t0 = & $getTemp; if ($null -ne $t0) { $B.Temp = $t0; $B.TempOk = $true }
         $lv.Items[3].Text = & $tempRowName
+        $B.Psu = [bool]$chkPsu.Checked; $B.Wide = [bool]$chkWide.Checked; $B.GpuStartAt = $null; $B.GpuDelay = 0; $B.PostFrom = 0
+        $B.PerfPre.Clear(); $B.PerfPost.Clear(); $B.Fans = @{}; $B.Volt = @{}; $B.HwOk = $false
+        $B.AcStart = $null; $B.AcLost = $false; $B.BattStart = $null; $B.BattEnd = $null; $B.Full.Clear(); $B.ReportPath = $null; $btnReport.Enabled = $false
+        $G.StartedAt = $null
+        [void](Get-HwMonSensors -Redetect)
         $B.StressSec = 60 * [int]$durMin[$cmbDur.SelectedIndex]
         for ($i = 0; $i -lt $lv.Items.Count; $i++) { if ($i -ne 3 -or $B.TempOk) { Set-Row $i '-' $null '' } }
         foreach ($hl in @($H.Usage, $H.Perf, $H.Temp, $H.GpuTemp)) { $hl.Clear() }
@@ -11571,6 +11584,8 @@ function Show-BenchmarkForm {
         $txtResult.Text = ''; $txtResult.ForeColor = [System.Drawing.Color]::Black
         $btnStart.Enabled = $false; $btnStop.Enabled = $true; $btnClose.Enabled = $false
         $chkCpu.Enabled = $false; $chkMem.Enabled = $false; $chkDisk.Enabled = $false; $cmbDrive.Enabled = $false; $cmbDur.Enabled = $false; $chkGpu.Enabled = $false
+        $chkPsu.Enabled = $false; $chkWide.Enabled = $false
+        if ($script:HwMonNs -eq 'none') { Set-Row 10 (BL "取れません（LibreHardwareMonitor を起動しておくと読めます）" "가져올 수 없습니다（LibreHardwareMonitor 실행 시）") $clrNote }
         $who = @(); if ($chkCpu.Checked) { $who += 'CPU' }; if ($chkMem.Checked) { $who += 'メモリ' }; if ($chkDisk.Checked) { $who += 'ディスク' }; if ($chkGpu.Checked) { $who += 'GPU' }
         # テスト中に PC が落ちたときのための印（次の起動で見る）
         try { (@{ Start = $B.Start.ToString('yyyy-MM-dd HH:mm:ss'); Tests = ($who -join '/') } | ConvertTo-Json) | Out-File -FilePath $script:BenchMarkerPath -Encoding UTF8 -Force } catch {}
@@ -11619,7 +11634,7 @@ function Show-BenchmarkForm {
 
     try { Update-Visuals } catch {}
     $f.ShowDialog() | Out-Null
-    $timer.Dispose()
+    $timer.Dispose(); try { $tipB.Dispose() } catch {}
     $gpuTimer.Dispose()
     foreach ($pb in @($picGauge, $picGraph)) { if ($pb.Image) { try { $pb.Image.Dispose() } catch {} } }
     $f.Dispose()
@@ -12001,40 +12016,38 @@ $form.Controls.Add($toolsFlow)
 $btnRunRepair      = New-FlatButton (T "btn_repair")
 $btnRunDiskCleanup = New-FlatButton (T "btn_diskcleanup")
 $btnRunDefrag      = New-FlatButton (T "btn_defrag")
-$btnRunWinUpdate   = New-FlatButton (T "btn_winupdate")
 $btnRunMemDiag     = New-FlatButton (T "btn_memdiag")
 $btnRunSmb         = New-FlatButton (T "btn_smb")
 $btnRunNetwork     = New-FlatButton (T "btn_network")   # v1.15.0：ネットワーク診断（テスト・機器スキャン・ping）
 $btnRunBench       = New-FlatButton (T "btn_bench")     # v1.29.0：負荷テスト（ハードウェアの切り分け）
-$btnRunBench.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
 $btnRunNetwork.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200)
 # v1.33.0〜：データ移行・作業報告書を追加。v1.33.1：デバイス点検は Go！で毎回行うのでボタンは「その他」へ移した
 $btnRunMigrate     = New-FlatButton (T "btn_migrate")
-$btnRunWorkReport  = New-FlatButton (T "btn_workreport")
 $btnRunFastCopy    = New-FlatButton (T "btn_fastcopy")
 $btnRunDevices     = New-FlatButton (T "btn_devices")
 $btnRunMore        = New-FlatButton (T "btn_more")
-foreach ($b in @($btnRunMigrate, $btnRunWorkReport, $btnRunFastCopy)) { $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200) }
+foreach ($b in @($btnRunMigrate, $btnRunFastCopy)) { $b.ForeColor = [System.Drawing.Color]::FromArgb(30, 110, 200) }
 $moreMenu = New-Object System.Windows.Forms.ContextMenuStrip
 $moreMenu.Font = $fontBase
+# v1.35.0：負荷テストも「その他」へ。Windows Update 確認・作業報告書は廃止
+$miBench   = $moreMenu.Items.Add((T "btn_bench"))
 $miDevices = $moreMenu.Items.Add((T "btn_devices"))
 $miMemDiag = $moreMenu.Items.Add((T "btn_memdiag"))
 $miSmb     = $moreMenu.Items.Add((T "btn_smb"))
-$miWinUpd  = $moreMenu.Items.Add((T "btn_winupdate"))
 # 画面に置いていないボタンは PerformClick が効かないので、同じ処理を直接呼ぶ
 $miDevices.Add_Click({ Set-ToolbarEnabled $false; try { Show-DeviceCheckForm } catch { Update-Status ("デバイス点検でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true } })
 $miMemDiag.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-MemoryDiagnostic -Status $statusCb } finally { Set-ToolbarEnabled $true } })
 $miSmb.Add_Click({ Set-ToolbarEnabled $false; try { Invoke-EnableSmb -Status $statusCb } finally { Set-ToolbarEnabled $true } })
-$miWinUpd.Add_Click({ Set-ToolbarEnabled $false; try { Get-WindowsUpdateStatus -Status $statusCb | Out-Null } finally { Set-ToolbarEnabled $true } })
+$miBench.Add_Click({ Set-ToolbarEnabled $false; try { Show-BenchmarkForm } catch { Update-Status ("負荷テストでエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true } })
 $btnRunMore.Add_Click({ $moreMenu.Show($btnRunMore, (New-Object System.Drawing.Point(0, $btnRunMore.Height))) })
-foreach ($b in @($btnRunNetwork, $btnRunBench, $btnRunWorkReport, $btnRunMigrate, $btnRunFastCopy, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunMore)) {
+foreach ($b in @($btnRunNetwork, $btnRunMigrate, $btnRunFastCopy, $btnRunRepair, $btnRunDiskCleanup, $btnRunDefrag, $btnRunMore)) {
     $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 6, 6)
     $toolsFlow.Controls.Add($b)
 }
 $btnRunRepair.Visible      = $true   # v1.11.0：Go！では毎回自動で最後に行う。手動はいつでもやり直せるように
 $btnRunDiskCleanup.Visible = -not [bool]$config.DiskCleanupEnabled
 $btnRunDefrag.Visible      = -not [bool]$config.DefragEnabled
-# メモリ診断・SMB・Windows Update 確認は「その他」から押す（ボタン自体は画面に置かない）
+# 負荷テスト・デバイス点検・メモリ診断・SMB は「その他」から押す（ボタン自体は画面に置かない）
 
 # ----- フッター -----
 $btnOpenLogs = New-FlatButton (T "btn_open_logs") 120 30
@@ -12099,7 +12112,6 @@ $btnSettings.Add_Click({
     # 設定画面で変更された内容（各「自動実行/有効」の有無）を反映するため再読込
     $script:config = Get-EngrowConfig
     $btnRunDefrag.Visible  = -not [bool]$script:config.DefragEnabled
-    $btnRunWinUpdate.Visible = -not [bool]$script:config.WindowsUpdateCheckEnabled
     $btnRunDiskCleanup.Visible = -not [bool]$script:config.DiskCleanupEnabled
     $script:ShowConsoleWindow = [bool]$script:config.ShowCommandWindow
     Update-RepairStepVisibility $script:config
@@ -12154,13 +12166,11 @@ function Set-ToolbarEnabled {
     $btnRunRepair.Enabled     = $Enabled
     $btnRunMemDiag.Enabled    = $Enabled
     $btnRunDefrag.Enabled     = $Enabled
-    $btnRunWinUpdate.Enabled  = $Enabled
     $btnRunSmb.Enabled        = $Enabled
     $btnRunNetwork.Enabled    = $Enabled
     $btnRunBench.Enabled      = $Enabled
     $btnRunDiskCleanup.Enabled = $Enabled
     $btnRunMigrate.Enabled    = $Enabled
-    $btnRunWorkReport.Enabled = $Enabled
     $btnRunDevices.Enabled    = $Enabled
     $btnRunFastCopy.Enabled   = $Enabled
     $btnRunMore.Enabled       = $Enabled
@@ -12220,15 +12230,6 @@ $btnRunDefrag.Add_Click({
     }
 })
 
-$btnRunWinUpdate.Add_Click({
-    Set-ToolbarEnabled $false
-    try {
-        Get-WindowsUpdateStatus -Status $statusCb | Out-Null
-    } finally {
-        Set-ToolbarEnabled $true
-    }
-})
-
 $btnRunNetwork.Add_Click({
     try { Show-NetworkToolForm } catch { Update-Status ("ネットワーク診断でエラーが起きました: " + $_.Exception.Message) "Error" }
 })
@@ -12241,11 +12242,6 @@ $btnRunBench.Add_Click({
 $btnRunMigrate.Add_Click({
     Set-ToolbarEnabled $false
     try { Show-DataMigrationForm } catch { Update-Status ("データ移行でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
-})
-
-$btnRunWorkReport.Add_Click({
-    Set-ToolbarEnabled $false
-    try { Show-WorkReportForm } catch { Update-Status ("作業報告書でエラーが起きました: " + $_.Exception.Message) "Error" } finally { Set-ToolbarEnabled $true }
 })
 
 $btnRunFastCopy.Add_Click({
@@ -12287,7 +12283,6 @@ $btnGo.Add_Click({
 
     $runFailed = $false
     try {
-        Invoke-AutoWorkBefore -Status $statusCb     # v1.33.0：作業報告書のための「作業前」の記録（12時間以内にあれば何もしない）
         Invoke-PCInfoCollection -Config $config -Status $statusCb -Progress $progressCb -ConfirmDiskHealth $confirmDiskHealthCb
     } catch {
         $runFailed = $true
